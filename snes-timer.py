@@ -1,0 +1,579 @@
+#!/usr/bin/env python3
+"""Transparent always-on-top SNES Randomizer Floating Timer (PySide6 / Steam Deck).
+
+Features:
+- 100% transparent background, bold black-outlined monospace 00:00 (H:MM:SS >= 1h)
+- White (idle), Green (#4ADE80 running), Amber (#FBBF24 paused), Gold (#E5B84B saved flash)
+- Tap/click digits to Start/Pause, double-tap to Reset, drag to move
+- Right-click context menu + F6 (Start/Pause), F7 (Reset), F8 (Save Run to runs.json)
+- Retro 16-bit SNES purple beveled × Close All button (hover crimson) that shuts down
+  RetroArch, BizHawk, Snes9x, PopTracker, Archipelago, SNI, backdrop, and Timer
+- Persists in-progress timer to timer-state.json and auto-closes when emulator exits
+"""
+
+import argparse
+import datetime
+import glob
+import json
+import os
+import select
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+from PySide6.QtCore import QObject, QPoint, QRect, Qt, QTimer, Signal
+from PySide6.QtGui import (
+    QAction,
+    QColor,
+    QCursor,
+    QFont,
+    QKeySequence,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QShortcut,
+)
+from PySide6.QtWidgets import QApplication, QMenu, QToolTip, QWidget
+
+APP_DIR = Path(__file__).resolve().parent
+SNAPPER_PATH = APP_DIR / "kwin_snap.py"
+
+
+def format_elapsed(total_seconds: float) -> str:
+    sec = max(0, int(total_seconds))
+    h = sec // 3600
+    m = (sec % 3600) // 60
+    s = sec % 60
+    if h > 0:
+        return f"{h}:{m:02d}:{s:02d}"
+    return f"{m:02d}:{s:02d}"
+
+
+def any_emulator_running() -> bool:
+    for pat in ("[r]etroarch", "[E]muHawk.exe", "[s]nes9x"):
+        res = subprocess.run(
+            ["pgrep", "-fi", pat],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        if res.returncode == 0:
+            return True
+    return False
+
+
+def close_all_stack() -> None:
+    patterns = [
+        "[k]win_snap.py",
+        "[r]etroarch",
+        "[E]muHawk.exe",
+        "[s]nes9x",
+        "[p]optracker",
+        "[A]rchipelago",
+        "[s]ni",
+    ]
+    for pat in patterns:
+        subprocess.run(
+            ["pkill", "-fi", pat],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    # Unload KWin timer-pin hook and restore KDE taskbar panel cleanly
+    subprocess.run(
+        ["qdbus6", "org.kde.KWin", "/Scripting", "unloadScript", "snes_rando_timer_pin"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    marker = APP_DIR / ".taskbar-restore"
+    if marker.is_file():
+        subprocess.run(
+            ["qdbus6", "org.kde.plasmashell", "/PlasmaShell", "evaluateScript",
+             "for (var i = 0; i < panelIds.length; i++) panelById(panelIds[i]).hiding = 'none';"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        try:
+            marker.unlink()
+        except OSError:
+            pass
+    # Also close retroarch flatpak cleanly if still alive
+    subprocess.run(
+        ["flatpak", "kill", "org.libretro.RetroArch"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+
+class DeckGripListener(QObject):
+    """Reads Steam Deck raw HID reports (if02-hidraw) for global R4/R5/L4 grip presses.
+
+    Bit positions from Linux kernel drivers/hid/hid-steam.c (steam_deck_button_mappings):
+      - R4 (BTN_GRIPR):  data[13] & (1 << 2) -> Start / Pause
+      - R5 (BTN_GRIPR2): data[10] & (1 << 0) -> Reset
+      - L4 (BTN_GRIPL):  data[13] & (1 << 1) -> Save Run
+    """
+
+    r4_pressed = Signal()
+    r5_pressed = Signal()
+    l4_pressed = Signal()
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        self._thread = threading.Thread(target=self._loop, daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    def _find_deck_hidraw(self) -> str | None:
+        matches = sorted(glob.glob("/dev/input/by-id/*Steam_Deck*if02-hidraw"))
+        if matches:
+            return os.path.realpath(matches[0])
+        return None
+
+    def _loop(self) -> None:
+        path = self._find_deck_hidraw()
+        if not path:
+            return
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+        except OSError:
+            return
+
+        prev_r4 = False
+        prev_r5 = False
+        prev_l4 = False
+        try:
+            while not self._stop.is_set():
+                rlist, _, _ = select.select([fd], [], [], 0.2)
+                if not rlist:
+                    continue
+                try:
+                    data = os.read(fd, 64)
+                except BlockingIOError:
+                    continue
+                except OSError:
+                    break
+                if len(data) < 15:
+                    continue
+                # Valve Steam Deck input report: data[0]==0x01, data[2]==0x09 (ID_CONTROLLER_DECK_STATE)
+                if data[0] != 0x01 or data[2] != 0x09:
+                    continue
+
+                r4 = bool(data[13] & (1 << 2))
+                r5 = bool(data[10] & (1 << 0))
+                l4 = bool(data[13] & (1 << 1))
+
+                if r4 and not prev_r4:
+                    self.r4_pressed.emit()
+                if r5 and not prev_r5:
+                    self.r5_pressed.emit()
+                if l4 and not prev_l4:
+                    self.l4_pressed.emit()
+
+                prev_r4, prev_r5, prev_l4 = r4, r5, l4
+        finally:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+
+class FloatingTimerWindow(QWidget):
+    def __init__(
+        self,
+        anchor_right: int,
+        anchor_bottom: int,
+        game_name: str,
+        seed_name: str,
+        runs_file: Path,
+        state_file: Path,
+        start_seconds: float = 0.0,
+        layout_mode: str = "auto",
+    ) -> None:
+        super().__init__()
+        self.anchor_right = anchor_right
+        self.anchor_bottom = anchor_bottom
+        self.game_name = game_name or "SNES Randomizer"
+        self.seed_name = seed_name or "Manual Run"
+        self.runs_file = runs_file
+        self.state_file = state_file
+        self.layout_mode = layout_mode
+
+        self.base_seconds = float(start_seconds) if start_seconds >= 1.0 else 0.0
+        self.running = False
+        self.run_start_mono = 0.0
+        self.has_started = self.base_seconds >= 1.0
+        self.run_completed = False
+        self.saved_flash_until = 0.0
+        self.last_persist = 0.0
+        self.saw_emulator = any_emulator_running()
+        self.launch_mono = time.monotonic()
+
+        self.close_rect = QRect(246, 18, 22, 22)
+        self.hover_close = False
+        self._press_pos: QPoint | None = None
+        self._drag_offset: QPoint | None = None
+        self._did_drag = False
+
+        self.setWindowTitle("SNES_RANDO_TIMER")
+        self.setFixedSize(278, 58)
+        self.setWindowFlags(
+            Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.WindowStaysOnTopHint
+            | Qt.WindowType.Tool
+        )
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setMouseTracking(True)
+
+        # Position initially at anchor bottom-right
+        self.move(max(0, anchor_right - self.width() - 12), max(0, anchor_bottom - self.height() - 14))
+
+        # Keyboard shortcuts (when focused)
+        QShortcut(QKeySequence("F6"), self, activated=self.toggle_start_pause)
+        QShortcut(QKeySequence("F7"), self, activated=self.reset_timer)
+        QShortcut(QKeySequence("F8"), self, activated=self.save_run)
+
+        # Global Steam Deck back-grip listener (R4=Start/Pause, R5=Reset, L4=Save)
+        self.grip_listener = DeckGripListener()
+        self.grip_listener.r4_pressed.connect(self.toggle_start_pause)
+        self.grip_listener.r5_pressed.connect(self.reset_timer)
+        self.grip_listener.l4_pressed.connect(self.save_run)
+        self.grip_listener.start()
+
+        self.tick_timer = QTimer(self)
+        self.tick_timer.setInterval(200)
+        self.tick_timer.timeout.connect(self._on_tick)
+        self.tick_timer.start()
+
+    def get_total_seconds(self) -> float:
+        if self.running:
+            return self.base_seconds + (time.monotonic() - self.run_start_mono)
+        return self.base_seconds
+
+    def _on_tick(self) -> None:
+        emu_up = any_emulator_running()
+        if emu_up:
+            self.saw_emulator = True
+        elif self.saw_emulator and (time.monotonic() - self.launch_mono > 4.0):
+            self.close()
+            return
+
+        now = time.monotonic()
+        if self.running and (now - self.last_persist) >= 5.0:
+            self.persist_state(clear=False)
+            self.last_persist = now
+
+        self.update()
+
+    def persist_state(self, clear: bool = False) -> None:
+        if not self.seed_name:
+            return
+        try:
+            data = {}
+            if self.state_file.is_file():
+                raw = self.state_file.read_text(encoding="utf-8").strip()
+                if raw:
+                    data = json.loads(raw)
+            total = self.get_total_seconds()
+            if clear or total < 1.0:
+                data.pop(self.seed_name, None)
+            else:
+                data[self.seed_name] = {
+                    "seconds": round(total, 1),
+                    "formatted": format_elapsed(total),
+                    "game": self.game_name,
+                    "updated": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
+                }
+            self.state_file.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        except Exception:
+            pass
+
+    def toggle_start_pause(self) -> None:
+        if self.running:
+            self.base_seconds = self.get_total_seconds()
+            self.running = False
+            self.persist_state(clear=False)
+        else:
+            self.has_started = True
+            self.run_completed = False
+            self.run_start_mono = time.monotonic()
+            self.running = True
+            self.last_persist = time.monotonic()
+        self.update()
+
+    def reset_timer(self) -> None:
+        self.running = False
+        self.base_seconds = 0.0
+        self.has_started = False
+        self.run_completed = False
+        self.persist_state(clear=True)
+        self.update()
+
+    def save_run(self) -> None:
+        total = self.get_total_seconds()
+        if total < 1.0:
+            return
+        if self.running:
+            self.base_seconds = total
+            self.running = False
+        try:
+            runs = []
+            if self.runs_file.is_file():
+                raw = self.runs_file.read_text(encoding="utf-8").strip()
+                if raw:
+                    runs = json.loads(raw)
+            entry = {
+                "date": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
+                "game": self.game_name,
+                "seed": self.seed_name,
+                "seconds": int(round(total)),
+                "time": format_elapsed(total),
+            }
+            runs.append(entry)
+            self.runs_file.write_text(json.dumps(runs, indent=2) + "\n", encoding="utf-8")
+            self.run_completed = True
+            self.persist_state(clear=True)
+            self.saved_flash_until = time.monotonic() + 2.0
+            QToolTip.showText(self.mapToGlobal(QPoint(80, -24)), f"Run saved: {format_elapsed(total)}", self)
+        except Exception:
+            pass
+        self.update()
+
+    def snap_to_emulator(self) -> None:
+        if SNAPPER_PATH.is_file():
+            subprocess.Popen(
+                [sys.executable, str(SNAPPER_PATH), self.layout_mode],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+
+    def trigger_close_all(self) -> None:
+        if not self.run_completed and self.get_total_seconds() >= 1.0:
+            self.base_seconds = self.get_total_seconds()
+            self.running = False
+            self.persist_state(clear=False)
+        close_all_stack()
+        self.close()
+
+    def closeEvent(self, event) -> None:
+        self.grip_listener.stop()
+        if not self.run_completed and self.get_total_seconds() >= 1.0:
+            self.base_seconds = self.get_total_seconds()
+            self.running = False
+            self.persist_state(clear=False)
+        marker = APP_DIR / ".taskbar-restore"
+        if marker.is_file():
+            subprocess.run(
+                ["qdbus6", "org.kde.plasmashell", "/PlasmaShell", "evaluateScript",
+                 "for (var i = 0; i < panelIds.length; i++) panelById(panelIds[i]).hiding = 'none';"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            try:
+                marker.unlink()
+            except OSError:
+                pass
+        super().closeEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:
+        pos = event.position().toPoint()
+        if self._drag_offset is not None and (event.buttons() & Qt.MouseButton.LeftButton):
+            delta = pos - self._press_pos
+            if delta.manhattanLength() > 6:
+                self._did_drag = True
+            if self._did_drag:
+                self.move(event.globalPosition().toPoint() - self._drag_offset)
+                return
+
+        over = self.close_rect.contains(pos)
+        if over != self.hover_close:
+            self.hover_close = over
+            self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor if over else Qt.CursorShape.ArrowCursor))
+            if over:
+                QToolTip.showText(self.mapToGlobal(QPoint(self.close_rect.left() - 32, -22)), "Close All", self)
+            else:
+                QToolTip.hideText()
+            self.update()
+
+    def leaveEvent(self, event) -> None:
+        if self.hover_close:
+            self.hover_close = False
+            self.setCursor(QCursor(Qt.CursorShape.ArrowCursor))
+            QToolTip.hideText()
+            self.update()
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event) -> None:
+        pos = event.position().toPoint()
+        if event.button() == Qt.MouseButton.LeftButton:
+            if self.close_rect.contains(pos):
+                self.trigger_close_all()
+                return
+            self._press_pos = pos
+            self._drag_offset = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
+            self._did_drag = False
+        elif event.button() == Qt.MouseButton.RightButton:
+            self._show_context_menu(event.globalPosition().toPoint())
+
+    def mouseReleaseEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            if not self._did_drag and self._press_pos is not None and not self.close_rect.contains(event.position().toPoint()):
+                # Tap/click on timer digits toggles Start / Pause (great for Steam Deck touchscreen!)
+                self.toggle_start_pause()
+            self._press_pos = None
+            self._drag_offset = None
+            self._did_drag = False
+
+    def mouseDoubleClickEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton and not self.close_rect.contains(event.position().toPoint()):
+            self.reset_timer()
+
+    def _show_context_menu(self, global_pos: QPoint) -> None:
+        menu = QMenu(self)
+        menu.setStyleSheet("""
+            QMenu { background: #191E2A; color: #EAECEF; border: 1px solid #353E54; padding: 4px; }
+            QMenu::item { padding: 6px 14px; border-radius: 4px; }
+            QMenu::item:selected { background: #8B7CF6; color: #FFFFFF; }
+            QMenu::separator { height: 1px; background: #2D3548; margin: 4px 6px; }
+        """)
+        a_toggle = QAction("Start / Pause (Tap / F6)", self)
+        a_toggle.triggered.connect(self.toggle_start_pause)
+        menu.addAction(a_toggle)
+
+        a_reset = QAction("Reset (Double-Tap / F7)", self)
+        a_reset.triggered.connect(self.reset_timer)
+        menu.addAction(a_reset)
+
+        a_save = QAction("Save Run to History (F8)", self)
+        a_save.triggered.connect(self.save_run)
+        menu.addAction(a_save)
+
+        a_snap = QAction("Snap to Emulator Bottom-Right", self)
+        a_snap.triggered.connect(self.snap_to_emulator)
+        menu.addAction(a_snap)
+
+        menu.addSeparator()
+
+        a_close_all = QAction("Close All", self)
+        a_close_all.triggered.connect(self.trigger_close_all)
+        menu.addAction(a_close_all)
+
+        a_close_only = QAction("Close Timer Only", self)
+        a_close_only.triggered.connect(self.close)
+        menu.addAction(a_close_only)
+
+        menu.exec(global_pos)
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+        text = format_elapsed(self.get_total_seconds())
+        now = time.monotonic()
+        if now < self.saved_flash_until:
+            fill_color = QColor(229, 184, 75)   # Gold flash on save
+        elif self.running:
+            fill_color = QColor(74, 222, 128)   # Green running
+        elif self.has_started:
+            fill_color = QColor(251, 191, 36)   # Amber paused
+        else:
+            fill_color = QColor(255, 255, 255)  # White idle
+
+        font = QFont("DejaVu Sans Mono", 30, QFont.Weight.Bold)
+        painter.setFont(font)
+        fm = painter.fontMetrics()
+        tw = fm.horizontalAdvance(text)
+        x = self.close_rect.left() - 12 - tw
+        y = (self.height() + fm.ascent() - fm.descent()) // 2
+
+        path = QPainterPath()
+        path.addText(x, y, font, text)
+
+        outline_pen = QPen(QColor(0, 0, 0), 6.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+        painter.setPen(outline_pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawPath(path)
+
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(fill_color)
+        painter.drawPath(path)
+
+        # Retro 16-bit SNES purple beveled Close All button
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        r = self.close_rect
+        if self.hover_close:
+            face = QColor(196, 48, 56)
+            hi = QColor(245, 132, 138)
+            sh = QColor(118, 22, 28)
+        else:
+            face = QColor(98, 86, 178)
+            hi = QColor(168, 158, 232)
+            sh = QColor(52, 44, 106)
+
+        painter.fillRect(r, face)
+        painter.setPen(QPen(hi, 2))
+        painter.drawLine(r.left() + 2, r.top() + 2, r.right() - 2, r.top() + 2)
+        painter.drawLine(r.left() + 2, r.top() + 2, r.left() + 2, r.bottom() - 2)
+        painter.setPen(QPen(sh, 2))
+        painter.drawLine(r.left() + 2, r.bottom() - 2, r.right() - 2, r.bottom() - 2)
+        painter.drawLine(r.right() - 2, r.top() + 2, r.right() - 2, r.bottom() - 2)
+        painter.setPen(QPen(QColor(0, 0, 0), 2))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawRect(r)
+
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setPen(QPen(QColor(242, 240, 250), 2.2))
+        pad = 6
+        painter.drawLine(r.left() + pad, r.top() + pad, r.right() - pad, r.bottom() - pad)
+        painter.drawLine(r.right() - pad, r.top() + pad, r.left() + pad, r.bottom() - pad)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="SNES Randomizer Transparent Floating Timer")
+    parser.add_argument("--anchor-right", type=int, default=1280)
+    parser.add_argument("--anchor-bottom", type=int, default=800)
+    parser.add_argument("--game", default="SNES Randomizer")
+    parser.add_argument("--seed", default="Manual Run")
+    parser.add_argument("--runs-file", default=str(APP_DIR / "runs.json"))
+    parser.add_argument("--state-file", default=str(APP_DIR / "timer-state.json"))
+    parser.add_argument("--start-seconds", type=float, default=0.0)
+    parser.add_argument("--layout", default="auto")
+    args = parser.parse_args()
+
+    # Ensure only one timer instance runs at a time
+    my_pid = os.getpid()
+    try:
+        out = subprocess.check_output(["pgrep", "-f", "snes-timer.py"], text=True)
+        for line in out.splitlines():
+            pid = int(line.strip())
+            if pid != my_pid:
+                os.kill(pid, 15)
+    except Exception:
+        pass
+
+    app = QApplication(sys.argv)
+    app.setStyle("Fusion")
+    app.setDesktopFileName("snes-timer")
+    win = FloatingTimerWindow(
+        anchor_right=args.anchor_right,
+        anchor_bottom=args.anchor_bottom,
+        game_name=args.game,
+        seed_name=args.seed,
+        runs_file=Path(args.runs_file),
+        state_file=Path(args.state_file),
+        start_seconds=args.start_seconds,
+        layout_mode=args.layout,
+    )
+    win.show()
+    sys.exit(app.exec())
+
+
+if __name__ == "__main__":
+    main()

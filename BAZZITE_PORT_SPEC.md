@@ -92,3 +92,33 @@ Make sure to include all 3 phases from the Windows reference scripts (`SNES-Rand
 - **Run History & PB Tracker (`runs.json`):** **`F8`** / right-click *Save Run* on the timer (flashes gold) + **`History`** dialog in the launcher showing PB, average, and full clear log.
 - **MSU-1 Custom Soundtrack Selector (`~/Games/SNES Randomizers/MSU-1 Packs/`):** `None`, `Random Installed Pack`, or any pack subfolder—uses zero-space Linux symlinks/hardlinks (`os.symlink`/`os.link`) matching `<RomBase>.msu` and `<RomBase>-<track>.pcm` and cleans up via `.msu-active.json`.
 - **Archipelago Multiworld Quick-Launcher (`Archipelago` button + `ap-rooms.json`):** Saves rooms (`host:port`, slot, optional password, ROM, AP PopTracker pack, MSU-1 pack, optional **Web Room / Tracker URL** opened via `xdg-open`), pre-fills `at_uri`/`at_slot` in `~/.config/PopTracker/PopTracker.json`, and launches Linux `ArchipelagoSNIClient` pre-connected.
+
+---
+
+## 7. Proven Linux / KDE Plasma 6 Port & Fixes (Already Included in This Repo!)
+The working Linux/KDE Plasma 6 Wayland port (`snes-rando-launcher.py`, `snes-timer.py`, `kwin_snap.py`, `snes-rando.png`) is now committed directly in this repo from the Steam Deck session! When setting up on **Bazzite (KDE Plasma 6 / Wayland)**, reuse those scripts and keep all of these proven fixes:
+
+1. **RetroArch Core MUST Be `bsnes_mercury_balanced_libretro.so` for SNI Auto-Tracking:**
+   - Both `snes9x_libretro.so` and regular `bsnes_libretro.so` return `no memory map defined` on RetroArch's `READ_CORE_MEMORY` UDP `55355` command (causing PopTracker's SNES icon to flash green → yellow).
+   - Install `bsnes_mercury_balanced_libretro.so` from `https://buildbot.libretro.com/nightly/linux/x86_64/latest/bsnes_mercury_balanced_libretro.so.zip` into `~/.var/app/org.libretro.RetroArch/config/retroarch/cores/`.
+2. **RetroArch Side-by-Side Override (`--appendconfig retroarch-rando.cfg`):**
+   - Leaves normal RetroArch/EmuDeck settings untouched while applying:
+     - `network_cmd_enable = "true"`, `network_cmd_port = "55355"`
+     - `video_fullscreen = "false"`, `video_windowed_fullscreen = "false"`, `video_window_decorations = "false"`, `pause_nonactive = "false"`
+     - `aspect_ratio_index = "21"` (**1:1 PAR** — native SNES `8:7` proportions so Link is never stretched wide)
+     - `video_shader_enable = "false"`, `video_smooth = "true"` (clean bilinear smoothing — slightly softer than raw pixels, **no scanlines**)
+3. **Background Gamepad Input (SDL2):**
+   - Launch RetroArch Flatpak with `--env=SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS=1` so controller input keeps working even when clicking into PopTracker.
+4. **Always-on-Top Timer + KDE Panel Auto-Hide (`kwin_snap.py`):**
+   - Do **NOT** set `keepAbove = true` on RetroArch or PopTracker—otherwise clicking RetroArch buries the Timer behind it.
+   - Instead, hide the KDE Plasma taskbar via `qdbus6 org.kde.plasmashell /PlasmaShell evaluateScript "for (var i = 0; i < panelIds.length; i++) panelById(panelIds[i]).hiding = 'autohide';"` (restoring `'none'` on exit via `.taskbar-restore`), keep RetroArch & PopTracker on Normal layer (`keepAbove = false`, `noBorder = true`), and put **ONLY** the Floating Timer on `keepAbove = true` (AboveLayer) + a `workspace.windowActivated` KWin hook (`snes_rando_timer_pin`).
+   - Do not filter out `normalWindow === false` in KWin if BizHawk/Mono is used.
+5. **PySide6 / Qt6 Linux UI Polish (`snes-rando-launcher.py`, `snes-timer.py`):**
+   - Call `app.setStyle("Fusion")` + a dark `QPalette` before `app.setStyleSheet(...)` so KDE Breeze does not override QSS button fills (e.g., turning `Close All` white).
+   - Escape literal `&` as `&&` in Qt button text (`"Launch && Snap"`, `"Roll && Patch Seed"`) to avoid mnemonic underscores.
+   - In `snes-timer.py`'s `paintEvent`, set `painter.setBrush(Qt.BrushStyle.NoBrush)` before `painter.drawRect(r)` on the retro SNES purple `×` button so the timer's text brush doesn't fill over the button face.
+   - Use `self.hide()` + `QTimer.singleShot(1500, ...)` before `QApplication.instance().quit()` so the launcher never exits before spawning SNI, PopTracker, Timer, and KWin Snap.
+6. **PopTracker `v0.36.0+` & Display Auto-Detection:**
+   - Use PopTracker `v0.36.0+` AppImage, launched from `~` with `VIRTUAL_ENV` stripped from env.
+   - On Bazzite desktop monitors (`≥ 1600px` wide), `Auto` layout automatically uses **Docked Side-by-Side (`61%` Emulator Left | `39%` PopTracker Right)**; on Steam Deck handheld (`1280×800`), it uses **`376×800` PopTracker Left | `904×800` RetroArch Right** with a vertical stacked ALttP `user-override`.
+   - `snes-timer.py` also includes a global Steam Deck raw HID grip listener (`R4` Start/Pause, `R5` Reset, `L4` Save Run) that gracefully no-ops on desktop PCs without a Steam Deck controller.

@@ -1,0 +1,1419 @@
+#!/usr/bin/env python3
+"""SNES Randomizer Launcher — Steam Deck (SteamOS / KDE Plasma 6) Port.
+
+Features:
+- Dark obsidian (#10131B) + card (#191E2A) + SNES indigo (#8B7CF6) Qt6 UI
+- Auto-discovers installed PopTracker packs (.zip & folders, JSONC-safe)
+- RetroArch (Flatpak/EmuDeck) + Linux SNI UDP 55355 zero-Lua auto-tracking (plus BizHawk option)
+- Docked (>=1600px) & Handheld (1280x800) layout presets + KWin 6 Wayland snapping
+- Transparent floating 00:00 timer with tap-to-start/pause & retro SNES × Close All button
+- One-click ALTTPR Seed Roller (roll_alttpr.py + pyz3r, Celes sprite default)
+- Run History & PB Tracker (runs.json)
+- MSU-1 Custom Soundtrack selector (zero-space symlinks via .msu-active.json)
+- Archipelago Multiworld Quick-Launcher (ap-rooms.json + Archipelago AppImage SNI Client)
+"""
+
+import json
+import os
+import random
+import re
+import subprocess
+import sys
+import threading
+import time
+import zipfile
+from pathlib import Path
+
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QIcon, QPalette
+from PySide6.QtWidgets import (
+    QApplication,
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QFileDialog,
+    QFormLayout,
+    QFrame,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from kwin_snap import compute_geometries, detect_screen_size
+
+APP_DIR = Path(__file__).resolve().parent
+BIN_DIR = APP_DIR / "bin"
+PREFS_PATH = APP_DIR / "launcher-prefs.json"
+RUNS_PATH = APP_DIR / "runs.json"
+STATE_PATH = APP_DIR / "timer-state.json"
+AP_ROOMS_PATH = APP_DIR / "ap-rooms.json"
+MSU_DIR = APP_DIR / "MSU-1 Packs"
+MSU_ACTIVE_PATH = APP_DIR / ".msu-active.json"
+PRESETS_TRACKED_PATH = APP_DIR / "alttpr-presets.json"
+PRESETS_DECK_PATH = APP_DIR / "alttpr-presets-deck.json"
+RA_APPEND_CFG = APP_DIR / "retroarch-rando.cfg"
+ICON_PATH = APP_DIR / "snes-rando.png"
+TIMER_PATH = APP_DIR / "snes-timer.py"
+SNAPPER_PATH = APP_DIR / "kwin_snap.py"
+ROLLER_PATH = APP_DIR / "roll_alttpr.py"
+
+POPTRACKER_CFG = Path.home() / ".config" / "PopTracker" / "PopTracker.json"
+POPTRACKER_BIN = BIN_DIR / "PopTracker.AppImage"
+SNI_BIN = BIN_DIR / "sni"
+ARCHIPELAGO_BIN = Path.home() / "Applications" / "Archipelago_0.6.6_linux-x86_64.AppImage"
+RA_CORES_DIR = Path.home() / ".var" / "app" / "org.libretro.RetroArch" / "config" / "retroarch" / "cores"
+BIZHAWK_CMD = [
+    str(Path.home() / ".local" / "bin" / "distrobox-enter"),
+    "BizHawkDistro",
+    "--",
+    str(Path.home() / "Games" / "BizHawk" / "EmuHawkMono.sh"),
+]
+
+GAME_FILTERS = [
+    "All SNES Games",
+    "A Link to the Past",
+    "Soul Blazer",
+    "Mega Man X",
+    "Super Mario World",
+    "Illusion of Gaia",
+]
+
+LAYOUT_OPTIONS = [
+    ("auto", "Auto (Docked 61/39 or Handheld Split)"),
+    ("handheld_tracker_left", "Handheld Split — PopTracker Left (376) | Emulator Right (904)"),
+    ("handheld_emu_left", "Handheld Split — Emulator Left (904) | PopTracker Right (376)"),
+    ("docked_emu_left", "Docked Side-by-Side — Emulator Left (61%) | PopTracker Right (39%)"),
+    ("docked_tracker_left", "Docked Side-by-Side — PopTracker Left (39%) | Emulator Right (61%)"),
+    ("handheld_fullscreen", "Handheld Fullscreen + Quick-Switch (1280×800 Emu, Tracker behind)"),
+    ("split_50_tracker_left", "50 / 50 Split — PopTracker Left | Emulator Right"),
+    ("split_50_emu_left", "50 / 50 Split — Emulator Left | PopTracker Right"),
+]
+
+EMULATOR_OPTIONS = [
+    ("retroarch_bsnes_mercury", "RetroArch — bsnes-mercury (SNI Auto-Tracking, Recommended)"),
+    ("retroarch_bsnes", "RetroArch — bsnes"),
+    ("retroarch_snes9x", "RetroArch — snes9x"),
+    ("bizhawk", "BizHawk (Distrobox)"),
+]
+
+DARK_QSS = """
+* {
+    outline: none;
+}
+QWidget {
+    background-color: #0E1118;
+    color: #EAECEF;
+    font-family: "Noto Sans", "DejaVu Sans", sans-serif;
+    font-size: 13px;
+}
+QFrame#Card {
+    background-color: #161B26;
+    border: 1px solid #263044;
+    border-radius: 12px;
+}
+QLabel {
+    background-color: transparent;
+}
+QLabel#Title {
+    font-size: 19px;
+    font-weight: 700;
+    color: #F4F6FB;
+    letter-spacing: 0.2px;
+}
+QLabel#Subtitle {
+    font-size: 11px;
+    color: #8895B0;
+}
+QLabel#FieldLabel {
+    color: #AEB9CE;
+    font-weight: 600;
+    font-size: 12px;
+    padding-right: 4px;
+}
+QComboBox, QLineEdit {
+    background-color: #10141E;
+    color: #EEF1F8;
+    border: 1px solid #2B354B;
+    border-radius: 8px;
+    padding: 7px 11px;
+    min-height: 22px;
+}
+QComboBox:hover, QLineEdit:hover, QComboBox:focus, QLineEdit:focus {
+    border-color: #8B7CF6;
+    background-color: #131825;
+}
+QComboBox::drop-down {
+    subcontrol-origin: padding;
+    subcontrol-position: top right;
+    width: 26px;
+    border-left: 1px solid #232C3F;
+    border-top-right-radius: 8px;
+    border-bottom-right-radius: 8px;
+    background-color: #171D2B;
+}
+QComboBox::down-arrow {
+    width: 0px;
+    height: 0px;
+    border-left: 5px solid transparent;
+    border-right: 5px solid transparent;
+    border-top: 6px solid #9AA7C2;
+}
+QComboBox QAbstractItemView {
+    background-color: #161B26;
+    color: #EEF1F8;
+    selection-background-color: #7C6CF6;
+    selection-color: #FFFFFF;
+    border: 1px solid #35415C;
+    border-radius: 6px;
+    padding: 4px;
+}
+QPushButton {
+    background-color: #202738;
+    color: #E5E9F4;
+    border: 1px solid #323D57;
+    border-radius: 8px;
+    padding: 7px 14px;
+    font-weight: 600;
+}
+QPushButton:hover {
+    background-color: #2A3349;
+    border-color: #8B7CF6;
+    color: #FFFFFF;
+}
+QPushButton:pressed {
+    background-color: #1B2130;
+}
+QPushButton#Primary {
+    background-color: #7C6CF6;
+    color: #FFFFFF;
+    border: 1px solid #9B8EFA;
+    border-radius: 9px;
+    padding: 10px 24px;
+    font-size: 14px;
+    font-weight: 700;
+}
+QPushButton#Primary:hover {
+    background-color: #8F81FA;
+    border-color: #B4AAFC;
+}
+QPushButton#Primary:pressed {
+    background-color: #6B5CE0;
+}
+QPushButton#Danger {
+    background-color: #3D1922;
+    color: #FF9AA6;
+    border: 1px solid #8A2C3B;
+    border-radius: 9px;
+    padding: 10px 18px;
+    font-weight: 700;
+}
+QPushButton#Danger:hover {
+    background-color: #C4303E;
+    color: #FFFFFF;
+    border-color: #EB5462;
+}
+QPushButton#Danger:pressed {
+    background-color: #9E2430;
+}
+QPushButton#HeaderBtn {
+    background-color: #1A2030;
+    color: #D7DEF0;
+    border: 1px solid #2E3850;
+    border-radius: 8px;
+    padding: 6px 12px;
+    font-size: 12px;
+    font-weight: 600;
+}
+QPushButton#HeaderBtn:hover {
+    background-color: #262F45;
+    border-color: #8B7CF6;
+    color: #FFFFFF;
+}
+QCheckBox {
+    spacing: 9px;
+    color: #D5DCEA;
+    background-color: transparent;
+    padding: 2px 0px;
+}
+QCheckBox::indicator {
+    width: 18px;
+    height: 18px;
+    border-radius: 5px;
+    border: 1px solid #3D4966;
+    background-color: #10141E;
+}
+QCheckBox::indicator:hover {
+    border-color: #8B7CF6;
+}
+QCheckBox::indicator:checked {
+    background-color: #7C6CF6;
+    border-color: #9B8EFA;
+}
+QTableWidget {
+    background-color: #10141E;
+    alternate-background-color: #151A26;
+    color: #EAECEF;
+    gridline-color: #232B3D;
+    border: 1px solid #263044;
+    border-radius: 8px;
+}
+QHeaderView::section {
+    background-color: #1A2030;
+    color: #AEB9CE;
+    padding: 7px;
+    border: none;
+    border-bottom: 1px solid #263044;
+    font-weight: 600;
+}
+QDialog {
+    background-color: #0E1118;
+}
+"""
+
+
+def strip_jsonc(raw: str) -> str:
+    """Strip // and /* */ comments and trailing commas from JSONC manifests."""
+    # Remove block comments
+    raw = re.sub(r"/\*.*?\*/", "", raw, flags=re.DOTALL)
+    # Remove // comments not inside quotes
+    lines = []
+    for line in raw.splitlines():
+        in_str = False
+        esc = False
+        out = []
+        i = 0
+        while i < len(line):
+            ch = line[i]
+            if esc:
+                out.append(ch)
+                esc = False
+            elif ch == "\\" and in_str:
+                out.append(ch)
+                esc = True
+            elif ch == '"':
+                in_str = not in_str
+                out.append(ch)
+            elif not in_str and ch == "/" and i + 1 < len(line) and line[i + 1] == "/":
+                break
+            else:
+                out.append(ch)
+            i += 1
+        lines.append("".join(out))
+    cleaned = "\n".join(lines)
+    cleaned = re.sub(r",\s*([}\]])", r"\1", cleaned)
+    return cleaned
+
+
+def load_json_file(path: Path, default):
+    if not path.is_file():
+        return default
+    try:
+        return json.loads(path.read_text(encoding="utf-8-sig"))
+    except Exception:
+        return default
+
+
+def save_json_file(path: Path, data) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+
+def discover_poptracker_packs() -> list[dict]:
+    """Auto-discover PopTracker packs (.zip and directories) across standard Linux locations."""
+    search_dirs = [
+        Path.home() / "PopTracker" / "packs",
+        Path.home() / ".local" / "share" / "PopTracker" / "packs",
+        BIN_DIR / "packs",
+    ]
+    found: list[dict] = []
+    seen_keys: set[tuple[str, str]] = set()
+
+    def parse_manifest(raw_bytes: bytes, pack_path: Path) -> None:
+        try:
+            text = strip_jsonc(raw_bytes.decode("utf-8-sig", errors="replace"))
+            m = json.loads(text)
+        except Exception:
+            return
+        name = m.get("name") or pack_path.stem
+        uid = m.get("package_uid") or m.get("uid") or pack_path.stem
+        version = str(m.get("package_version") or m.get("version") or "")
+        variants = m.get("variants") or {}
+        if isinstance(variants, dict) and variants:
+            for vkey, vmeta in variants.items():
+                disp = vmeta.get("display_name", vkey) if isinstance(vmeta, dict) else str(vkey)
+                dedup = (str(pack_path.resolve()), vkey)
+                if dedup in seen_keys:
+                    continue
+                seen_keys.add(dedup)
+                label = f"{name} — {disp}" if disp != name else name
+                found.append({
+                    "label": label,
+                    "name": name,
+                    "path": str(pack_path),
+                    "uid": uid,
+                    "variant": vkey,
+                    "version": version,
+                })
+        else:
+            dedup = (str(pack_path.resolve()), "")
+            if dedup not in seen_keys:
+                seen_keys.add(dedup)
+                found.append({
+                    "label": name,
+                    "name": name,
+                    "path": str(pack_path),
+                    "uid": uid,
+                    "variant": "",
+                    "version": version,
+                })
+
+    for d in search_dirs:
+        if not d.is_dir():
+            continue
+        for entry in sorted(d.iterdir()):
+            if entry.is_file() and entry.suffix.lower() == ".zip":
+                try:
+                    with zipfile.ZipFile(entry, "r") as z:
+                        manifests = [n for n in z.namelist() if n.endswith("manifest.json")]
+                        if manifests:
+                            manifests.sort(key=len)
+                            parse_manifest(z.read(manifests[0]), entry)
+                except Exception:
+                    continue
+            elif entry.is_dir():
+                mf = entry / "manifest.json"
+                if mf.is_file():
+                    parse_manifest(mf.read_bytes(), entry)
+
+    found.sort(key=lambda p: p["label"].lower())
+    return found
+
+
+def infer_game_from_rom(rom_path: Path) -> str:
+    low = str(rom_path).lower()
+    if any(k in low for k in ("link to the past", "alttp", "keysanity", "ganon", "zelda")):
+        return "A Link to the Past"
+    if "soul blazer" in low or "soulblazer" in low:
+        return "Soul Blazer"
+    if "mega man" in low or "megaman" in low or "mmx" in low:
+        return "Mega Man X"
+    if "mario" in low or "smw" in low:
+        return "Super Mario World"
+    if "gaia" in low:
+        return "Illusion of Gaia"
+    return "All SNES Games"
+
+
+def best_pack_for_game(game: str, packs: list[dict], prefs: dict) -> int:
+    if not packs:
+        return -1
+    # Check remembered preference first
+    saved = prefs.get("game_packs", {}).get(game)
+    if saved:
+        for i, p in enumerate(packs):
+            if p["path"] == saved.get("path") and p["variant"] == saved.get("variant"):
+                return i
+
+    # Smart auto-match
+    g = game.lower()
+    keywords = {
+        "a link to the past": ["link to the past", "alttp"],
+        "soul blazer": ["soul blazer", "soulblazer"],
+        "mega man x": ["mega man", "mmx"],
+        "super mario world": ["mario world", "smw"],
+        "illusion of gaia": ["gaia"],
+    }.get(g, [])
+
+    candidates = []
+    for i, p in enumerate(packs):
+        hay = f"{p['label']} {p['uid']} {p['path']}".lower()
+        if any(k in hay for k in keywords):
+            score = 10
+            if g == "a link to the past" and "snes" in p["variant"].lower() and "race" not in p["variant"].lower():
+                score += 20
+            if g == "soul blazer" and "items_equipment-map_simple" == p["variant"]:
+                score += 15
+            candidates.append((score, i))
+    if candidates:
+        candidates.sort(reverse=True)
+        return candidates[0][1]
+    return 0
+
+
+def scan_roms(game_filter: str) -> list[Path]:
+    exts = {".sfc", ".smc"}
+    dirs: list[Path] = []
+    if game_filter == "All SNES Games":
+        for g in GAME_FILTERS[1:]:
+            d = APP_DIR / g
+            if d.is_dir():
+                dirs.append(d)
+        # Also include Desktop ALttP folder if present
+        desk_alttp = Path.home() / "Desktop" / "Emulation & Randomizers" / "A Link to the Past Randomizer ROMs"
+        if desk_alttp.is_dir():
+            dirs.append(desk_alttp)
+    else:
+        d = APP_DIR / game_filter
+        if d.is_dir():
+            dirs.append(d)
+        if game_filter == "A Link to the Past":
+            desk_alttp = Path.home() / "Desktop" / "Emulation & Randomizers" / "A Link to the Past Randomizer ROMs"
+            if desk_alttp.is_dir():
+                dirs.append(desk_alttp)
+
+    roms: list[Path] = []
+    seen: set[str] = set()
+    for d in dirs:
+        for root_dir, _, files in os.walk(d):
+            for fn in files:
+                p = Path(root_dir) / fn
+                if p.suffix.lower() in exts:
+                    key = str(p.resolve())
+                    if key not in seen:
+                        seen.add(key)
+                        roms.append(p)
+    roms.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    return roms
+
+
+def list_msu_packs() -> list[Path]:
+    if not MSU_DIR.is_dir():
+        return []
+    packs = []
+    for d in sorted(MSU_DIR.iterdir()):
+        if d.is_dir() and any(f.suffix.lower() == ".pcm" for f in d.iterdir() if f.is_file()):
+            packs.append(d)
+    return packs
+
+
+def cleanup_msu_links() -> None:
+    active = load_json_file(MSU_ACTIVE_PATH, [])
+    for p_str in active:
+        p = Path(p_str)
+        try:
+            if p.is_symlink() or p.is_file():
+                p.unlink()
+        except OSError:
+            pass
+    try:
+        if MSU_ACTIVE_PATH.is_file():
+            MSU_ACTIVE_PATH.unlink()
+    except OSError:
+        pass
+
+
+def apply_msu_pack(rom_path: Path, msu_choice: str) -> None:
+    cleanup_msu_links()
+    if not msu_choice or msu_choice == "None":
+        return
+    packs = list_msu_packs()
+    if not packs:
+        return
+    if msu_choice == "Random Installed Pack":
+        pack_dir = random.choice(packs)
+    else:
+        pack_dir = MSU_DIR / msu_choice
+        if not pack_dir.is_dir():
+            return
+
+    rom_dir = rom_path.parent
+    rom_base = rom_path.stem
+    created: list[str] = []
+
+    # Create empty <RomBase>.msu if pack has one or touch a marker
+    msu_target = rom_dir / f"{rom_base}.msu"
+    src_msus = [f for f in pack_dir.iterdir() if f.is_file() and f.suffix.lower() == ".msu"]
+    if not msu_target.exists():
+        if src_msus:
+            os.symlink(src_msus[0], msu_target)
+        else:
+            msu_target.write_bytes(b"")
+        created.append(str(msu_target))
+
+    for f in pack_dir.iterdir():
+        if f.is_file() and f.suffix.lower() == ".pcm":
+            m = re.search(r"-(\d+)\.pcm$", f.name, re.IGNORECASE)
+            if not m:
+                continue
+            track_num = m.group(1)
+            dst = rom_dir / f"{rom_base}-{track_num}.pcm"
+            if not dst.exists():
+                os.symlink(f, dst)
+                created.append(str(dst))
+
+    save_json_file(MSU_ACTIVE_PATH, created)
+
+
+def update_poptracker_config(pack: dict | None, at_uri: str | None = None, at_slot: str | None = None) -> None:
+    cfg = load_json_file(POPTRACKER_CFG, {})
+    if pack:
+        cfg["pack"] = {
+            "path": pack["path"],
+            "uid": pack["uid"],
+            "variant": pack["variant"],
+            "version": pack["version"],
+        }
+    if at_uri is not None:
+        cfg["at_uri"] = at_uri
+    if at_slot is not None:
+        cfg["at_slot"] = at_slot
+    save_json_file(POPTRACKER_CFG, cfg)
+
+
+def close_all_apps() -> None:
+    for pat in (
+        "[k]win_snap.py",
+        "[s]nes-timer.py",
+        "[r]etroarch",
+        "[E]muHawk.exe",
+        "[s]nes9x",
+        "[p]optracker",
+        "[A]rchipelago",
+        "[s]ni",
+    ):
+        subprocess.run(["pkill", "-fi", pat], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.run(["flatpak", "kill", "org.libretro.RetroArch"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.run(["qdbus6", "org.kde.KWin", "/Scripting", "unloadScript", "snes_rando_timer_pin"],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    marker = APP_DIR / ".taskbar-restore"
+    if marker.is_file():
+        subprocess.run(
+            ["qdbus6", "org.kde.plasmashell", "/PlasmaShell", "evaluateScript",
+             "for (var i = 0; i < panelIds.length; i++) panelById(panelIds[i]).hiding = 'none';"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        try:
+            marker.unlink()
+        except OSError:
+            pass
+
+
+def ensure_deck_presets() -> dict:
+    """Load Steam Deck ALTTPR presets (falling back to tracked alttpr-presets.json with Linux paths)."""
+    if PRESETS_DECK_PATH.is_file():
+        return load_json_file(PRESETS_DECK_PATH, {})
+    base = load_json_file(PRESETS_TRACKED_PATH, {})
+    base["output_dir"] = str(APP_DIR / "A Link to the Past")
+    if ":\\" in str(base.get("base_rom", "")):
+        base["base_rom"] = ""
+    save_json_file(PRESETS_DECK_PATH, base)
+    return base
+
+
+class RollWorker(QObject):
+    finished = Signal(dict)
+    failed = Signal(str)
+
+    def __init__(self, preset_key: str, sprite: str) -> None:
+        super().__init__()
+        self.preset_key = preset_key
+        self.sprite = sprite
+
+    def run(self) -> None:
+        try:
+            cmd = [
+                sys.executable,
+                str(ROLLER_PATH),
+                "--config",
+                str(PRESETS_DECK_PATH),
+                "--preset",
+                self.preset_key,
+            ]
+            if self.sprite:
+                cmd.extend(["--sprite", self.sprite])
+            res = subprocess.run(cmd, capture_output=True, text=True, timeout=90)
+            if res.returncode != 0:
+                err = res.stderr.strip() or res.stdout.strip() or "Seed roll failed."
+                try:
+                    err = json.loads(err).get("error", err)
+                except Exception:
+                    pass
+                self.failed.emit(err)
+                return
+            data = json.loads(res.stdout.strip().splitlines()[-1])
+            self.finished.emit(data)
+        except Exception as exc:
+            self.failed.emit(str(exc))
+
+
+class RollSeedDialog(QDialog):
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Roll ALTTPR Seed")
+        self.setMinimumWidth(520)
+        self.rolled_rom: str | None = None
+        self.cfg = ensure_deck_presets()
+
+        lay = QVBoxLayout(self)
+        lay.setSpacing(10)
+
+        form = QFormLayout()
+        form.setSpacing(8)
+
+        # Base ROM selector
+        rom_row = QHBoxLayout()
+        self.base_rom_edit = QLineEdit(self.cfg.get("base_rom", ""))
+        self.base_rom_edit.setPlaceholderText("Path to Zelda no Densetsu: Kamigami no Triforce (JP v1.0).sfc")
+        btn_browse = QPushButton("Browse...")
+        btn_browse.clicked.connect(self._browse_base_rom)
+        rom_row.addWidget(self.base_rom_edit, 1)
+        rom_row.addWidget(btn_browse)
+        form.addRow("Base JP v1.0 ROM:", rom_row)
+
+        # Preset selector
+        self.preset_combo = QComboBox()
+        self.preset_keys: list[str] = []
+        for k, v in self.cfg.get("presets", {}).items():
+            self.preset_keys.append(k)
+            self.preset_combo.addItem(v.get("label", k))
+        form.addRow("Preset:", self.preset_combo)
+
+        # Sprite
+        self.sprite_edit = QLineEdit(self.cfg.get("default_sprite", "Celes"))
+        form.addRow("Sprite:", self.sprite_edit)
+
+        lay.addLayout(form)
+
+        self.status_lbl = QLabel("Quickswap ON · MSU-1 Resume ON · Saves into ~/Games/SNES Randomizers/A Link to the Past/")
+        self.status_lbl.setObjectName("Subtitle")
+        lay.addWidget(self.status_lbl)
+
+        btns = QHBoxLayout()
+        btns.addStretch(1)
+        self.btn_cancel = QPushButton("Cancel")
+        self.btn_cancel.clicked.connect(self.reject)
+        self.btn_roll = QPushButton("Roll && Patch Seed")
+        self.btn_roll.setObjectName("Primary")
+        self.btn_roll.clicked.connect(self._start_roll)
+        btns.addWidget(self.btn_cancel)
+        btns.addWidget(self.btn_roll)
+        lay.addLayout(btns)
+
+    def _browse_base_rom(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Select ALttP JP v1.0 Base ROM",
+            str(Path.home()),
+            "SNES ROMs (*.sfc *.smc);;All Files (*)",
+        )
+        if path:
+            self.base_rom_edit.setText(path)
+
+    def _start_roll(self) -> None:
+        base_rom = self.base_rom_edit.text().strip()
+        if not base_rom or not os.path.isfile(base_rom):
+            QMessageBox.warning(self, "Base ROM Required", "Please select your base ALttP JP v1.0 (.sfc/.smc) ROM first.")
+            return
+        self.cfg["base_rom"] = base_rom
+        self.cfg["default_sprite"] = self.sprite_edit.text().strip() or "Celes"
+        self.cfg["output_dir"] = str(APP_DIR / "A Link to the Past")
+        save_json_file(PRESETS_DECK_PATH, self.cfg)
+
+        preset_key = self.preset_keys[self.preset_combo.currentIndex()]
+        self.btn_roll.setEnabled(False)
+        self.status_lbl.setText("Rolling seed on alttpr.com and patching ROM... (10-20s)")
+
+        self.worker = RollWorker(preset_key, self.cfg["default_sprite"])
+        self.worker.finished.connect(self._on_done)
+        self.worker.failed.connect(self._on_err)
+        threading.Thread(target=self.worker.run, daemon=True).start()
+
+    def _on_done(self, data: dict) -> None:
+        self.rolled_rom = data.get("rom_path")
+        QMessageBox.information(
+            self,
+            "Seed Rolled!",
+            f"Saved: {data.get('filename')}\nHash: {data.get('hash')}\nSprite: {data.get('sprite')}\nPermalink: {data.get('url')}",
+        )
+        self.accept()
+
+    def _on_err(self, msg: str) -> None:
+        self.btn_roll.setEnabled(True)
+        self.status_lbl.setText("Error rolling seed.")
+        QMessageBox.critical(self, "Roll Failed", msg)
+
+
+class HistoryDialog(QDialog):
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Run History & PB Tracker")
+        self.resize(680, 440)
+        self.runs = load_json_file(RUNS_PATH, [])
+
+        lay = QVBoxLayout(self)
+        top = QHBoxLayout()
+        top.addWidget(QLabel("Filter Game:"))
+        self.game_combo = QComboBox()
+        games = ["All Games"] + sorted({r.get("game", "Unknown") for r in self.runs})
+        self.game_combo.addItems(games)
+        self.game_combo.currentTextChanged.connect(self._refresh)
+        top.addWidget(self.game_combo)
+        top.addStretch(1)
+        self.stats_lbl = QLabel("")
+        self.stats_lbl.setObjectName("FieldLabel")
+        top.addWidget(self.stats_lbl)
+        lay.addLayout(top)
+
+        self.table = QTableWidget(0, 4)
+        self.table.setHorizontalHeaderLabels(["Date", "Game", "Seed", "Time"])
+        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        self.table.setAlternatingRowColors(True)
+        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        lay.addWidget(self.table)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch(1)
+        btn_close = QPushButton("Close")
+        btn_close.clicked.connect(self.accept)
+        btn_row.addWidget(btn_close)
+        lay.addLayout(btn_row)
+
+        self._refresh()
+
+    def _refresh(self) -> None:
+        filt = self.game_combo.currentText()
+        items = [r for r in self.runs if filt == "All Games" or r.get("game") == filt]
+        items = list(reversed(items))
+        self.table.setRowCount(len(items))
+        secs = [int(r.get("seconds", 0)) for r in items if int(r.get("seconds", 0)) > 0]
+        if secs:
+            pb = min(secs)
+            avg = sum(secs) // len(secs)
+            def fmt(s):
+                h, m, sc = s // 3600, (s % 3600) // 60, s % 60
+                return f"{h}:{m:02d}:{sc:02d}" if h else f"{m:02d}:{sc:02d}"
+            self.stats_lbl.setText(f"Runs: {len(items)}  ·  PB: {fmt(pb)}  ·  Avg: {fmt(avg)}")
+        else:
+            self.stats_lbl.setText(f"Runs: {len(items)}")
+
+        for row, r in enumerate(items):
+            self.table.setItem(row, 0, QTableWidgetItem(str(r.get("date", ""))))
+            self.table.setItem(row, 1, QTableWidgetItem(str(r.get("game", ""))))
+            self.table.setItem(row, 2, QTableWidgetItem(str(r.get("seed", ""))))
+            self.table.setItem(row, 3, QTableWidgetItem(str(r.get("time", ""))))
+
+
+class ArchipelagoDialog(QDialog):
+    def __init__(self, packs: list[dict], parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Archipelago Multiworld Quick-Launcher")
+        self.resize(620, 440)
+        self.packs = packs
+        self.rooms: list[dict] = load_json_file(AP_ROOMS_PATH, [])
+        self.selected_room: dict | None = None
+
+        lay = QVBoxLayout(self)
+
+        top = QHBoxLayout()
+        top.addWidget(QLabel("Saved Room:"))
+        self.room_combo = QComboBox()
+        self.room_combo.currentIndexChanged.connect(self._load_selected)
+        top.addWidget(self.room_combo, 1)
+        btn_new = QPushButton("+ New")
+        btn_new.clicked.connect(self._new_room)
+        btn_del = QPushButton("Delete")
+        btn_del.clicked.connect(self._delete_room)
+        top.addWidget(btn_new)
+        top.addWidget(btn_del)
+        lay.addLayout(top)
+
+        form = QFormLayout()
+        self.name_edit = QLineEdit()
+        self.host_edit = QLineEdit()
+        self.host_edit.setPlaceholderText("archipelago.gg:38281")
+        self.slot_edit = QLineEdit()
+        self.pw_edit = QLineEdit()
+        self.pw_edit.setPlaceholderText("Optional")
+        self.url_edit = QLineEdit()
+        self.url_edit.setPlaceholderText("Optional Web Room / Tracker URL (opens in browser)")
+
+        rom_row = QHBoxLayout()
+        self.rom_edit = QLineEdit()
+        btn_rom = QPushButton("Browse...")
+        btn_rom.clicked.connect(self._browse_rom)
+        rom_row.addWidget(self.rom_edit, 1)
+        rom_row.addWidget(btn_rom)
+
+        self.pack_combo = QComboBox()
+        for p in self.packs:
+            self.pack_combo.addItem(p["label"])
+
+        self.msu_combo = QComboBox()
+        self.msu_combo.addItem("None")
+        self.msu_combo.addItem("Random Installed Pack")
+        for mp in list_msu_packs():
+            self.msu_combo.addItem(mp.name)
+
+        form.addRow("Room Name:", self.name_edit)
+        form.addRow("Host : Port:", self.host_edit)
+        form.addRow("Slot Name:", self.slot_edit)
+        form.addRow("Password:", self.pw_edit)
+        form.addRow("ROM File:", rom_row)
+        form.addRow("AP PopTracker Pack:", self.pack_combo)
+        form.addRow("MSU-1 Pack:", self.msu_combo)
+        form.addRow("Web Room URL:", self.url_edit)
+        lay.addLayout(form)
+
+        btns = QHBoxLayout()
+        btn_save = QPushButton("Save Room")
+        btn_save.clicked.connect(self._save_room)
+        btns.addWidget(btn_save)
+        btns.addStretch(1)
+        btn_cancel = QPushButton("Cancel")
+        btn_cancel.clicked.connect(self.reject)
+        btn_go = QPushButton("Launch AP Room")
+        btn_go.setObjectName("Primary")
+        btn_go.clicked.connect(self._launch_room)
+        btns.addWidget(btn_cancel)
+        btns.addWidget(btn_go)
+        lay.addLayout(btns)
+
+        self._rebuild_combo()
+
+    def _rebuild_combo(self) -> None:
+        self.room_combo.blockSignals(True)
+        self.room_combo.clear()
+        for r in self.rooms:
+            self.room_combo.addItem(r.get("name") or r.get("host", "Unnamed Room"))
+        self.room_combo.blockSignals(False)
+        if self.rooms:
+            self.room_combo.setCurrentIndex(0)
+            self._load_selected(0)
+
+    def _load_selected(self, idx: int) -> None:
+        if not (0 <= idx < len(self.rooms)):
+            return
+        r = self.rooms[idx]
+        self.name_edit.setText(r.get("name", ""))
+        self.host_edit.setText(r.get("host", ""))
+        self.slot_edit.setText(r.get("slot", ""))
+        self.pw_edit.setText(r.get("password", ""))
+        self.rom_edit.setText(r.get("rom", ""))
+        self.url_edit.setText(r.get("url", ""))
+        p_label = r.get("pack_label", "")
+        pi = self.pack_combo.findText(p_label)
+        if pi >= 0:
+            self.pack_combo.setCurrentIndex(pi)
+        mi = self.msu_combo.findText(r.get("msu", "None"))
+        if mi >= 0:
+            self.msu_combo.setCurrentIndex(mi)
+
+    def _new_room(self) -> None:
+        self.name_edit.clear()
+        self.host_edit.clear()
+        self.slot_edit.clear()
+        self.pw_edit.clear()
+        self.rom_edit.clear()
+        self.url_edit.clear()
+        self.name_edit.setFocus()
+
+    def _delete_room(self) -> None:
+        idx = self.room_combo.currentIndex()
+        if 0 <= idx < len(self.rooms):
+            self.rooms.pop(idx)
+            save_json_file(AP_ROOMS_PATH, self.rooms)
+            self._rebuild_combo()
+
+    def _browse_rom(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Select Archipelago SNES ROM", str(APP_DIR), "SNES ROMs (*.sfc *.smc);;All Files (*)"
+        )
+        if path:
+            self.rom_edit.setText(path)
+
+    def _collect_room(self) -> dict:
+        return {
+            "name": self.name_edit.text().strip() or self.host_edit.text().strip(),
+            "host": self.host_edit.text().strip(),
+            "slot": self.slot_edit.text().strip(),
+            "password": self.pw_edit.text().strip(),
+            "rom": self.rom_edit.text().strip(),
+            "pack_label": self.pack_combo.currentText(),
+            "msu": self.msu_combo.currentText(),
+            "url": self.url_edit.text().strip(),
+        }
+
+    def _save_room(self) -> dict:
+        room = self._collect_room()
+        existing = next((i for i, r in enumerate(self.rooms) if r.get("name") == room["name"]), -1)
+        if existing >= 0:
+            self.rooms[existing] = room
+        else:
+            self.rooms.append(room)
+        save_json_file(AP_ROOMS_PATH, self.rooms)
+        self._rebuild_combo()
+        idx = next((i for i, r in enumerate(self.rooms) if r.get("name") == room["name"]), 0)
+        self.room_combo.setCurrentIndex(idx)
+        return room
+
+    def _launch_room(self) -> None:
+        room = self._save_room()
+        if not room["host"] or not room["slot"]:
+            QMessageBox.warning(self, "Missing Fields", "Please enter both Host:Port and Slot Name.")
+            return
+        self.selected_room = room
+        self.accept()
+
+
+class SNESRandomizerLauncher(QWidget):
+    def __init__(self) -> None:
+        super().__init__()
+        self.prefs = load_json_file(PREFS_PATH, {})
+        self.packs = discover_poptracker_packs()
+        self.roms: list[Path] = []
+        self.screen_w, self.screen_h = detect_screen_size()
+
+        self.setWindowTitle("SNES Randomizer Launcher")
+        if ICON_PATH.is_file():
+            self.setWindowIcon(QIcon(str(ICON_PATH)))
+        self.setMinimumSize(700, 520)
+        self.resize(740, 560)
+
+        self._build_ui()
+        self._restore_prefs()
+        self._refresh_roms()
+
+    def _build_ui(self) -> None:
+        root = QVBoxLayout(self)
+        root.setContentsMargins(16, 14, 16, 14)
+        root.setSpacing(12)
+
+        # Header
+        hdr = QHBoxLayout()
+        if ICON_PATH.is_file():
+            ico_lbl = QLabel()
+            ico_lbl.setPixmap(QIcon(str(ICON_PATH)).pixmap(36, 36))
+            hdr.addWidget(ico_lbl)
+
+        title_col = QVBoxLayout()
+        title_col.setSpacing(1)
+        t_lbl = QLabel("SNES Randomizer Launcher")
+        t_lbl.setObjectName("Title")
+        mode_tag = "Docked" if self.screen_w >= 1600 else "Steam Deck Handheld"
+        s_lbl = QLabel(f"{mode_tag} · {self.screen_w}×{self.screen_h} · {len(self.packs)} PopTracker pack variants found")
+        s_lbl.setObjectName("Subtitle")
+        title_col.addWidget(t_lbl)
+        title_col.addWidget(s_lbl)
+        hdr.addLayout(title_col, 1)
+
+        btn_roll = QPushButton("Roll Seed")
+        btn_roll.setObjectName("HeaderBtn")
+        btn_roll.clicked.connect(self._open_roll_seed)
+        btn_hist = QPushButton("History")
+        btn_hist.setObjectName("HeaderBtn")
+        btn_hist.clicked.connect(self._open_history)
+        btn_ap = QPushButton("Archipelago")
+        btn_ap.setObjectName("HeaderBtn")
+        btn_ap.clicked.connect(self._open_archipelago)
+        hdr.addWidget(btn_roll)
+        hdr.addWidget(btn_hist)
+        hdr.addWidget(btn_ap)
+        root.addLayout(hdr)
+
+        # Main Card
+        card = QFrame()
+        card.setObjectName("Card")
+        c_lay = QVBoxLayout(card)
+        c_lay.setContentsMargins(16, 14, 16, 14)
+        c_lay.setSpacing(10)
+
+        form = QFormLayout()
+        form.setSpacing(10)
+        form.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+        # Game Filter
+        gf_row = QHBoxLayout()
+        self.game_combo = QComboBox()
+        self.game_combo.addItems(GAME_FILTERS)
+        self.game_combo.currentTextChanged.connect(self._on_game_changed)
+        btn_folder = QPushButton("ROM Folder")
+        btn_folder.clicked.connect(self._open_rom_folder)
+        gf_row.addWidget(self.game_combo, 1)
+        gf_row.addWidget(btn_folder)
+        form.addRow(self._lbl("Game Filter:"), gf_row)
+
+        # ROM File
+        rom_row = QHBoxLayout()
+        self.rom_combo = QComboBox()
+        self.rom_combo.currentIndexChanged.connect(self._on_rom_changed)
+        btn_browse = QPushButton("Browse...")
+        btn_browse.clicked.connect(self._browse_rom)
+        rom_row.addWidget(self.rom_combo, 1)
+        rom_row.addWidget(btn_browse)
+        form.addRow(self._lbl("ROM File:"), rom_row)
+
+        # PopTracker Pack
+        self.pack_combo = QComboBox()
+        for p in self.packs:
+            self.pack_combo.addItem(p["label"])
+        self.pack_combo.currentIndexChanged.connect(self._on_pack_changed)
+        form.addRow(self._lbl("PopTracker Pack:"), self.pack_combo)
+
+        # Emulator
+        self.emu_combo = QComboBox()
+        for _, label in EMULATOR_OPTIONS:
+            self.emu_combo.addItem(label)
+        form.addRow(self._lbl("Emulator:"), self.emu_combo)
+
+        # Window Layout
+        self.layout_combo = QComboBox()
+        for _, label in LAYOUT_OPTIONS:
+            self.layout_combo.addItem(label)
+        form.addRow(self._lbl("Window Layout:"), self.layout_combo)
+
+        # MSU-1 Soundtrack
+        self.msu_combo = QComboBox()
+        self.msu_combo.addItem("None")
+        self.msu_combo.addItem("Random Installed Pack")
+        for mp in list_msu_packs():
+            self.msu_combo.addItem(mp.name)
+        form.addRow(self._lbl("MSU-1 Soundtrack:"), self.msu_combo)
+
+        c_lay.addLayout(form)
+
+        # Toggles
+        self.chk_timer = QCheckBox("Launch transparent floating timer (Tap/F6 Start·Pause · Double-Tap/F7 Reset · F8 Save)")
+        self.chk_timer.setChecked(True)
+        self.chk_sni = QCheckBox("Enable SNES Auto-Tracking (SNI)")
+        self.chk_sni.setChecked(True)
+        self.chk_borderless = QCheckBox("Borderless fullscreen (hide KDE taskbar)")
+        self.chk_borderless.setChecked(True)
+        c_lay.addWidget(self.chk_timer)
+        c_lay.addWidget(self.chk_sni)
+        c_lay.addWidget(self.chk_borderless)
+
+        root.addWidget(card, 1)
+
+        # Bottom Action Bar
+        bot = QHBoxLayout()
+        btn_close_all = QPushButton("Close All")
+        btn_close_all.setObjectName("Danger")
+        btn_close_all.clicked.connect(self._on_close_all)
+        bot.addWidget(btn_close_all)
+
+        bot.addStretch(1)
+
+        btn_cancel = QPushButton("Cancel")
+        btn_cancel.clicked.connect(self.close)
+        bot.addWidget(btn_cancel)
+
+        btn_launch = QPushButton("Launch && Snap")
+        btn_launch.setObjectName("Primary")
+        btn_launch.clicked.connect(self._on_launch)
+        bot.addWidget(btn_launch)
+
+        root.addLayout(bot)
+
+    def _lbl(self, text: str) -> QLabel:
+        l = QLabel(text)
+        l.setObjectName("FieldLabel")
+        return l
+
+    def _restore_prefs(self) -> None:
+        gf = self.prefs.get("game_filter", "All SNES Games")
+        idx = self.game_combo.findText(gf)
+        if idx >= 0:
+            self.game_combo.setCurrentIndex(idx)
+
+        emu_key = self.prefs.get("emulator", "retroarch_bsnes_mercury")
+        for i, (k, _) in enumerate(EMULATOR_OPTIONS):
+            if k == emu_key:
+                self.emu_combo.setCurrentIndex(i)
+                break
+
+        lay_key = self.prefs.get("layout", "auto")
+        for i, (k, _) in enumerate(LAYOUT_OPTIONS):
+            if k == lay_key:
+                self.layout_combo.setCurrentIndex(i)
+                break
+
+        msu = self.prefs.get("msu", "None")
+        mi = self.msu_combo.findText(msu)
+        if mi >= 0:
+            self.msu_combo.setCurrentIndex(mi)
+
+        self.chk_timer.setChecked(bool(self.prefs.get("launch_timer", True)))
+        self.chk_sni.setChecked(bool(self.prefs.get("enable_sni", True)))
+        self.chk_borderless.setChecked(bool(self.prefs.get("borderless", True)))
+
+    def _save_prefs(self) -> None:
+        self.prefs["game_filter"] = self.game_combo.currentText()
+        self.prefs["emulator"] = EMULATOR_OPTIONS[self.emu_combo.currentIndex()][0]
+        self.prefs["layout"] = LAYOUT_OPTIONS[self.layout_combo.currentIndex()][0]
+        self.prefs["msu"] = self.msu_combo.currentText()
+        self.prefs["launch_timer"] = self.chk_timer.isChecked()
+        self.prefs["enable_sni"] = self.chk_sni.isChecked()
+        self.prefs["borderless"] = self.chk_borderless.isChecked()
+        save_json_file(PREFS_PATH, self.prefs)
+
+    def _refresh_roms(self, select_path: str | None = None) -> None:
+        self.roms = scan_roms(self.game_combo.currentText())
+        self.rom_combo.blockSignals(True)
+        self.rom_combo.clear()
+        if self.roms:
+            for r in self.roms:
+                self.rom_combo.addItem(r.name, str(r))
+            if select_path:
+                for i, r in enumerate(self.roms):
+                    if str(r.resolve()) == str(Path(select_path).resolve()):
+                        self.rom_combo.setCurrentIndex(i)
+                        break
+        else:
+            self.rom_combo.addItem("(No .sfc/.smc ROMs found — click Browse... or Roll Seed)", "")
+        self.rom_combo.blockSignals(False)
+        self._on_rom_changed()
+
+    def _on_game_changed(self) -> None:
+        self._refresh_roms()
+
+    def _on_rom_changed(self) -> None:
+        rom_str = self.rom_combo.currentData()
+        game = self.game_combo.currentText()
+        if game == "All SNES Games" and rom_str:
+            game = infer_game_from_rom(Path(rom_str))
+        pi = best_pack_for_game(game, self.packs, self.prefs)
+        if 0 <= pi < self.pack_combo.count():
+            self.pack_combo.blockSignals(True)
+            self.pack_combo.setCurrentIndex(pi)
+            self.pack_combo.blockSignals(False)
+
+    def _on_pack_changed(self) -> None:
+        idx = self.pack_combo.currentIndex()
+        if not (0 <= idx < len(self.packs)):
+            return
+        game = self.game_combo.currentText()
+        rom_str = self.rom_combo.currentData()
+        if game == "All SNES Games" and rom_str:
+            game = infer_game_from_rom(Path(rom_str))
+        if game != "All SNES Games":
+            gp = self.prefs.setdefault("game_packs", {})
+            gp[game] = {"path": self.packs[idx]["path"], "variant": self.packs[idx]["variant"]}
+            save_json_file(PREFS_PATH, self.prefs)
+
+    def _open_rom_folder(self) -> None:
+        gf = self.game_combo.currentText()
+        target = APP_DIR / gf if gf != "All SNES Games" and (APP_DIR / gf).is_dir() else APP_DIR
+        subprocess.Popen(["xdg-open", str(target)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def _browse_rom(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Select SNES Randomizer ROM", str(APP_DIR), "SNES ROMs (*.sfc *.smc);;All Files (*)"
+        )
+        if path:
+            p = Path(path)
+            self.roms.insert(0, p)
+            self.rom_combo.blockSignals(True)
+            self.rom_combo.insertItem(0, p.name, str(p))
+            self.rom_combo.setCurrentIndex(0)
+            self.rom_combo.blockSignals(False)
+            self._on_rom_changed()
+
+    def _open_roll_seed(self) -> None:
+        dlg = RollSeedDialog(self)
+        if dlg.exec() == QDialog.DialogCode.Accepted and dlg.rolled_rom:
+            idx = self.game_combo.findText("A Link to the Past")
+            if idx >= 0:
+                self.game_combo.setCurrentIndex(idx)
+            self._refresh_roms(select_path=dlg.rolled_rom)
+
+    def _open_history(self) -> None:
+        HistoryDialog(self).exec()
+
+    def _open_archipelago(self) -> None:
+        dlg = ArchipelagoDialog(self.packs, self)
+        if dlg.exec() == QDialog.DialogCode.Accepted and dlg.selected_room:
+            room = dlg.selected_room
+            pack = next((p for p in self.packs if p["label"] == room.get("pack_label")), None)
+            rom_path = Path(room["rom"]) if room.get("rom") else None
+            self._launch_stack(
+                rom_path=rom_path,
+                pack=pack,
+                msu_choice=room.get("msu", "None"),
+                ap_room=room,
+            )
+
+    def _on_close_all(self) -> None:
+        close_all_apps()
+        QMessageBox.information(self, "Closed", "Closed Emulator, PopTracker, SNI, Archipelago, and Timer.")
+
+    def _on_launch(self) -> None:
+        rom_str = self.rom_combo.currentData()
+        if not rom_str or not os.path.isfile(rom_str):
+            QMessageBox.warning(self, "No ROM Selected", "Please select a SNES ROM (or click Roll Seed / Browse...).")
+            return
+        pack = self.packs[self.pack_combo.currentIndex()] if 0 <= self.pack_combo.currentIndex() < len(self.packs) else None
+        self._launch_stack(rom_path=Path(rom_str), pack=pack, msu_choice=self.msu_combo.currentText())
+
+    def _launch_stack(
+        self,
+        rom_path: Path | None,
+        pack: dict | None,
+        msu_choice: str = "None",
+        ap_room: dict | None = None,
+    ) -> None:
+        self._save_prefs()
+        emu_key = EMULATOR_OPTIONS[self.emu_combo.currentIndex()][0]
+        layout_key = LAYOUT_OPTIONS[self.layout_combo.currentIndex()][0]
+        cover_taskbar = self.chk_borderless.isChecked()
+        use_sni = self.chk_sni.isChecked()
+        use_timer = self.chk_timer.isChecked()
+
+        # 1. Apply MSU-1 symlinks if requested
+        if rom_path and rom_path.is_file():
+            apply_msu_pack(rom_path, msu_choice)
+
+        # 2. Update PopTracker.json before launch
+        update_poptracker_config(
+            pack,
+            at_uri=ap_room["host"] if ap_room else None,
+            at_slot=ap_room["slot"] if ap_room else None,
+        )
+
+        # 3. Launch Emulator FIRST (critical for SNI UDP 55355!)
+        if emu_key.startswith("retroarch"):
+            core_map = {
+                "retroarch_bsnes_mercury": "bsnes_mercury_balanced_libretro.so",
+                "retroarch_bsnes": "bsnes_libretro.so",
+                "retroarch_snes9x": "snes9x_libretro.so",
+            }
+            core_name = core_map.get(emu_key, "bsnes_mercury_balanced_libretro.so")
+            core_path = RA_CORES_DIR / core_name
+            ra_cmd = [
+                "flatpak",
+                "run",
+                "--env=SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS=1",
+                "org.libretro.RetroArch",
+            ]
+            if RA_APPEND_CFG.is_file() and layout_key != "handheld_fullscreen":
+                ra_cmd.extend(["--appendconfig", str(RA_APPEND_CFG)])
+            if core_path.is_file():
+                ra_cmd.extend(["-L", str(core_path)])
+            if rom_path and rom_path.is_file():
+                ra_cmd.append(str(rom_path))
+            subprocess.Popen(ra_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        else:
+            bh_cmd = list(BIZHAWK_CMD)
+            if rom_path and rom_path.is_file():
+                bh_cmd.append(str(rom_path))
+            subprocess.Popen(bh_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+
+        # 4. Hide launcher immediately, wait ~1.5s for RetroArch UDP 55355 to open,
+        # then restart SNI fresh + launch PopTracker + Timer + KWin Snapper before exiting.
+        self.hide()
+
+        def _finish_launch() -> None:
+            if use_sni and SNI_BIN.is_file():
+                subprocess.run(["pkill", "-fi", "[s]ni"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                time.sleep(0.2)
+                subprocess.Popen([str(SNI_BIN)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                time.sleep(0.4)
+
+            if ap_room and ARCHIPELAGO_BIN.is_file():
+                ap_cmd = [
+                    str(ARCHIPELAGO_BIN),
+                    "SNI Client",
+                    "--",
+                    "--connect",
+                    ap_room["host"],
+                    "--name",
+                    ap_room["slot"],
+                ]
+                if ap_room.get("password"):
+                    ap_cmd.extend(["--password", ap_room["password"]])
+                subprocess.Popen(ap_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                if ap_room.get("url"):
+                    subprocess.Popen(["xdg-open", ap_room["url"]], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+            if POPTRACKER_BIN.is_file():
+                subprocess.run(["pkill", "-fi", "[p]optracker"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                time.sleep(0.15)
+                pop_cmd = [str(POPTRACKER_BIN)]
+                if pack and pack.get("variant"):
+                    pop_cmd.extend(["--pack-variant", pack["variant"]])
+                if pack and pack.get("path"):
+                    pop_cmd.append(pack["path"])
+                pop_env = os.environ.copy()
+                pop_env.pop("VIRTUAL_ENV", None)
+                pop_log = open("/tmp/snes-rando-poptracker.log", "wb")
+                subprocess.Popen(
+                    pop_cmd,
+                    cwd=str(Path.home()),
+                    env=pop_env,
+                    stdout=pop_log,
+                    stderr=subprocess.STDOUT,
+                    start_new_session=True,
+                )
+
+            if use_timer and TIMER_PATH.is_file():
+                geo = compute_geometries(self.screen_w, self.screen_h, layout_key)
+                game_name = infer_game_from_rom(rom_path) if rom_path else self.game_combo.currentText()
+                if game_name == "All SNES Games":
+                    game_name = "SNES Randomizer"
+                seed_name = rom_path.stem if rom_path else "Manual Run"
+                saved_states = load_json_file(STATE_PATH, {})
+                start_sec = float(saved_states.get(seed_name, {}).get("seconds", 0.0))
+                timer_cmd = [
+                    sys.executable,
+                    str(TIMER_PATH),
+                    "--anchor-right",
+                    str(geo["timer_anchor_right"]),
+                    "--anchor-bottom",
+                    str(geo["timer_anchor_bottom"]),
+                    "--game",
+                    game_name,
+                    "--seed",
+                    seed_name,
+                    "--runs-file",
+                    str(RUNS_PATH),
+                    "--state-file",
+                    str(STATE_PATH),
+                    "--start-seconds",
+                    str(start_sec),
+                    "--layout",
+                    layout_key,
+                ]
+                subprocess.Popen(timer_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+
+            if SNAPPER_PATH.is_file():
+                snap_cmd = [sys.executable, str(SNAPPER_PATH), layout_key, "--watch", "16"]
+                if not cover_taskbar:
+                    snap_cmd.append("--windowed")
+                subprocess.Popen(snap_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+
+            QApplication.instance().quit()
+
+        QTimer.singleShot(1500, _finish_launch)
+
+
+def main() -> None:
+    app = QApplication(sys.argv)
+    app.setStyle("Fusion")
+    pal = QPalette()
+    pal.setColor(QPalette.ColorRole.Window, QColor("#0E1118"))
+    pal.setColor(QPalette.ColorRole.WindowText, QColor("#EAECEF"))
+    pal.setColor(QPalette.ColorRole.Base, QColor("#10141E"))
+    pal.setColor(QPalette.ColorRole.AlternateBase, QColor("#161B26"))
+    pal.setColor(QPalette.ColorRole.Text, QColor("#EAECEF"))
+    pal.setColor(QPalette.ColorRole.Button, QColor("#202738"))
+    pal.setColor(QPalette.ColorRole.ButtonText, QColor("#EAECEF"))
+    pal.setColor(QPalette.ColorRole.Highlight, QColor("#7C6CF6"))
+    pal.setColor(QPalette.ColorRole.HighlightedText, QColor("#FFFFFF"))
+    app.setPalette(pal)
+    app.setDesktopFileName("snes-rando-launcher")
+    app.setStyleSheet(DARK_QSS)
+    if ICON_PATH.is_file():
+        app.setWindowIcon(QIcon(str(ICON_PATH)))
+    win = SNESRandomizerLauncher()
+    win.show()
+    sys.exit(app.exec())
+
+
+if __name__ == "__main__":
+    main()
