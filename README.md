@@ -31,6 +31,13 @@ Clone my private repo https://github.com/mwgit993/snes-randomizer-launcher.git i
 - **[STEAM_DECK_PORT_SPEC.md](STEAM_DECK_PORT_SPEC.md)** — For porting to your **home Steam Deck** (SteamOS Handheld & Docked)
 
 ## Included Windows Files
-- `SNES-Rando-Launcher.ps1` — Dark obsidian / SNES-indigo GUI launcher with auto-pack discovery, SNI startup sequencing, window snapping, and DS4Windows integration
-- `SNES-Timer.ps1` — Transparent always-on-top `00:00` timer (`F6` Start/Pause, `F7` Reset, retro 16-bit SNES `×` Close All button)
-- `snes-rando.ico` — Custom 64×64 SNES 4-button diamond icon
+- `SNES-Rando-Launcher.ps1` — Dark obsidian / SNES-indigo GUI launcher with:
+  - Auto-discovery of all installed SNES PopTracker packs (`.zip` & folders, handling `//` and `/* */` JSONC comments) + per-game remembered pack preferences
+  - One-click **Roll Seed** dialog (`roll_alttpr.py` + `alttpr-presets.json`, default **Celes (FF6)** sprite, Quickswap, MSU-1 Resume)
+  - **Run History & PB Tracker** (`F8` on timer to save run with gold flash + `History` table showing PBs & averages)
+  - **MSU-1 Custom Soundtrack Selector** (`MSU-1 Packs/` with `None`, `Random`, or any pack via zero-space NTFS hardlinks)
+  - **Archipelago Multiworld Launcher** (saved rooms, `ArchipelagoSNIClient` auto-connect via `--connect`, PopTracker `at_uri`/`at_slot` pre-fill, optional Web Room URL auto-open, **New AP Room** YAML builder & auto-packager for `archipelago.gg/generate` or local `ArchipelagoGenerate.exe`, and **Export Friend Kit** `.zip` generator with Windows auto-bootstrapper + macOS quick-start)
+  - One-click **Close All** (shuts down Snes9x-nwa, PopTracker, ArchipelagoSNIClient, SNI, DS4Windows, and Floating Timer)
+- `SNES-Timer.ps1` — Transparent always-on-top `00:00` (`H:MM:SS` ≥ 1h) timer (`F6` Start/Pause, `F7` Reset, `F8` Save Run, retro 16-bit SNES `×` Close All button, auto-closes with emulator)
+- `roll_alttpr.py` & `alttpr-presets.json` — `pyz3r`-powered ALTTPR seed roller & ROM patcher (Celes sprite default)
+- `snes-rando.ico` — Custom 64×64 SNES 4-button diamond icon (embedded in compiled `SNES Randomizer Launcher.exe`)
