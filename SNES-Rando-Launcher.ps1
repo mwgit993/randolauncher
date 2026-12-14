@@ -23,6 +23,9 @@ $PopPacksDir    = "C:\Users\Work9\Documents\My Games\emu\poptracker\packs"
 $EmoPacksDir    = "C:\Users\Work9\Documents\EmoTracker\packs"
 $SniExe         = "C:\ProgramData\Archipelago\SNI\sni.exe"
 $ApSniClientExe = "C:\ProgramData\Archipelago\ArchipelagoSNIClient.exe"
+$ApGenerateExe  = "C:\ProgramData\Archipelago\ArchipelagoGenerate.exe"
+$ApTemplatesDir = "C:\ProgramData\Archipelago\Players\Templates"
+$ApRoomsOutDir  = Join-Path $BaseDir "AP Rooms"
 $Ds4Exe         = "C:\Users\Work9\Documents\My Games\emu\DS4Windows\DS4Windows.exe"
 $TimerScript    = Join-Path $BaseDir "SNES-Timer.ps1"
 $RollerScript   = Join-Path $BaseDir "roll_alttpr.py"
@@ -655,6 +658,212 @@ function Show-HistoryDialog {
     [void]$dlg.ShowDialog($OwnerForm)
 }
 
+function Show-NewApRoomDialog {
+    param($OwnerForm, $CustomIcon, [string]$DefaultSlot = "MattX3")
+
+    if (-not (Test-Path -LiteralPath $ApTemplatesDir)) {
+        [System.Windows.Forms.MessageBox]::Show("Archipelago Templates folder not found at:`n$ApTemplatesDir", "New AP Room", "OK", "Error") | Out-Null
+        return
+    }
+
+    $cBg      = [System.Drawing.Color]::FromArgb(16, 19, 27)
+    $cCard    = [System.Drawing.Color]::FromArgb(25, 30, 42)
+    $cBorder  = [System.Drawing.Color]::FromArgb(46, 55, 74)
+    $cAccent  = [System.Drawing.Color]::FromArgb(139, 124, 246)
+    $cText    = [System.Drawing.Color]::FromArgb(241, 245, 249)
+    $cMuted   = [System.Drawing.Color]::FromArgb(148, 163, 184)
+    $cBtnDark = [System.Drawing.Color]::FromArgb(34, 41, 56)
+
+    $stageDir = Join-Path ([System.IO.Path]::GetTempPath()) ("APNewRoom_" + [Guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
+
+    $dlg = New-Object System.Windows.Forms.Form
+    $dlg.Text = "Create New Archipelago Multiworld Room"
+    $dlg.ClientSize = New-Object System.Drawing.Size(620, 466)
+    $dlg.StartPosition = "CenterParent"
+    $dlg.FormBorderStyle = "FixedDialog"
+    $dlg.MaximizeBox = $false; $dlg.MinimizeBox = $false
+    $dlg.BackColor = $cBg; $dlg.ForeColor = $cText
+    $dlg.Font = New-Object System.Drawing.Font("Segoe UI", 9.5)
+    if ($CustomIcon) { $dlg.Icon = $CustomIcon }
+    $dlg.Add_HandleCreated({ [SnesWinSnap]::EnableDarkTitleBar($dlg.Handle) })
+
+    $mkL = {
+        param([string]$t, [int]$x, [int]$y)
+        $l = New-Object System.Windows.Forms.Label
+        $l.Text = $t; $l.Location = New-Object System.Drawing.Point($x, $y); $l.AutoSize = $true
+        $l.ForeColor = $cMuted; $l.Font = New-Object System.Drawing.Font("Segoe UI Semibold", 8.25)
+        return $l
+    }
+
+    # Row 1: Slot Name + Game Template
+    $dlg.Controls.Add((& $mkL "PLAYER SLOT NAME" 20 16))
+    $txtPlayer = New-Object System.Windows.Forms.TextBox
+    $txtPlayer.Text = $DefaultSlot; $txtPlayer.Location = New-Object System.Drawing.Point(20, 36); $txtPlayer.Size = New-Object System.Drawing.Size(170, 28)
+    $txtPlayer.BackColor = [System.Drawing.Color]::FromArgb(20, 24, 34); $txtPlayer.ForeColor = $cText; $txtPlayer.BorderStyle = "FixedSingle"
+    $dlg.Controls.Add($txtPlayer)
+
+    $dlg.Controls.Add((& $mkL "GAME TEMPLATE (SNES games listed first)" 202 16))
+    $cmbTpl = New-DarkComboBox -X 202 -Y 36 -W 296
+    $allTpls = @(Get-ChildItem -LiteralPath $ApTemplatesDir -Filter "*.yaml" -File | Sort-Object Name)
+    $snesRegex = 'Link to the Past|Super Metroid|SMZ3|Super Mario World|Yoshi|Donkey Kong Country|Kirby|EarthBound|Lufia|Evermore|Mystic Quest|Mega Man|Soul Blazer|Mana|Chrono'
+    $orderedTpls = @($allTpls | Where-Object { $_.Name -match $snesRegex }) + @($allTpls | Where-Object { $_.Name -notmatch $snesRegex })
+    $tplMap = @{}
+    foreach ($tf in $orderedTpls) {
+        $gName = [System.IO.Path]::GetFileNameWithoutExtension($tf.Name)
+        [void]$cmbTpl.Items.Add($gName)
+        $tplMap[$gName] = $tf.FullName
+    }
+    if ($cmbTpl.Items.Count -gt 0) { $cmbTpl.SelectedIndex = 0 }
+    $dlg.Controls.Add($cmbTpl)
+
+    $btnAdd = New-Object System.Windows.Forms.Button
+    $btnAdd.Text = "+ Add"; $btnAdd.Location = New-Object System.Drawing.Point(506, 36); $btnAdd.Size = New-Object System.Drawing.Size(94, 30)
+    $btnAdd.FlatStyle = "Flat"; $btnAdd.BackColor = $cAccent; $btnAdd.ForeColor = [System.Drawing.Color]::FromArgb(15, 17, 24)
+    $btnAdd.Font = New-Object System.Drawing.Font("Segoe UI Semibold", 9.5); $btnAdd.FlatAppearance.BorderSize = 0
+    $dlg.Controls.Add($btnAdd)
+
+    # ALttP quick preset checkbox
+    $chkAlttpPreset = New-Object System.Windows.Forms.CheckBox
+    $chkAlttpPreset.Text = "Apply ALttP Keysanity + 3 Crystal GT + Starting Boots preset (for A Link to the Past)"
+    $chkAlttpPreset.Location = New-Object System.Drawing.Point(20, 74); $chkAlttpPreset.AutoSize = $true
+    $chkAlttpPreset.Checked = $true; $chkAlttpPreset.ForeColor = $cText
+    $dlg.Controls.Add($chkAlttpPreset)
+
+    # Roster ListBox
+    $dlg.Controls.Add((& $mkL "PLAYERS IN THIS MULTIWORLD ROOM" 20 108))
+    $lstPlayers = New-Object System.Windows.Forms.ListBox
+    $lstPlayers.Location = New-Object System.Drawing.Point(20, 128); $lstPlayers.Size = New-Object System.Drawing.Size(478, 224)
+    $lstPlayers.BackColor = $cCard; $lstPlayers.ForeColor = $cText; $lstPlayers.BorderStyle = "FixedSingle"
+    $lstPlayers.Font = New-Object System.Drawing.Font("Segoe UI", 9.5)
+    $dlg.Controls.Add($lstPlayers)
+
+    $roster = New-Object System.Collections.ArrayList
+
+    $btnEditYaml = New-Object System.Windows.Forms.Button
+    $btnEditYaml.Text = "Edit YAML"; $btnEditYaml.Location = New-Object System.Drawing.Point(506, 128); $btnEditYaml.Size = New-Object System.Drawing.Size(94, 32)
+    $btnEditYaml.FlatStyle = "Flat"; $btnEditYaml.BackColor = $cBtnDark; $btnEditYaml.ForeColor = $cText; $btnEditYaml.FlatAppearance.BorderColor = $cBorder
+    $btnEditYaml.Add_Click({
+        $idx = $lstPlayers.SelectedIndex
+        if ($idx -ge 0 -and $idx -lt $roster.Count) {
+            Start-Process notepad.exe -ArgumentList "`"$($roster[$idx].YamlPath)`""
+        }
+    })
+    $dlg.Controls.Add($btnEditYaml)
+
+    $btnRemove = New-Object System.Windows.Forms.Button
+    $btnRemove.Text = "Remove"; $btnRemove.Location = New-Object System.Drawing.Point(506, 168); $btnRemove.Size = New-Object System.Drawing.Size(94, 32)
+    $btnRemove.FlatStyle = "Flat"; $btnRemove.BackColor = [System.Drawing.Color]::FromArgb(48, 24, 30)
+    $btnRemove.ForeColor = [System.Drawing.Color]::FromArgb(248, 113, 113); $btnRemove.FlatAppearance.BorderColor = [System.Drawing.Color]::FromArgb(127, 29, 29)
+    $btnRemove.Add_Click({
+        $idx = $lstPlayers.SelectedIndex
+        if ($idx -ge 0 -and $idx -lt $roster.Count) {
+            Remove-Item -LiteralPath $roster[$idx].YamlPath -Force -ErrorAction SilentlyContinue
+            $roster.RemoveAt($idx)
+            $lstPlayers.Items.RemoveAt($idx)
+        }
+    })
+    $dlg.Controls.Add($btnRemove)
+
+    $btnAdd.Add_Click({
+        $pName = $txtPlayer.Text.Trim()
+        if (-not $pName) { $pName = "Player$($roster.Count + 1)" }
+        $gName = [string]$cmbTpl.SelectedItem
+        if (-not $gName -or -not $tplMap.ContainsKey($gName)) { return }
+
+        $safeFile = ($pName -replace '[^a-zA-Z0-9_-]', '_') + ".yaml"
+        $destYaml = Join-Path $stageDir $safeFile
+        $raw = Get-Content -LiteralPath $tplMap[$gName] -Raw
+        $raw = $raw -replace '(?m)^name:\s*.*$', "name: $pName"
+
+        if ($gName -eq "A Link to the Past" -and $chkAlttpPreset.Checked) {
+            $raw = $raw -replace '(?ms)(smallkey_shuffle:\r?\n(?:[ \t]+#[^\r\n]*\r?\n)*[ \t]+original_dungeon:\s*)50', '${1}0'
+            $raw = $raw -replace '(?ms)(smallkey_shuffle:.*?\r?\n[ \t]+universal:\s*)0', '${1}0'
+            $raw = $raw -replace '(?ms)(smallkey_shuffle:.*?\r?\n[ \t]+anywhere:\s*)0', '${1}50'
+            $raw = $raw -replace '(?ms)(bigkey_shuffle:\r?\n(?:[ \t]+#[^\r\n]*\r?\n)*[ \t]+original_dungeon:\s*)50', '${1}0'
+            $raw = $raw -replace '(?ms)(bigkey_shuffle:.*?\r?\n[ \t]+anywhere:\s*)0', '${1}50'
+            $raw = $raw -replace '(?ms)(map_shuffle:\r?\n(?:[ \t]+#[^\r\n]*\r?\n)*[ \t]+original_dungeon:\s*)50', '${1}0'
+            $raw = $raw -replace '(?ms)(map_shuffle:.*?\r?\n[ \t]+anywhere:\s*)0', '${1}50'
+            $raw = $raw -replace '(?ms)(compass_shuffle:\r?\n(?:[ \t]+#[^\r\n]*\r?\n)*[ \t]+original_dungeon:\s*)50', '${1}0'
+            $raw = $raw -replace '(?ms)(compass_shuffle:.*?\r?\n[ \t]+anywhere:\s*)0', '${1}50'
+            $raw = $raw -replace '(?m)^(\s*crystals_needed_for_gt:\s*).*$', '${1}3'
+            $raw = $raw -replace '(?m)^(\s*start_inventory:\s*)\{\}\s*$', "`${1}`r`n    Pegasus Boots: 1"
+        }
+
+        [System.IO.File]::WriteAllText($destYaml, $raw, (New-Object System.Text.UTF8Encoding($false)))
+        $tag = if ($gName -eq "A Link to the Past" -and $chkAlttpPreset.Checked) { "  [Keysanity · 3 GT · Boots]" } else { "" }
+        [void]$roster.Add([PSCustomObject]@{ Name = $pName; Game = $gName; YamlPath = $destYaml })
+        [void]$lstPlayers.Items.Add("$pName  —  $gName$tag")
+        $txtPlayer.Text = "Friend$($roster.Count)"
+    })
+
+    $lblHint = New-Object System.Windows.Forms.Label
+    $lblHint.Text = "Packages all player YAMLs into a .zip and opens archipelago.gg so you can drop it in & start your room!"
+    $lblHint.Location = New-Object System.Drawing.Point(20, 366); $lblHint.Size = New-Object System.Drawing.Size(580, 24)
+    $lblHint.ForeColor = $cMuted; $lblHint.Font = New-Object System.Drawing.Font("Segoe UI", 8.5)
+    $dlg.Controls.Add($lblHint)
+
+    $btnGenLocal = New-Object System.Windows.Forms.Button
+    $btnGenLocal.Text = "Generate Locally && Upload"
+    $btnGenLocal.Location = New-Object System.Drawing.Point(20, 406); $btnGenLocal.Size = New-Object System.Drawing.Size(190, 38)
+    $btnGenLocal.FlatStyle = "Flat"; $btnGenLocal.BackColor = [System.Drawing.Color]::FromArgb(24, 46, 48)
+    $btnGenLocal.ForeColor = [System.Drawing.Color]::FromArgb(110, 231, 183); $btnGenLocal.FlatAppearance.BorderColor = [System.Drawing.Color]::FromArgb(45, 120, 108)
+    $btnGenLocal.Add_Click({
+        if ($roster.Count -eq 0) {
+            [System.Windows.Forms.MessageBox]::Show("Add at least one player first!", "New AP Room", "OK", "Warning") | Out-Null; return
+        }
+        if (-not (Test-Path -LiteralPath $ApGenerateExe)) {
+            [System.Windows.Forms.MessageBox]::Show("ArchipelagoGenerate.exe not found.", "New AP Room", "OK", "Error") | Out-Null; return
+        }
+        New-Item -ItemType Directory -Path $ApRoomsOutDir -Force | Out-Null
+        $lblHint.ForeColor = [System.Drawing.Color]::FromArgb(167, 155, 255)
+        $lblHint.Text = "Running ArchipelagoGenerate.exe locally... please wait."
+        $dlg.Refresh()
+        $p = Start-Process -FilePath $ApGenerateExe -ArgumentList "--player_files_path `"$stageDir`" --outputpath `"$ApRoomsOutDir`"" -WorkingDirectory (Split-Path $ApGenerateExe) -Wait -PassThru
+        $latestZip = Get-ChildItem -LiteralPath $ApRoomsOutDir -Filter "AP_*.zip" -File | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+        if ($latestZip) {
+            Start-Process explorer.exe -ArgumentList "/select,`"$($latestZip.FullName)`""
+            Start-Process "https://archipelago.gg/uploads"
+            $lblHint.ForeColor = [System.Drawing.Color]::FromArgb(74, 222, 128)
+            $lblHint.Text = "Generated $($latestZip.Name)! Drop it on archipelago.gg/uploads -> Create New Room."
+        } else {
+            $lblHint.ForeColor = [System.Drawing.Color]::FromArgb(248, 113, 113)
+            $lblHint.Text = "Local generation finished without output (check YAML options or try Web Generate)."
+        }
+    })
+    $dlg.Controls.Add($btnGenLocal)
+
+    $btnWebGen = New-Object System.Windows.Forms.Button
+    $btnWebGen.Text = "Package YAMLs && Open Web"
+    $btnWebGen.Location = New-Object System.Drawing.Point(220, 406); $btnWebGen.Size = New-Object System.Drawing.Size(210, 38)
+    $btnWebGen.FlatStyle = "Flat"; $btnWebGen.BackColor = $cAccent; $btnWebGen.ForeColor = [System.Drawing.Color]::FromArgb(15, 17, 24)
+    $btnWebGen.Font = New-Object System.Drawing.Font("Segoe UI Semibold", 9.5); $btnWebGen.FlatAppearance.BorderSize = 0
+    $btnWebGen.Add_Click({
+        if ($roster.Count -eq 0) {
+            [System.Windows.Forms.MessageBox]::Show("Add at least one player first!", "New AP Room", "OK", "Warning") | Out-Null; return
+        }
+        New-Item -ItemType Directory -Path $ApRoomsOutDir -Force | Out-Null
+        $stamp = Get-Date -Format "yyyy-MM-dd-HHmm"
+        $outZip = Join-Path $ApRoomsOutDir "AP-YAMLs-$stamp.zip"
+        if (Test-Path -LiteralPath $outZip) { Remove-Item -LiteralPath $outZip -Force }
+        [System.IO.Compression.ZipFile]::CreateFromDirectory($stageDir, $outZip)
+        Start-Process explorer.exe -ArgumentList "/select,`"$outZip`""
+        Start-Process "https://archipelago.gg/generate"
+        $lblHint.ForeColor = [System.Drawing.Color]::FromArgb(74, 222, 128)
+        $lblHint.Text = "Packaged AP-YAMLs-$stamp.zip! Upload it on archipelago.gg/generate -> Create New Room."
+    })
+    $dlg.Controls.Add($btnWebGen)
+
+    $btnDone = New-Object System.Windows.Forms.Button
+    $btnDone.Text = "Close"; $btnDone.Location = New-Object System.Drawing.Point(516, 406); $btnDone.Size = New-Object System.Drawing.Size(84, 38)
+    $btnDone.FlatStyle = "Flat"; $btnDone.BackColor = $cBtnDark; $btnDone.ForeColor = $cText
+    $btnDone.FlatAppearance.BorderColor = $cBorder; $btnDone.DialogResult = [System.Windows.Forms.DialogResult]::OK
+    $dlg.CancelButton = $btnDone; $dlg.Controls.Add($btnDone)
+
+    [void]$dlg.ShowDialog($OwnerForm)
+    Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue
+}
+
 function Export-ArchipelagoFriendKit {
     param(
         [string]$RoomName,
@@ -1095,8 +1304,16 @@ function Show-ArchipelagoDialog {
         & $refreshRooms
     })
 
+    $btnNewRoom = New-Object System.Windows.Forms.Button
+    $btnNewRoom.Text = "New AP Room..."; $btnNewRoom.Location = New-Object System.Drawing.Point(20, 450); $btnNewRoom.Size = New-Object System.Drawing.Size(126, 36)
+    $btnNewRoom.FlatStyle = "Flat"; $btnNewRoom.BackColor = [System.Drawing.Color]::FromArgb(40, 36, 68)
+    $btnNewRoom.ForeColor = [System.Drawing.Color]::FromArgb(196, 187, 255); $btnNewRoom.FlatAppearance.BorderColor = $cAccent
+    $btnNewRoom.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnNewRoom.Add_Click({ Show-NewApRoomDialog -OwnerForm $dlg -CustomIcon $CustomIcon -DefaultSlot $txtSlot.Text.Trim() })
+    $dlg.Controls.Add($btnNewRoom)
+
     $btnExportKit = New-Object System.Windows.Forms.Button
-    $btnExportKit.Text = "Export Friend Kit..."; $btnExportKit.Location = New-Object System.Drawing.Point(20, 450); $btnExportKit.Size = New-Object System.Drawing.Size(148, 36)
+    $btnExportKit.Text = "Export Friend Kit..."; $btnExportKit.Location = New-Object System.Drawing.Point(154, 450); $btnExportKit.Size = New-Object System.Drawing.Size(148, 36)
     $btnExportKit.FlatStyle = "Flat"; $btnExportKit.BackColor = [System.Drawing.Color]::FromArgb(24, 46, 48)
     $btnExportKit.ForeColor = [System.Drawing.Color]::FromArgb(110, 231, 183); $btnExportKit.FlatAppearance.BorderColor = [System.Drawing.Color]::FromArgb(45, 120, 108)
     $btnExportKit.Cursor = [System.Windows.Forms.Cursors]::Hand
