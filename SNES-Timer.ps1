@@ -224,7 +224,7 @@ public class FloatingTimerForm : Form {
     }
 
     private void CloseAllApps() {
-        foreach (string procName in new[] { "snes9x-x64", "EmuHawk", "poptracker", "sni", "DS4Windows" }) {
+        foreach (string procName in new[] { "snes9x-x64", "EmuHawk", "poptracker", "ArchipelagoSNIClient", "sni", "DS4Windows" }) {
             try {
                 foreach (var p in Process.GetProcessesByName(procName)) {
                     try {

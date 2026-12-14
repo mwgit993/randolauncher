@@ -9,6 +9,7 @@
 *.pcm
 launcher-prefs.json
 runs.json
+ap-rooms.json
 .msu-active.json
 
 # Emulator & ROM folders

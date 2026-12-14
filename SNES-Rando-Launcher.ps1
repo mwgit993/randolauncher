@@ -22,11 +22,13 @@ $PopTrackerCfg  = "C:\Users\Work9\AppData\Roaming\PopTracker\PopTracker.json"
 $PopPacksDir    = "C:\Users\Work9\Documents\My Games\emu\poptracker\packs"
 $EmoPacksDir    = "C:\Users\Work9\Documents\EmoTracker\packs"
 $SniExe         = "C:\ProgramData\Archipelago\SNI\sni.exe"
+$ApSniClientExe = "C:\ProgramData\Archipelago\ArchipelagoSNIClient.exe"
 $Ds4Exe         = "C:\Users\Work9\Documents\My Games\emu\DS4Windows\DS4Windows.exe"
 $TimerScript    = Join-Path $BaseDir "SNES-Timer.ps1"
 $RollerScript   = Join-Path $BaseDir "roll_alttpr.py"
 $PresetsFile    = Join-Path $BaseDir "alttpr-presets.json"
 $RunsFile       = Join-Path $BaseDir "runs.json"
+$ApRoomsFile    = Join-Path $BaseDir "ap-rooms.json"
 $MsuPacksDir    = Join-Path $BaseDir "MSU-1 Packs"
 $IconPath       = Join-Path $BaseDir "snes-rando.ico"
 $PrefsFile      = Join-Path $BaseDir "launcher-prefs.json"
@@ -653,6 +655,224 @@ function Show-HistoryDialog {
     [void]$dlg.ShowDialog($OwnerForm)
 }
 
+function Show-ArchipelagoDialog {
+    param($OwnerForm, $CustomIcon, [array]$AllRoms, [array]$AllPacks, [array]$AllMsuPacks)
+
+    $cBg      = [System.Drawing.Color]::FromArgb(16, 19, 27)
+    $cCard    = [System.Drawing.Color]::FromArgb(25, 30, 42)
+    $cBorder  = [System.Drawing.Color]::FromArgb(46, 55, 74)
+    $cAccent  = [System.Drawing.Color]::FromArgb(139, 124, 246)
+    $cText    = [System.Drawing.Color]::FromArgb(241, 245, 249)
+    $cMuted   = [System.Drawing.Color]::FromArgb(148, 163, 184)
+    $cBtnDark = [System.Drawing.Color]::FromArgb(34, 41, 56)
+
+    # Read default AP URI & slot from PopTracker.json
+    $defaultUri  = "archipelago.gg:38281"
+    $defaultSlot = "MattX3"
+    if (Test-Path -LiteralPath $PopTrackerCfg) {
+        try {
+            $ptCfg = Get-Content -LiteralPath $PopTrackerCfg -Raw | ConvertFrom-Json
+            if ($ptCfg.at_uri)  { $defaultUri  = [string]$ptCfg.at_uri }
+            if ($ptCfg.at_slot) { $defaultSlot = [string]$ptCfg.at_slot }
+        } catch { }
+    }
+
+    $rooms = New-Object System.Collections.ArrayList
+    if (Test-Path -LiteralPath $ApRoomsFile) {
+        try {
+            $raw = Get-Content -LiteralPath $ApRoomsFile -Raw
+            if ($raw) {
+                foreach ($rm in @($raw | ConvertFrom-Json)) { [void]$rooms.Add($rm) }
+            }
+        } catch { }
+    }
+
+    $dlg = New-Object System.Windows.Forms.Form
+    $dlg.Text = "Archipelago Multiworld Launcher"
+    $dlg.ClientSize = New-Object System.Drawing.Size(580, 444)
+    $dlg.StartPosition = "CenterParent"
+    $dlg.FormBorderStyle = "FixedDialog"
+    $dlg.MaximizeBox = $false; $dlg.MinimizeBox = $false
+    $dlg.BackColor = $cBg; $dlg.ForeColor = $cText
+    $dlg.Font = New-Object System.Drawing.Font("Segoe UI", 9.5)
+    if ($CustomIcon) { $dlg.Icon = $CustomIcon }
+    $dlg.Add_HandleCreated({ [SnesWinSnap]::EnableDarkTitleBar($dlg.Handle) })
+
+    $mkLabel = {
+        param([string]$text, [int]$x, [int]$y)
+        $l = New-Object System.Windows.Forms.Label
+        $l.Text = $text; $l.Location = New-Object System.Drawing.Point($x, $y); $l.AutoSize = $true
+        $l.ForeColor = $cMuted; $l.Font = New-Object System.Drawing.Font("Segoe UI Semibold", 8.25)
+        return $l
+    }
+    $mkText = {
+        param([string]$val, [int]$x, [int]$y, [int]$w)
+        $t = New-Object System.Windows.Forms.TextBox
+        $t.Text = $val; $t.Location = New-Object System.Drawing.Point($x, $y); $t.Size = New-Object System.Drawing.Size($w, 28)
+        $t.BackColor = [System.Drawing.Color]::FromArgb(20, 24, 34); $t.ForeColor = $cText; $t.BorderStyle = "FixedSingle"
+        return $t
+    }
+
+    # Saved rooms row
+    $dlg.Controls.Add((& $mkLabel "SAVED AP ROOMS" 20 14))
+    $cmbRooms = New-DarkComboBox -X 20 -Y 34 -W 370
+    $dlg.Controls.Add($cmbRooms)
+
+    $btnSaveRoom = New-Object System.Windows.Forms.Button
+    $btnSaveRoom.Text = "Save"; $btnSaveRoom.Location = New-Object System.Drawing.Point(398, 34); $btnSaveRoom.Size = New-Object System.Drawing.Size(76, 30)
+    $btnSaveRoom.FlatStyle = "Flat"; $btnSaveRoom.BackColor = $cBtnDark; $btnSaveRoom.ForeColor = $cText; $btnSaveRoom.FlatAppearance.BorderColor = $cBorder
+    $dlg.Controls.Add($btnSaveRoom)
+
+    $btnDelRoom = New-Object System.Windows.Forms.Button
+    $btnDelRoom.Text = "Delete"; $btnDelRoom.Location = New-Object System.Drawing.Point(482, 34); $btnDelRoom.Size = New-Object System.Drawing.Size(78, 30)
+    $btnDelRoom.FlatStyle = "Flat"; $btnDelRoom.BackColor = [System.Drawing.Color]::FromArgb(48, 24, 30)
+    $btnDelRoom.ForeColor = [System.Drawing.Color]::FromArgb(248, 113, 113); $btnDelRoom.FlatAppearance.BorderColor = [System.Drawing.Color]::FromArgb(127, 29, 29)
+    $dlg.Controls.Add($btnDelRoom)
+
+    # Profile Name + Server Address
+    $dlg.Controls.Add((& $mkLabel "ROOM / PROFILE NAME" 20 76))
+    $txtName = & $mkText "My Archipelago Room" 20 96 260
+    $dlg.Controls.Add($txtName)
+
+    $dlg.Controls.Add((& $mkLabel "SERVER ADDRESS (host:port)" 294 76))
+    $txtUri = & $mkText $defaultUri 294 96 266
+    $dlg.Controls.Add($txtUri)
+
+    # Slot + Password
+    $dlg.Controls.Add((& $mkLabel "SLOT NAME" 20 136))
+    $txtSlot = & $mkText $defaultSlot 20 156 260
+    $dlg.Controls.Add($txtSlot)
+
+    $dlg.Controls.Add((& $mkLabel "PASSWORD (optional)" 294 136))
+    $txtPass = & $mkText "" 294 156 266
+    $dlg.Controls.Add($txtPass)
+
+    # ROM File
+    $dlg.Controls.Add((& $mkLabel "PATCHED AP ROM (.sfc / .smc)" 20 198))
+    $cmbApRom = New-DarkComboBox -X 20 -Y 218 -W 448
+    $apRomMap = @{}
+    foreach ($r in $AllRoms) { [void]$cmbApRom.Items.Add($r.Display); $apRomMap[$r.Display] = $r.FullName }
+    if ($cmbApRom.Items.Count -gt 0) { $cmbApRom.SelectedIndex = 0 }
+    $dlg.Controls.Add($cmbApRom)
+
+    $btnApBrowse = New-Object System.Windows.Forms.Button
+    $btnApBrowse.Text = "Browse..."; $btnApBrowse.Location = New-Object System.Drawing.Point(476, 218); $btnApBrowse.Size = New-Object System.Drawing.Size(84, 30)
+    $btnApBrowse.FlatStyle = "Flat"; $btnApBrowse.BackColor = $cBtnDark; $btnApBrowse.ForeColor = $cText; $btnApBrowse.FlatAppearance.BorderColor = $cBorder
+    $btnApBrowse.Add_Click({
+        $ofd = New-Object System.Windows.Forms.OpenFileDialog
+        $ofd.InitialDirectory = $BaseDir
+        $ofd.Filter = "SNES ROMs (*.sfc;*.smc)|*.sfc;*.smc|All files (*.*)|*.*"
+        if ($ofd.ShowDialog() -eq "OK") {
+            $disp = "[$(Get-SnesGameCategory -Text $ofd.FileName)]  $([System.IO.Path]::GetFileName($ofd.FileName))"
+            $apRomMap[$disp] = $ofd.FileName
+            if (-not $cmbApRom.Items.Contains($disp)) { [void]$cmbApRom.Items.Insert(0, $disp) }
+            $cmbApRom.SelectedItem = $disp
+        }
+    })
+    $dlg.Controls.Add($btnApBrowse)
+
+    # PopTracker Pack
+    $dlg.Controls.Add((& $mkLabel "POPTRACKER AP PACK" 20 260))
+    $cmbApPack = New-DarkComboBox -X 20 -Y 280 -W 540
+    foreach ($pk in $AllPacks) { [void]$cmbApPack.Items.Add($pk.Label) }
+    $apDefaultIdx = 0
+    for ($i = 0; $i -lt $AllPacks.Count; $i++) {
+        if ($AllPacks[$i].Uid -eq "ap_alltp" -and $AllPacks[$i].Variant -eq "Map Tracker - AP") { $apDefaultIdx = $i; break }
+    }
+    if ($cmbApPack.Items.Count -gt 0) { $cmbApPack.SelectedIndex = $apDefaultIdx }
+    $dlg.Controls.Add($cmbApPack)
+
+    # MSU-1 Soundtrack
+    $dlg.Controls.Add((& $mkLabel "MSU-1 SOUNDTRACK (optional)" 20 322))
+    $cmbApMsu = New-DarkComboBox -X 20 -Y 342 -W 540
+    $apMsuVals = New-Object System.Collections.ArrayList
+    [void]$cmbApMsu.Items.Add("None  (Original SNES Music)"); [void]$apMsuVals.Add("none")
+    foreach ($mp in $AllMsuPacks) { [void]$cmbApMsu.Items.Add($mp.Label); [void]$apMsuVals.Add($mp.FullName) }
+    $cmbApMsu.SelectedIndex = 0
+    $dlg.Controls.Add($cmbApMsu)
+
+    $refreshRooms = {
+        $cmbRooms.Items.Clear()
+        [void]$cmbRooms.Items.Add("-- New / Unsaved Room --")
+        foreach ($rm in $rooms) { [void]$cmbRooms.Items.Add("$($rm.name)  ($($rm.uri) · $($rm.slot))") }
+        $cmbRooms.SelectedIndex = 0
+    }
+    & $refreshRooms
+
+    $cmbRooms.Add_SelectedIndexChanged({
+        $idx = $cmbRooms.SelectedIndex - 1
+        if ($idx -lt 0 -or $idx -ge $rooms.Count) { return }
+        $rm = $rooms[$idx]
+        $txtName.Text = $rm.name; $txtUri.Text = $rm.uri; $txtSlot.Text = $rm.slot; $txtPass.Text = $rm.password
+        if ($rm.rom -and (Test-Path -LiteralPath $rm.rom)) {
+            $disp = "[$(Get-SnesGameCategory -Text $rm.rom)]  $([System.IO.Path]::GetFileName($rm.rom))"
+            $apRomMap[$disp] = $rm.rom
+            if (-not $cmbApRom.Items.Contains($disp)) { [void]$cmbApRom.Items.Insert(0, $disp) }
+            $cmbApRom.SelectedItem = $disp
+        }
+        if ($rm.pack_key) {
+            for ($i = 0; $i -lt $AllPacks.Count; $i++) {
+                if ($AllPacks[$i].Key -eq $rm.pack_key) { $cmbApPack.SelectedIndex = $i; break }
+            }
+        }
+    })
+
+    $saveCurrentRoom = {
+        $entry = [PSCustomObject]@{
+            name     = if ($txtName.Text.Trim()) { $txtName.Text.Trim() } else { "AP Room" }
+            uri      = $txtUri.Text.Trim()
+            slot     = $txtSlot.Text.Trim()
+            password = $txtPass.Text
+            rom      = if ($cmbApRom.SelectedItem) { $apRomMap[$cmbApRom.SelectedItem] } else { "" }
+            pack_key = if ($cmbApPack.SelectedIndex -ge 0) { $AllPacks[$cmbApPack.SelectedIndex].Key } else { "" }
+        }
+        $existing = $rooms | Where-Object { $_.name -eq $entry.name } | Select-Object -First 1
+        if ($existing) { $rooms.Remove($existing) }
+        [void]$rooms.Insert(0, $entry)
+        $json = ConvertTo-Json -InputObject @($rooms) -Depth 5
+        [System.IO.File]::WriteAllText($ApRoomsFile, $json, (New-Object System.Text.UTF8Encoding($false)))
+        & $refreshRooms
+        if ($cmbRooms.Items.Count -gt 1) { $cmbRooms.SelectedIndex = 1 }
+    }
+
+    $btnSaveRoom.Add_Click({ & $saveCurrentRoom })
+    $btnDelRoom.Add_Click({
+        $idx = $cmbRooms.SelectedIndex - 1
+        if ($idx -lt 0 -or $idx -ge $rooms.Count) { return }
+        $rooms.RemoveAt($idx)
+        $json = if ($rooms.Count -gt 0) { ConvertTo-Json -InputObject @($rooms) -Depth 5 } else { "[]" }
+        [System.IO.File]::WriteAllText($ApRoomsFile, $json, (New-Object System.Text.UTF8Encoding($false)))
+        & $refreshRooms
+    })
+
+    $btnApCancel = New-Object System.Windows.Forms.Button
+    $btnApCancel.Text = "Cancel"; $btnApCancel.Location = New-Object System.Drawing.Point(312, 390); $btnApCancel.Size = New-Object System.Drawing.Size(84, 36)
+    $btnApCancel.FlatStyle = "Flat"; $btnApCancel.BackColor = $cBtnDark; $btnApCancel.ForeColor = $cText
+    $btnApCancel.FlatAppearance.BorderColor = $cBorder; $btnApCancel.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
+    $dlg.CancelButton = $btnApCancel; $dlg.Controls.Add($btnApCancel)
+
+    $btnApLaunch = New-Object System.Windows.Forms.Button
+    $btnApLaunch.Text = "Launch AP Session"; $btnApLaunch.Location = New-Object System.Drawing.Point(404, 390); $btnApLaunch.Size = New-Object System.Drawing.Size(156, 36)
+    $btnApLaunch.FlatStyle = "Flat"; $btnApLaunch.BackColor = $cAccent; $btnApLaunch.ForeColor = [System.Drawing.Color]::FromArgb(15, 17, 24)
+    $btnApLaunch.Font = New-Object System.Drawing.Font("Segoe UI Semibold", 9.5); $btnApLaunch.FlatAppearance.BorderSize = 0
+    $btnApLaunch.DialogResult = [System.Windows.Forms.DialogResult]::OK
+    $dlg.AcceptButton = $btnApLaunch; $dlg.Controls.Add($btnApLaunch)
+
+    if ($dlg.ShowDialog($OwnerForm) -ne [System.Windows.Forms.DialogResult]::OK -or -not $cmbApRom.SelectedItem) {
+        return $null
+    }
+
+    & $saveCurrentRoom
+    return [PSCustomObject]@{
+        RomPath  = $apRomMap[$cmbApRom.SelectedItem]
+        Pack     = if ($cmbApPack.SelectedIndex -ge 0) { $AllPacks[$cmbApPack.SelectedIndex] } else { $null }
+        MsuDir   = if ($cmbApMsu.SelectedIndex -ge 0) { $apMsuVals[$cmbApMsu.SelectedIndex] } else { "none" }
+        ApUri    = $txtUri.Text.Trim()
+        ApSlot   = $txtSlot.Text.Trim()
+        ApPass   = $txtPass.Text
+    }
+}
+
 function Show-LauncherDialog {
     param([array]$AllRoms, [array]$AllPacks, [array]$AllMsuPacks, [string]$InitialRom, [string]$InitialFilter, [string]$InitialLayout, [bool]$InitialTimer, [bool]$InitialAutoTrack, [bool]$InitialDS4)
 
@@ -719,25 +939,25 @@ function Show-LauncherDialog {
     $form.Controls.Add($header)
 
     $lblTitle = New-Object System.Windows.Forms.Label
-    $lblTitle.Text = "SNES RANDOMIZER LAUNCHER"
+    $lblTitle.Text = "SNES RANDO LAUNCHER"
     $lblTitle.Location = New-Object System.Drawing.Point(52, 3)
     $lblTitle.AutoSize = $true
     $lblTitle.ForeColor = $cText
-    $lblTitle.Font = New-Object System.Drawing.Font("Segoe UI Semibold", 13.5)
+    $lblTitle.Font = New-Object System.Drawing.Font("Segoe UI Semibold", 13)
     $header.Controls.Add($lblTitle)
 
     $lblSub = New-Object System.Windows.Forms.Label
-    $lblSub.Text = "Snes9x-nwa  ·  PopTracker  ·  SNI  ·  Timer"
+    $lblSub.Text = "Snes9x-nwa · PopTracker · SNI · Timer"
     $lblSub.Location = New-Object System.Drawing.Point(54, 32)
     $lblSub.AutoSize = $true
     $lblSub.ForeColor = $cMuted
-    $lblSub.Font = New-Object System.Drawing.Font("Segoe UI", 9)
+    $lblSub.Font = New-Object System.Drawing.Font("Segoe UI", 8.75)
     $header.Controls.Add($lblSub)
 
     $btnRollSeed = New-Object System.Windows.Forms.Button
     $btnRollSeed.Text = "Roll Seed"
-    $btnRollSeed.Location = New-Object System.Drawing.Point(406, 12)
-    $btnRollSeed.Size = New-Object System.Drawing.Size(88, 30)
+    $btnRollSeed.Location = New-Object System.Drawing.Point(320, 12)
+    $btnRollSeed.Size = New-Object System.Drawing.Size(82, 30)
     $btnRollSeed.FlatStyle = "Flat"
     $btnRollSeed.BackColor = [System.Drawing.Color]::FromArgb(40, 36, 68)
     $btnRollSeed.ForeColor = [System.Drawing.Color]::FromArgb(196, 187, 255)
@@ -746,10 +966,22 @@ function Show-LauncherDialog {
     $btnRollSeed.Cursor = [System.Windows.Forms.Cursors]::Hand
     $header.Controls.Add($btnRollSeed)
 
+    $btnArchipelago = New-Object System.Windows.Forms.Button
+    $btnArchipelago.Text = "Archipelago"
+    $btnArchipelago.Location = New-Object System.Drawing.Point(408, 12)
+    $btnArchipelago.Size = New-Object System.Drawing.Size(92, 30)
+    $btnArchipelago.FlatStyle = "Flat"
+    $btnArchipelago.BackColor = [System.Drawing.Color]::FromArgb(24, 46, 48)
+    $btnArchipelago.ForeColor = [System.Drawing.Color]::FromArgb(110, 231, 183)
+    $btnArchipelago.FlatAppearance.BorderColor = [System.Drawing.Color]::FromArgb(45, 120, 108)
+    $btnArchipelago.FlatAppearance.MouseOverBackColor = [System.Drawing.Color]::FromArgb(32, 66, 68)
+    $btnArchipelago.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $header.Controls.Add($btnArchipelago)
+
     $btnHistory = New-Object System.Windows.Forms.Button
-    $btnHistory.Text = "History / PBs"
-    $btnHistory.Location = New-Object System.Drawing.Point(500, 12)
-    $btnHistory.Size = New-Object System.Drawing.Size(96, 30)
+    $btnHistory.Text = "History"
+    $btnHistory.Location = New-Object System.Drawing.Point(506, 12)
+    $btnHistory.Size = New-Object System.Drawing.Size(90, 30)
     $btnHistory.FlatStyle = "Flat"
     $btnHistory.BackColor = $cBtnDark
     $btnHistory.ForeColor = $cText
@@ -906,6 +1138,16 @@ function Show-LauncherDialog {
         }
     })
 
+    $script:apLaunchChoice = $null
+    $btnArchipelago.Add_Click({
+        $ap = Show-ArchipelagoDialog -OwnerForm $form -CustomIcon $customIcon -AllRoms $AllRoms -AllPacks $AllPacks -AllMsuPacks $AllMsuPacks
+        if ($ap) {
+            $script:apLaunchChoice = $ap
+            $form.DialogResult = [System.Windows.Forms.DialogResult]::OK
+            $form.Close()
+        }
+    })
+
     $btnRollSeed.Add_Click({
         $rolled = Show-RollSeedDialog -OwnerForm $form -CustomIcon $customIcon
         if ($rolled -and $rolled.rom_path -and (Test-Path -LiteralPath $rolled.rom_path)) {
@@ -1015,7 +1257,7 @@ function Show-LauncherDialog {
     $btnCloseAll.FlatAppearance.MouseOverBackColor = [System.Drawing.Color]::FromArgb(153, 27, 27)
     $btnCloseAll.Cursor = [System.Windows.Forms.Cursors]::Hand
     $btnCloseAll.Add_Click({
-        foreach ($pname in @("snes9x-x64", "EmuHawk", "poptracker", "sni", "DS4Windows")) {
+        foreach ($pname in @("snes9x-x64", "EmuHawk", "poptracker", "ArchipelagoSNIClient", "sni", "DS4Windows")) {
             Get-Process -Name $pname -ErrorAction SilentlyContinue | ForEach-Object {
                 if (-not $_.CloseMainWindow()) { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }
             }
@@ -1070,7 +1312,24 @@ function Show-LauncherDialog {
     $form.Controls.Add($btnLaunch)
 
     $result = $form.ShowDialog()
-    if ($result -ne [System.Windows.Forms.DialogResult]::OK -or -not $cmbRom.SelectedItem) { return $null }
+    if ($result -ne [System.Windows.Forms.DialogResult]::OK) { return $null }
+
+    if ($script:apLaunchChoice) {
+        return [PSCustomObject]@{
+            RomPath      = $script:apLaunchChoice.RomPath
+            Pack         = $script:apLaunchChoice.Pack
+            MsuDir       = $script:apLaunchChoice.MsuDir
+            Layout       = $layoutKeys[$cmbLayout.SelectedIndex]
+            UseTimer     = $chkTimer.Checked
+            UseAutoTrack = $true
+            UseDS4       = $chkDS4.Checked
+            ApUri        = $script:apLaunchChoice.ApUri
+            ApSlot       = $script:apLaunchChoice.ApSlot
+            ApPass       = $script:apLaunchChoice.ApPass
+        }
+    }
+
+    if (-not $cmbRom.SelectedItem) { return $null }
 
     return [PSCustomObject]@{
         RomPath      = $romMap[$cmbRom.SelectedItem]
@@ -1080,11 +1339,14 @@ function Show-LauncherDialog {
         UseTimer     = $chkTimer.Checked
         UseAutoTrack = $chkAutoTrack.Checked
         UseDS4       = $chkDS4.Checked
+        ApUri        = ""
+        ApSlot       = ""
+        ApPass       = ""
     }
 }
 
 function Set-PopTrackerPackConfig {
-    param($PackInfo)
+    param($PackInfo, [string]$ApUri = "", [string]$ApSlot = "")
     if (-not $PackInfo -or -not (Test-Path -LiteralPath $PopTrackerCfg)) { return }
 
     $existing = Get-Process -Name "poptracker" -ErrorAction SilentlyContinue
@@ -1102,6 +1364,8 @@ function Set-PopTrackerPackConfig {
         variant = $PackInfo.Variant
         version = $PackInfo.Version
     }
+    if ($ApUri)  { $json.at_uri  = $ApUri }
+    if ($ApSlot) { $json.at_slot = $ApSlot }
     [System.IO.File]::WriteAllText($PopTrackerCfg, ($json | ConvertTo-Json -Depth 10), (New-Object System.Text.UTF8Encoding($false)))
 }
 
@@ -1140,6 +1404,9 @@ $selectedLayout = $Layout
 $useTimer       = (-not $NoTimer)
 $useAutoTrack   = (-not $NoAutoTrack)
 $useDS4         = (-not $NoDS4)
+$apUri          = ""
+$apSlot         = ""
+$apPass         = ""
 
 if (-not $NoDialog -and -not ($RomPath -and (Test-Path -LiteralPath $RomPath))) {
     $initFilter = if ($GameFilter -eq "All") { "All SNES Games" } else { $GameFilter }
@@ -1152,6 +1419,9 @@ if (-not $NoDialog -and -not ($RomPath -and (Test-Path -LiteralPath $RomPath))) 
     $useTimer       = $choice.UseTimer
     $useAutoTrack   = $choice.UseAutoTrack
     $useDS4         = $choice.UseDS4
+    $apUri          = $choice.ApUri
+    $apSlot         = $choice.ApSlot
+    $apPass         = $choice.ApPass
 } else {
     if (-not $selectedRom) {
         if ($allRoms.Count -eq 0) {
@@ -1174,7 +1444,7 @@ Set-MsuForRom -RomFullPath $selectedRom -SelectedMsuDir $selectedMsu
 
 if ($selectedPack) {
     Save-LastPackPref -Category (Get-SnesGameCategory -Text $selectedRom) -Key $selectedPack.Key
-    Set-PopTrackerPackConfig -PackInfo $selectedPack
+    Set-PopTrackerPackConfig -PackInfo $selectedPack -ApUri $apUri -ApSlot $apSlot
 }
 
 # --- 1. Start DS4Windows (minimized) before Snes9x so virtual XInput gamepad is ready ---
@@ -1196,6 +1466,15 @@ if ($useAutoTrack -and (Test-Path -LiteralPath $SniExe)) {
     Start-Sleep -Milliseconds 300
     Start-Process -FilePath $SniExe -WorkingDirectory (Split-Path $SniExe) -WindowStyle Hidden
     Start-Sleep -Milliseconds 600
+}
+
+# --- 3b. Launch Archipelago SNI Client if launching an AP Multiworld session ---
+if ($apUri -and (Test-Path -LiteralPath $ApSniClientExe)) {
+    $apArgs = "--connect `"$apUri`""
+    if ($apSlot) { $apArgs += " --name `"$apSlot`"" }
+    if ($apPass) { $apArgs += " --password `"$apPass`"" }
+    Start-Process -FilePath $ApSniClientExe -ArgumentList $apArgs -WorkingDirectory (Split-Path $ApSniClientExe)
+    Start-Sleep -Milliseconds 500
 }
 
 # --- 4. Launch PopTracker ---
