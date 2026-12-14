@@ -1,0 +1,813 @@
+﻿param(
+    [string]$RomPath = "",
+    [string]$GameFilter = "All",
+    [string]$PackKey = "auto",
+    [ValidateSet("snapped-60-40", "snapped-50-50", "poptracker-left")]
+    [string]$Layout = "snapped-60-40",
+    [switch]$NoTimer,
+    [switch]$NoAutoTrack,
+    [switch]$NoDS4,
+    [switch]$NoDialog
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = "Stop"
+
+# --- Core Paths ---
+$BaseDir        = "C:\Users\Work9\Documents\SNES Randomizers"
+$EmuExe         = Join-Path $BaseDir "snes9x-1.63-nwa-win32-x64\snes9x-x64.exe"
+$PopTrackerExe  = "C:\Users\Work9\Documents\My Games\emu\poptracker\poptracker.exe"
+$PopTrackerCfg  = "C:\Users\Work9\AppData\Roaming\PopTracker\PopTracker.json"
+$PopPacksDir    = "C:\Users\Work9\Documents\My Games\emu\poptracker\packs"
+$EmoPacksDir    = "C:\Users\Work9\Documents\EmoTracker\packs"
+$SniExe         = "C:\ProgramData\Archipelago\SNI\sni.exe"
+$Ds4Exe         = "C:\Users\Work9\Documents\My Games\emu\DS4Windows\DS4Windows.exe"
+$TimerScript    = Join-Path $BaseDir "SNES-Timer.ps1"
+$IconPath       = Join-Path $BaseDir "snes-rando.ico"
+$PrefsFile      = Join-Path $BaseDir "launcher-prefs.json"
+
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+
+# --- Win32 Window Snapping + Dark Title Bar Helper ---
+if (-not ("SnesWinSnap" -as [type])) {
+    Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+
+public static class SnesWinSnap {
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RECT { public int Left, Top, Right, Bottom; }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+    [DllImport("dwmapi.dll")]
+    public static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out RECT pvAttribute, int cbAttribute);
+
+    [DllImport("dwmapi.dll")]
+    public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    public static extern int SetCurrentProcessExplicitAppUserModelID(string AppID);
+
+    [DllImport("user32.dll", CharSet = CharSet.Auto)]
+    public static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+    public static void SetTaskbarIcon(IntPtr hWnd, IntPtr hIcon) {
+        if (hWnd == IntPtr.Zero || hIcon == IntPtr.Zero) return;
+        SendMessage(hWnd, 0x0080, (IntPtr)0, hIcon); // WM_SETICON ICON_SMALL
+        SendMessage(hWnd, 0x0080, (IntPtr)1, hIcon); // WM_SETICON ICON_BIG
+    }
+
+    public static void EnableDarkTitleBar(IntPtr hWnd) {
+        if (hWnd == IntPtr.Zero) return;
+        int dark = 1;
+        DwmSetWindowAttribute(hWnd, 20, ref dark, sizeof(int));
+    }
+
+    public static void SnapWindow(IntPtr hWnd, int x, int y, int width, int height) {
+        if (hWnd == IntPtr.Zero) return;
+        ShowWindow(hWnd, 9);
+        RECT winRect, extRect;
+        int padLeft = 0, padTop = 0, padRight = 0, padBottom = 0;
+        if (GetWindowRect(hWnd, out winRect) &&
+            DwmGetWindowAttribute(hWnd, 9, out extRect, Marshal.SizeOf(typeof(RECT))) == 0) {
+            padLeft   = Math.Max(0, extRect.Left - winRect.Left);
+            padTop    = Math.Max(0, extRect.Top - winRect.Top);
+            padRight  = Math.Max(0, winRect.Right - extRect.Right);
+            padBottom = Math.Max(0, winRect.Bottom - extRect.Bottom);
+        }
+        SetWindowPos(hWnd, IntPtr.Zero, x - padLeft, y - padTop, width + padLeft + padRight, height + padTop + padBottom, 0x0044);
+    }
+}
+"@
+}
+
+# --- Strip // JSONC comments safely so EmoTracker manifests parse cleanly ---
+function ConvertFrom-JsonC {
+    param([string]$Raw)
+    $cleaned = ($Raw -split "`r?`n" | Where-Object { $_ -notmatch '^\s*//' }) -join "`n"
+    $cleaned = $cleaned -replace ',(\s*[\}\]])', '$1'
+    return ($cleaned | ConvertFrom-Json)
+}
+
+# --- Classify SNES game category from path / name ---
+function Get-SnesGameCategory {
+    param([string]$Text)
+    if ($Text -match 'alttp|lttp|link to the past|keysanity|triforce|zelda') { return "A Link to the Past" }
+    if ($Text -match 'soul\s*blazer|soulblazer')                               { return "Soul Blazer" }
+    if ($Text -match 'mega\s*man\s*x|mmx')                                     { return "Mega Man X" }
+    if ($Text -match 'mario|smw')                                              { return "Super Mario World" }
+    if ($Text -match 'illusion\s*of\s*gaia|iogr|gaia')                         { return "Illusion of Gaia" }
+    return "Other SNES"
+}
+
+# --- Auto-discover all installed SNES PopTracker packs (PopTracker + EmoTracker) ---
+function Get-InstalledSnesPacks {
+    $list = New-Object System.Collections.ArrayList
+
+    $addManifest = {
+        param($manifest, [string]$packPath)
+        if (-not $manifest -or -not $manifest.package_uid -or -not $manifest.variants) { return }
+
+        $uid      = [string]$manifest.package_uid
+        $gameName = if ($manifest.PSObject.Properties['game_name']) { [string]$manifest.game_name } else { [string]$manifest.name }
+        $packName = [string]$manifest.name
+        $platform = if ($manifest.PSObject.Properties['platform']) { [string]$manifest.platform } else { "" }
+        $version  = if ($manifest.PSObject.Properties['package_version']) { [string]$manifest.package_version } else { "" }
+
+        # Keep SNES games only (exclude KH2, OoT, SC2, MM1 NES, etc.)
+        $combined = "$uid $gameName $packName $platform"
+        if ($combined -match 'kingdom hearts|kh2|oot|ocarina|starcraft|sc2|mm1|pughud') { return }
+        $isSnes = ($platform -match 'snes|super nintendo') -or ($combined -match 'alttp|lttp|link to the past|soul\s*blazer|mega\s*man\s*x|mmx|mario|smw|gaia|iogr|metroid|chrono|earthbound|final fantasy|ff4|ff6|secret of mana|dkc|donkey kong')
+        if (-not $isSnes) { return }
+
+        $cat = Get-SnesGameCategory -Text $combined
+        foreach ($prop in $manifest.variants.PSObject.Properties) {
+            $varId = $prop.Name
+            $varDisp = if ($prop.Value.PSObject.Properties['display_name']) { [string]$prop.Value.display_name } else { $varId }
+            $key = "${uid}::${varId}"
+            $shortGame = if ($gameName) { $gameName } else { $packName }
+            $label = "$shortGame  —  $varDisp"
+            if ($uid -eq "alttpr_glitches_deserteagle417") { $label = "ALTTPR  —  $varDisp  [Auto-Track]" }
+            elseif ($uid -eq "alttpr_entrance_ninban")     { $label = "ALTTPR Entrance  —  $varDisp" }
+            elseif ($uid -eq "alttpr_codetracker_codemann8") { $label = "ALTTPR CodeTracker  —  $varDisp" }
+
+            [void]$list.Add([PSCustomObject]@{
+                Key      = $key
+                Label    = $label
+                Category = $cat
+                Path     = $packPath
+                Uid      = $uid
+                Variant  = $varId
+                Version  = $version
+            })
+        }
+    }
+
+    # 1. Scan PopTracker packs folder (directories & zips)
+    if (Test-Path -LiteralPath $PopPacksDir) {
+        foreach ($item in (Get-ChildItem -LiteralPath $PopPacksDir -ErrorAction SilentlyContinue)) {
+            if ($item.Name -eq "old") { continue }
+            if ($item.PSIsContainer) {
+                $mf = Join-Path $item.FullName "manifest.json"
+                if (Test-Path -LiteralPath $mf) {
+                    try {
+                        $m = ConvertFrom-JsonC (Get-Content -LiteralPath $mf -Raw)
+                        & $addManifest $m $item.FullName
+                    } catch { }
+                }
+            } elseif ($item.Extension -eq ".zip") {
+                try {
+                    $zip = [System.IO.Compression.ZipFile]::OpenRead($item.FullName)
+                    $entry = $zip.Entries | Where-Object { $_.Name -eq "manifest.json" } | Select-Object -First 1
+                    if ($entry) {
+                        $sr = New-Object System.IO.StreamReader($entry.Open())
+                        $m = ConvertFrom-JsonC ($sr.ReadToEnd())
+                        $sr.Close()
+                        & $addManifest $m $item.FullName
+                    }
+                    $zip.Dispose()
+                } catch { }
+            }
+        }
+    }
+
+    # 2. Scan EmoTracker packs folder (zips)
+    if (Test-Path -LiteralPath $EmoPacksDir) {
+        foreach ($item in (Get-ChildItem -LiteralPath $EmoPacksDir -Filter "*.zip" -ErrorAction SilentlyContinue)) {
+            try {
+                $zip = [System.IO.Compression.ZipFile]::OpenRead($item.FullName)
+                $entry = $zip.Entries | Where-Object { $_.Name -eq "manifest.json" } | Select-Object -First 1
+                if ($entry) {
+                    $sr = New-Object System.IO.StreamReader($entry.Open())
+                    $m = ConvertFrom-JsonC ($sr.ReadToEnd())
+                    $sr.Close()
+                    & $addManifest $m $item.FullName
+                }
+                $zip.Dispose()
+            } catch { }
+        }
+    }
+
+    # Sort nicely: native PopTracker ALTTPR SNES pack first, then alphabetically by Category & Label
+    $sorted = @($list | Sort-Object @{ Expression = {
+        if ($_.Uid -eq 'ap_alltp' -and $_.Variant -eq 'Map Tracker - SNES') { 0 }
+        elseif ($_.Uid -eq 'ap_alltp') { 1 }
+        else { 2 }
+    } }, Category, Label)
+    return $sorted
+}
+
+# --- Scan all SNES ROMs across SNES Randomizers subfolders ---
+function Get-SnesRoms {
+    $roms = New-Object System.Collections.ArrayList
+    $seen = @{}
+    foreach ($root in @($BaseDir)) {
+        if (-not (Test-Path -LiteralPath $root)) { continue }
+        Get-ChildItem -LiteralPath $root -Recurse -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.Extension -in ".sfc", ".smc" } |
+            ForEach-Object {
+                if (-not $seen.ContainsKey($_.FullName)) {
+                    $seen[$_.FullName] = $true
+                    $cat = Get-SnesGameCategory -Text $_.FullName
+                    [void]$roms.Add([PSCustomObject]@{
+                        Name          = $_.Name
+                        FullName      = $_.FullName
+                        Category      = $cat
+                        LastWriteTime = $_.LastWriteTime
+                        Display       = "[$cat]  $($_.Name)"
+                    })
+                }
+            }
+    }
+    return @($roms | Sort-Object LastWriteTime -Descending)
+}
+
+function Load-Prefs {
+    if (Test-Path -LiteralPath $PrefsFile) {
+        try { return (Get-Content -LiteralPath $PrefsFile -Raw | ConvertFrom-Json) } catch { }
+    }
+    return [PSCustomObject]@{ LastPackByGame = [PSCustomObject]@{} }
+}
+
+function Save-LastPackPref {
+    param([string]$Category, [string]$Key)
+    try {
+        $prefs = Load-Prefs
+        if (-not $prefs.PSObject.Properties['LastPackByGame']) {
+            $prefs | Add-Member -MemberType NoteProperty -Name 'LastPackByGame' -Value ([PSCustomObject]@{})
+        }
+        $prefs.LastPackByGame | Add-Member -MemberType NoteProperty -Name $Category -Value $Key -Force
+        [System.IO.File]::WriteAllText($PrefsFile, ($prefs | ConvertTo-Json -Depth 5), (New-Object System.Text.UTF8Encoding($false)))
+    } catch { }
+}
+
+function Resolve-BestPack {
+    param([string]$RomFullPath, [array]$AllPacks)
+    $cat = Get-SnesGameCategory -Text $RomFullPath
+    $prefs = Load-Prefs
+
+    # Check remembered user preference for this game category (unless ALTTPR keysanity/standard mismatch)
+    if ($cat -ne "A Link to the Past" -and $prefs.LastPackByGame.PSObject.Properties[$cat]) {
+        $savedKey = $prefs.LastPackByGame.$cat
+        $hit = $AllPacks | Where-Object { $_.Key -eq $savedKey } | Select-Object -First 1
+        if ($hit) { return $hit }
+    }
+
+    switch ($cat) {
+        "A Link to the Past" {
+            $hit = $AllPacks | Where-Object { $_.Uid -eq "ap_alltp" -and $_.Variant -eq "Map Tracker - SNES" } | Select-Object -First 1
+            if ($hit) { return $hit }
+            $wantVar = if ($RomFullPath -match "keysanity") { "keysanity" } else { "standard" }
+            $hit = $AllPacks | Where-Object { $_.Uid -eq "alttpr_glitches_deserteagle417" -and $_.Variant -eq $wantVar } | Select-Object -First 1
+            if ($hit) { return $hit }
+        }
+        "Soul Blazer" {
+            $hit = $AllPacks | Where-Object { $_.Uid -eq "soulblazer-wolfman" -and $_.Variant -eq "items_equipment-map_simple" } | Select-Object -First 1
+            if ($hit) { return $hit }
+        }
+        "Mega Man X" {
+            $hit = $AllPacks | Where-Object { $_.Category -eq "Mega Man X" } | Select-Object -First 1
+            if ($hit) { return $hit }
+        }
+        "Super Mario World" {
+            $hit = $AllPacks | Where-Object { $_.Category -eq "Super Mario World" } | Select-Object -First 1
+            if ($hit) { return $hit }
+        }
+        "Illusion of Gaia" {
+            $hit = $AllPacks | Where-Object { $_.Category -eq "Illusion of Gaia" -and $_.Variant -eq "tracker_map_world" } | Select-Object -First 1
+            if ($hit) { return $hit }
+        }
+    }
+
+    $catHit = $AllPacks | Where-Object { $_.Category -eq $cat } | Select-Object -First 1
+    if ($catHit) { return $catHit }
+    return ($AllPacks | Select-Object -First 1)
+}
+
+function New-DarkComboBox {
+    param([int]$X, [int]$Y, [int]$W, [int]$H = 30)
+    $cmb = New-Object System.Windows.Forms.ComboBox
+    $cmb.Location = New-Object System.Drawing.Point($X, $Y)
+    $cmb.Size = New-Object System.Drawing.Size($W, $H)
+    $cmb.DropDownStyle = "DropDownList"
+    $cmb.FlatStyle = "Flat"
+    $cmb.DrawMode = "OwnerDrawFixed"
+    $cmb.ItemHeight = 24
+    $cmb.BackColor = [System.Drawing.Color]::FromArgb(20, 24, 34)
+    $cmb.ForeColor = [System.Drawing.Color]::FromArgb(241, 245, 249)
+    $cmb.Font = New-Object System.Drawing.Font("Segoe UI", 9.5)
+
+    $cmb.Add_DrawItem({
+        param($sender, $e)
+        if ($e.Index -lt 0) { return }
+        $isSelected = ($e.State -band [System.Windows.Forms.DrawItemState]::Selected) -ne 0
+        $bgColor = if ($isSelected) { [System.Drawing.Color]::FromArgb(46, 54, 80) } else { [System.Drawing.Color]::FromArgb(20, 24, 34) }
+        $fgColor = if ($isSelected) { [System.Drawing.Color]::FromArgb(167, 155, 255) } else { [System.Drawing.Color]::FromArgb(236, 240, 248) }
+        $bgBrush = New-Object System.Drawing.SolidBrush($bgColor)
+        $fgBrush = New-Object System.Drawing.SolidBrush($fgColor)
+        $e.Graphics.FillRectangle($bgBrush, $e.Bounds)
+        $textRect = New-Object System.Drawing.RectangleF(($e.Bounds.X + 6), ($e.Bounds.Y + 3), ($e.Bounds.Width - 10), $e.Bounds.Height)
+        $sf = New-Object System.Drawing.StringFormat
+        $sf.Trimming = [System.Drawing.StringTrimming]::EllipsisCharacter
+        $sf.FormatFlags = [System.Drawing.StringFormatFlags]::NoWrap
+        $e.Graphics.DrawString($sender.Items[$e.Index].ToString(), $e.Font, $fgBrush, $textRect, $sf)
+        $bgBrush.Dispose(); $fgBrush.Dispose(); $sf.Dispose()
+    })
+    return $cmb
+}
+
+function Show-LauncherDialog {
+    param([array]$AllRoms, [array]$AllPacks, [string]$InitialRom, [string]$InitialFilter, [string]$InitialLayout, [bool]$InitialTimer, [bool]$InitialAutoTrack, [bool]$InitialDS4)
+
+    # Palette: Deep Obsidian + Subtle SNES Indigo-Violet accent
+    $cBg          = [System.Drawing.Color]::FromArgb(16, 19, 27)
+    $cCard        = [System.Drawing.Color]::FromArgb(25, 30, 42)
+    $cBorder      = [System.Drawing.Color]::FromArgb(46, 55, 74)
+    $cAccent      = [System.Drawing.Color]::FromArgb(139, 124, 246)
+    $cAccentHover = [System.Drawing.Color]::FromArgb(162, 149, 252)
+    $cAccentText  = [System.Drawing.Color]::FromArgb(15, 17, 24)
+    $cText        = [System.Drawing.Color]::FromArgb(241, 245, 249)
+    $cMuted       = [System.Drawing.Color]::FromArgb(148, 163, 184)
+    $cBtnDark     = [System.Drawing.Color]::FromArgb(34, 41, 56)
+    $cBtnDarkHov  = [System.Drawing.Color]::FromArgb(46, 55, 74)
+
+    try { [SnesWinSnap]::SetCurrentProcessExplicitAppUserModelID("SNES.Randomizer.Launcher") | Out-Null } catch { }
+
+    $form = New-Object System.Windows.Forms.Form
+    $form.Text = "SNES Randomizer Launcher"
+    $form.ClientSize = New-Object System.Drawing.Size(640, 506)
+    $form.StartPosition = "CenterScreen"
+    $form.FormBorderStyle = "FixedSingle"
+    $form.MaximizeBox = $false
+    $form.BackColor = $cBg
+    $form.ForeColor = $cText
+    $form.Font = New-Object System.Drawing.Font("Segoe UI", 9.5)
+    $customIcon = $null
+    if (Test-Path -LiteralPath $IconPath) {
+        try {
+            $customIcon = New-Object System.Drawing.Icon($IconPath)
+            $form.Icon = $customIcon
+        } catch { }
+    }
+    $form.Add_HandleCreated({
+        [SnesWinSnap]::EnableDarkTitleBar($form.Handle)
+        if ($customIcon) { [SnesWinSnap]::SetTaskbarIcon($form.Handle, $customIcon.Handle) }
+    })
+
+    # Top subtle SNES indigo accent strip
+    $topBar = New-Object System.Windows.Forms.Panel
+    $topBar.Location = New-Object System.Drawing.Point(0, 0)
+    $topBar.Size = New-Object System.Drawing.Size(640, 3)
+    $topBar.BackColor = $cAccent
+    $form.Controls.Add($topBar)
+
+    # Header with minimal SNES 4-button geometric badge
+    $header = New-Object System.Windows.Forms.Panel
+    $header.Location = New-Object System.Drawing.Point(22, 16)
+    $header.Size = New-Object System.Drawing.Size(596, 54)
+    $header.BackColor = $cBg
+    $header.Add_Paint({
+        param($s, $e)
+        $g = $e.Graphics
+        $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+        # Minimal SNES diamond 4-dot emblem (subtle lavender/violet tones)
+        $bLight = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(196, 187, 255))
+        $bDeep  = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(124, 108, 240))
+        $g.FillEllipse($bLight, 15, 6, 11, 11)   # X (top)
+        $g.FillEllipse($bLight, 4, 18, 11, 11)   # Y (left)
+        $g.FillEllipse($bDeep,  26, 18, 11, 11)  # A (right)
+        $g.FillEllipse($bDeep,  15, 30, 11, 11)  # B (bottom)
+        $bLight.Dispose(); $bDeep.Dispose()
+    })
+    $form.Controls.Add($header)
+
+    $lblTitle = New-Object System.Windows.Forms.Label
+    $lblTitle.Text = "SNES RANDOMIZER LAUNCHER"
+    $lblTitle.Location = New-Object System.Drawing.Point(52, 3)
+    $lblTitle.AutoSize = $true
+    $lblTitle.ForeColor = $cText
+    $lblTitle.Font = New-Object System.Drawing.Font("Segoe UI Semibold", 13.5)
+    $header.Controls.Add($lblTitle)
+
+    $lblSub = New-Object System.Windows.Forms.Label
+    $lblSub.Text = "Snes9x-nwa  ·  PopTracker  ·  SNI Auto-Tracking  ·  Floating Timer"
+    $lblSub.Location = New-Object System.Drawing.Point(54, 32)
+    $lblSub.AutoSize = $true
+    $lblSub.ForeColor = $cMuted
+    $lblSub.Font = New-Object System.Drawing.Font("Segoe UI", 9)
+    $header.Controls.Add($lblSub)
+
+    # Main settings card
+    $card = New-Object System.Windows.Forms.Panel
+    $card.Location = New-Object System.Drawing.Point(22, 80)
+    $card.Size = New-Object System.Drawing.Size(596, 354)
+    $card.BackColor = $cCard
+    $card.Add_Paint({
+        param($s, $e)
+        $pen = New-Object System.Drawing.Pen($cBorder, 1)
+        $e.Graphics.DrawRectangle($pen, 0, 0, $s.Width - 1, $s.Height - 1)
+        $pen.Dispose()
+    })
+    $form.Controls.Add($card)
+
+    # --- 1. Game Filter ---
+    $lblGame = New-Object System.Windows.Forms.Label
+    $lblGame.Text = "GAME"
+    $lblGame.Location = New-Object System.Drawing.Point(18, 16)
+    $lblGame.AutoSize = $true
+    $lblGame.ForeColor = $cMuted
+    $lblGame.Font = New-Object System.Drawing.Font("Segoe UI Semibold", 8.25)
+    $card.Controls.Add($lblGame)
+
+    $categories = @("All SNES Games", "A Link to the Past", "Soul Blazer", "Mega Man X", "Super Mario World", "Illusion of Gaia")
+    $cmbGame = New-DarkComboBox -X 18 -Y 36 -W 454
+    foreach ($cat in $categories) { [void]$cmbGame.Items.Add($cat) }
+    $initIdx = [Array]::IndexOf($categories, $InitialFilter)
+    $cmbGame.SelectedIndex = if ($initIdx -ge 0) { $initIdx } else { 0 }
+    $card.Controls.Add($cmbGame)
+
+    $btnOpenFolder = New-Object System.Windows.Forms.Button
+    $btnOpenFolder.Text = "ROM Folder"
+    $btnOpenFolder.Location = New-Object System.Drawing.Point(480, 36)
+    $btnOpenFolder.Size = New-Object System.Drawing.Size(98, 30)
+    $btnOpenFolder.FlatStyle = "Flat"
+    $btnOpenFolder.BackColor = $cBtnDark
+    $btnOpenFolder.ForeColor = $cText
+    $btnOpenFolder.FlatAppearance.BorderColor = $cBorder
+    $btnOpenFolder.FlatAppearance.MouseOverBackColor = $cBtnDarkHov
+    $btnOpenFolder.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnOpenFolder.Add_Click({ Start-Process explorer.exe -ArgumentList "`"$BaseDir`"" })
+    $card.Controls.Add($btnOpenFolder)
+
+    # --- 2. ROM File ---
+    $lblRom = New-Object System.Windows.Forms.Label
+    $lblRom.Text = "ROM FILE  (.sfc / .smc)"
+    $lblRom.Location = New-Object System.Drawing.Point(18, 78)
+    $lblRom.AutoSize = $true
+    $lblRom.ForeColor = $cMuted
+    $lblRom.Font = New-Object System.Drawing.Font("Segoe UI Semibold", 8.25)
+    $card.Controls.Add($lblRom)
+
+    $cmbRom = New-DarkComboBox -X 18 -Y 98 -W 454
+    $card.Controls.Add($cmbRom)
+
+    $romMap = @{}
+    $populateRoms = {
+        $cmbRom.Items.Clear()
+        $romMap.Clear()
+        $selCat = [string]$cmbGame.SelectedItem
+        $filtered = if ($selCat -eq "All SNES Games") { $AllRoms } else { @($AllRoms | Where-Object { $_.Category -eq $selCat }) }
+        foreach ($r in $filtered) {
+            [void]$cmbRom.Items.Add($r.Display)
+            $romMap[$r.Display] = $r.FullName
+        }
+        if ($InitialRom -and (Test-Path -LiteralPath $InitialRom)) {
+            $disp = "[$(Get-SnesGameCategory -Text $InitialRom)]  $([System.IO.Path]::GetFileName($InitialRom))"
+            if (-not $romMap.ContainsKey($disp)) {
+                [void]$cmbRom.Items.Insert(0, $disp)
+                $romMap[$disp] = $InitialRom
+            }
+            $cmbRom.SelectedItem = $disp
+        } elseif ($cmbRom.Items.Count -gt 0) {
+            $cmbRom.SelectedIndex = 0
+        }
+    }
+
+    $btnBrowse = New-Object System.Windows.Forms.Button
+    $btnBrowse.Text = "Browse..."
+    $btnBrowse.Location = New-Object System.Drawing.Point(480, 98)
+    $btnBrowse.Size = New-Object System.Drawing.Size(98, 30)
+    $btnBrowse.FlatStyle = "Flat"
+    $btnBrowse.BackColor = $cBtnDark
+    $btnBrowse.ForeColor = $cText
+    $btnBrowse.FlatAppearance.BorderColor = $cBorder
+    $btnBrowse.FlatAppearance.MouseOverBackColor = $cBtnDarkHov
+    $btnBrowse.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $card.Controls.Add($btnBrowse)
+
+    # --- 3. PopTracker Pack ---
+    $lblPack = New-Object System.Windows.Forms.Label
+    $lblPack.Text = "POPTRACKER PACK  (auto-discovered)"
+    $lblPack.Location = New-Object System.Drawing.Point(18, 140)
+    $lblPack.AutoSize = $true
+    $lblPack.ForeColor = $cMuted
+    $lblPack.Font = New-Object System.Drawing.Font("Segoe UI Semibold", 8.25)
+    $card.Controls.Add($lblPack)
+
+    $cmbPack = New-DarkComboBox -X 18 -Y 160 -W 560
+    $packByIndex = New-Object System.Collections.ArrayList
+    foreach ($pk in $AllPacks) {
+        [void]$cmbPack.Items.Add($pk.Label)
+        [void]$packByIndex.Add($pk)
+    }
+    $card.Controls.Add($cmbPack)
+
+    $syncPackToRom = {
+        $romFile = if ($cmbRom.SelectedItem -and $romMap.ContainsKey($cmbRom.SelectedItem)) { $romMap[$cmbRom.SelectedItem] } else { [string]$cmbGame.SelectedItem }
+        $best = Resolve-BestPack -RomFullPath $romFile -AllPacks $AllPacks
+        if ($best) {
+            for ($i = 0; $i -lt $packByIndex.Count; $i++) {
+                if ($packByIndex[$i].Key -eq $best.Key) { $cmbPack.SelectedIndex = $i; break }
+            }
+        }
+    }
+
+    & $populateRoms
+    & $syncPackToRom
+
+    $cmbGame.Add_SelectedIndexChanged({ & $populateRoms; & $syncPackToRom })
+    $cmbRom.Add_SelectedIndexChanged({ & $syncPackToRom })
+
+    $btnBrowse.Add_Click({
+        $ofd = New-Object System.Windows.Forms.OpenFileDialog
+        $ofd.InitialDirectory = $BaseDir
+        $ofd.Filter = "SNES ROMs (*.sfc;*.smc)|*.sfc;*.smc|All files (*.*)|*.*"
+        if ($ofd.ShowDialog() -eq "OK") {
+            $disp = "[$(Get-SnesGameCategory -Text $ofd.FileName)]  $([System.IO.Path]::GetFileName($ofd.FileName))"
+            $romMap[$disp] = $ofd.FileName
+            if (-not $cmbRom.Items.Contains($disp)) { [void]$cmbRom.Items.Insert(0, $disp) }
+            $cmbRom.SelectedItem = $disp
+            & $syncPackToRom
+        }
+    })
+
+    # --- 4. Window Layout ---
+    $lblLayout = New-Object System.Windows.Forms.Label
+    $lblLayout.Text = "WINDOW LAYOUT"
+    $lblLayout.Location = New-Object System.Drawing.Point(18, 202)
+    $lblLayout.AutoSize = $true
+    $lblLayout.ForeColor = $cMuted
+    $lblLayout.Font = New-Object System.Drawing.Font("Segoe UI Semibold", 8.25)
+    $card.Controls.Add($lblLayout)
+
+    $layoutOptions = [ordered]@{
+        "snapped-60-40"   = "Snes9x Left (1569px)  +  PopTracker Right (991px)   [Recommended]"
+        "snapped-50-50"   = "Snes9x Left (50%)  +  PopTracker Right (50%)"
+        "poptracker-left" = "PopTracker Left (991px)  +  Snes9x Right (1569px)"
+    }
+    $layoutKeys = @($layoutOptions.Keys)
+    $cmbLayout = New-DarkComboBox -X 18 -Y 222 -W 560
+    foreach ($lk in $layoutKeys) { [void]$cmbLayout.Items.Add($layoutOptions[$lk]) }
+    $cmbLayout.SelectedIndex = [Math]::Max(0, [Array]::IndexOf($layoutKeys, $InitialLayout))
+    $card.Controls.Add($cmbLayout)
+
+    # --- 5. Toggles ---
+    $chkTimer = New-Object System.Windows.Forms.CheckBox
+    $chkTimer.Text = "Launch transparent timer overlay   (F6 Start/Pause · F7 Reset)"
+    $chkTimer.Location = New-Object System.Drawing.Point(19, 264)
+    $chkTimer.AutoSize = $true
+    $chkTimer.Checked = $InitialTimer
+    $chkTimer.ForeColor = $cText
+    $card.Controls.Add($chkTimer)
+
+    $chkAutoTrack = New-Object System.Windows.Forms.CheckBox
+    $chkAutoTrack.Text = "Enable SNES Auto-Tracking   (SNI + Snes9x-nwa)"
+    $chkAutoTrack.Location = New-Object System.Drawing.Point(19, 291)
+    $chkAutoTrack.AutoSize = $true
+    $chkAutoTrack.Checked = $InitialAutoTrack
+    $chkAutoTrack.ForeColor = $cText
+    $card.Controls.Add($chkAutoTrack)
+
+    $chkDS4 = New-Object System.Windows.Forms.CheckBox
+    $chkDS4.Text = "Start DS4Windows in background   (PS4 Bluetooth Controller)"
+    $chkDS4.Location = New-Object System.Drawing.Point(19, 318)
+    $chkDS4.AutoSize = $true
+    $chkDS4.Checked = $InitialDS4
+    $chkDS4.ForeColor = $cText
+    $card.Controls.Add($chkDS4)
+
+    # --- Bottom Action Bar ---
+    $btnCloseAll = New-Object System.Windows.Forms.Button
+    $btnCloseAll.Text = "Close All"
+    $btnCloseAll.Location = New-Object System.Drawing.Point(22, 448)
+    $btnCloseAll.Size = New-Object System.Drawing.Size(96, 38)
+    $btnCloseAll.FlatStyle = "Flat"
+    $btnCloseAll.BackColor = [System.Drawing.Color]::FromArgb(48, 24, 30)
+    $btnCloseAll.ForeColor = [System.Drawing.Color]::FromArgb(248, 113, 113)
+    $btnCloseAll.FlatAppearance.BorderColor = [System.Drawing.Color]::FromArgb(127, 29, 29)
+    $btnCloseAll.FlatAppearance.MouseOverBackColor = [System.Drawing.Color]::FromArgb(153, 27, 27)
+    $btnCloseAll.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnCloseAll.Add_Click({
+        foreach ($pname in @("snes9x-x64", "EmuHawk", "poptracker", "sni", "DS4Windows")) {
+            Get-Process -Name $pname -ErrorAction SilentlyContinue | ForEach-Object {
+                if (-not $_.CloseMainWindow()) { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }
+            }
+        }
+        Start-Sleep -Milliseconds 250
+        foreach ($trayProc in @("sni", "DS4Windows")) {
+            Get-Process -Name $trayProc -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+        }
+        Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue |
+            Where-Object { $_.CommandLine -match '-File\s+"?[^"]*(ALTTPR-Timer|SNES-Timer)\.ps1' } |
+            ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+        $form.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
+        $form.Close()
+    })
+    $form.Controls.Add($btnCloseAll)
+
+    $lblFooter = New-Object System.Windows.Forms.Label
+    $lblFooter.Text = "Drop any .sfc/.smc on the .exe to quick-launch"
+    $lblFooter.Location = New-Object System.Drawing.Point(130, 460)
+    $lblFooter.AutoSize = $true
+    $lblFooter.ForeColor = $cMuted
+    $lblFooter.Font = New-Object System.Drawing.Font("Segoe UI", 8.5)
+    $form.Controls.Add($lblFooter)
+
+    $btnCancel = New-Object System.Windows.Forms.Button
+    $btnCancel.Text = "Cancel"
+    $btnCancel.Location = New-Object System.Drawing.Point(396, 448)
+    $btnCancel.Size = New-Object System.Drawing.Size(84, 38)
+    $btnCancel.FlatStyle = "Flat"
+    $btnCancel.BackColor = $cBtnDark
+    $btnCancel.ForeColor = $cText
+    $btnCancel.FlatAppearance.BorderColor = $cBorder
+    $btnCancel.FlatAppearance.MouseOverBackColor = $cBtnDarkHov
+    $btnCancel.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnCancel.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
+    $form.CancelButton = $btnCancel
+    $form.Controls.Add($btnCancel)
+
+    $btnLaunch = New-Object System.Windows.Forms.Button
+    $btnLaunch.Text = "Launch && Snap"
+    $btnLaunch.Location = New-Object System.Drawing.Point(488, 448)
+    $btnLaunch.Size = New-Object System.Drawing.Size(130, 38)
+    $btnLaunch.FlatStyle = "Flat"
+    $btnLaunch.BackColor = $cAccent
+    $btnLaunch.ForeColor = $cAccentText
+    $btnLaunch.Font = New-Object System.Drawing.Font("Segoe UI Semibold", 10)
+    $btnLaunch.FlatAppearance.BorderSize = 0
+    $btnLaunch.FlatAppearance.MouseOverBackColor = $cAccentHover
+    $btnLaunch.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnLaunch.DialogResult = [System.Windows.Forms.DialogResult]::OK
+    $form.AcceptButton = $btnLaunch
+    $form.Controls.Add($btnLaunch)
+
+    $result = $form.ShowDialog()
+    if ($result -ne [System.Windows.Forms.DialogResult]::OK -or -not $cmbRom.SelectedItem) { return $null }
+
+    return [PSCustomObject]@{
+        RomPath      = $romMap[$cmbRom.SelectedItem]
+        Pack         = if ($cmbPack.SelectedIndex -ge 0) { $packByIndex[$cmbPack.SelectedIndex] } else { $null }
+        Layout       = $layoutKeys[$cmbLayout.SelectedIndex]
+        UseTimer     = $chkTimer.Checked
+        UseAutoTrack = $chkAutoTrack.Checked
+        UseDS4       = $chkDS4.Checked
+    }
+}
+
+function Set-PopTrackerPackConfig {
+    param($PackInfo)
+    if (-not $PackInfo -or -not (Test-Path -LiteralPath $PopTrackerCfg)) { return }
+
+    $existing = Get-Process -Name "poptracker" -ErrorAction SilentlyContinue
+    if ($existing) {
+        $existing | ForEach-Object { $_.CloseMainWindow() | Out-Null }
+        Start-Sleep -Milliseconds 600
+        Get-Process -Name "poptracker" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Milliseconds 300
+    }
+
+    $json = Get-Content -LiteralPath $PopTrackerCfg -Raw | ConvertFrom-Json
+    $json.pack = [PSCustomObject]@{
+        path    = $PackInfo.Path
+        uid     = $PackInfo.Uid
+        variant = $PackInfo.Variant
+        version = $PackInfo.Version
+    }
+    [System.IO.File]::WriteAllText($PopTrackerCfg, ($json | ConvertTo-Json -Depth 10), (New-Object System.Text.UTF8Encoding($false)))
+}
+
+function Wait-ForMainWindow {
+    param([System.Diagnostics.Process]$Process, [int]$TimeoutSeconds = 20)
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    while ((Get-Date) -lt $deadline) {
+        try {
+            $Process.Refresh()
+            if ($Process.HasExited) { return [IntPtr]::Zero }
+            if ($Process.MainWindowHandle -ne [IntPtr]::Zero) { return $Process.MainWindowHandle }
+        } catch { return [IntPtr]::Zero }
+        Start-Sleep -Milliseconds 200
+    }
+    return [IntPtr]::Zero
+}
+
+# --- Validate core tools ---
+if (-not (Test-Path -LiteralPath $EmuExe)) {
+    [System.Windows.Forms.MessageBox]::Show("Snes9x-nwa not found at:`n$EmuExe", "SNES Randomizer Launcher", "OK", "Error") | Out-Null
+    exit 1
+}
+if (-not (Test-Path -LiteralPath $PopTrackerExe)) {
+    [System.Windows.Forms.MessageBox]::Show("PopTracker not found at:`n$PopTrackerExe", "SNES Randomizer Launcher", "OK", "Error") | Out-Null
+    exit 1
+}
+
+$allPacks = @(Get-InstalledSnesPacks)
+$allRoms  = @(Get-SnesRoms)
+
+$selectedRom    = $RomPath
+$selectedPack   = $null
+$selectedLayout = $Layout
+$useTimer       = (-not $NoTimer)
+$useAutoTrack   = (-not $NoAutoTrack)
+$useDS4         = (-not $NoDS4)
+
+if (-not $NoDialog -and -not ($RomPath -and (Test-Path -LiteralPath $RomPath))) {
+    $initFilter = if ($GameFilter -eq "All") { "All SNES Games" } else { $GameFilter }
+    $choice = Show-LauncherDialog -AllRoms $allRoms -AllPacks $allPacks -InitialRom $selectedRom -InitialFilter $initFilter -InitialLayout $selectedLayout -InitialTimer $useTimer -InitialAutoTrack $useAutoTrack -InitialDS4 $useDS4
+    if (-not $choice) { exit 0 }
+    $selectedRom    = $choice.RomPath
+    $selectedPack   = $choice.Pack
+    $selectedLayout = $choice.Layout
+    $useTimer       = $choice.UseTimer
+    $useAutoTrack   = $choice.UseAutoTrack
+    $useDS4         = $choice.UseDS4
+} else {
+    if (-not $selectedRom) {
+        if ($allRoms.Count -eq 0) {
+            [System.Windows.Forms.MessageBox]::Show("No .sfc or .smc ROM found.", "SNES Randomizer Launcher", "OK", "Error") | Out-Null
+            exit 1
+        }
+        $selectedRom = $allRoms[0].FullName
+    }
+    $selectedPack = if ($PackKey -ne "auto") {
+        $allPacks | Where-Object { $_.Key -eq $PackKey } | Select-Object -First 1
+    } else {
+        Resolve-BestPack -RomFullPath $selectedRom -AllPacks $allPacks
+    }
+}
+
+if ($selectedPack) {
+    Save-LastPackPref -Category (Get-SnesGameCategory -Text $selectedRom) -Key $selectedPack.Key
+    Set-PopTrackerPackConfig -PackInfo $selectedPack
+}
+
+# --- 1. Start DS4Windows (minimized) before Snes9x so virtual XInput gamepad is ready ---
+if ($useDS4 -and (Test-Path -LiteralPath $Ds4Exe)) {
+    if (-not (Get-Process -Name "DS4Windows" -ErrorAction SilentlyContinue)) {
+        Start-Process -FilePath $Ds4Exe -ArgumentList "-m" -WorkingDirectory (Split-Path $Ds4Exe)
+        Start-Sleep -Milliseconds 1500
+    }
+}
+
+# --- 2. Launch Snes9x-nwa first so EmuNWA (port 48879) is open before SNI & PopTracker ---
+$emuProc = Start-Process -FilePath $EmuExe -ArgumentList "`"$selectedRom`"" -WorkingDirectory (Split-Path $EmuExe) -PassThru
+$emuHwnd = Wait-ForMainWindow -Process $emuProc -TimeoutSeconds 25
+Start-Sleep -Milliseconds 1500
+
+# --- 3. Start (or refresh) SNI after Snes9x-nwa so it detects EmuNWA cleanly ---
+if ($useAutoTrack -and (Test-Path -LiteralPath $SniExe)) {
+    Get-Process -Name "sni" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Milliseconds 300
+    Start-Process -FilePath $SniExe -WorkingDirectory (Split-Path $SniExe) -WindowStyle Hidden
+    Start-Sleep -Milliseconds 600
+}
+
+# --- 4. Launch PopTracker ---
+$popProc = Start-Process -FilePath $PopTrackerExe -WorkingDirectory (Split-Path $PopTrackerExe) -PassThru
+$popHwnd = Wait-ForMainWindow -Process $popProc -TimeoutSeconds 25
+Start-Sleep -Milliseconds 1000
+
+# --- 5. Snap Windows ---
+$wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+switch ($selectedLayout) {
+    "snapped-50-50" {
+        $emuW = [int][Math]::Round($wa.Width * 0.50); $popW = $wa.Width - $emuW
+        $emuX = $wa.X; $popX = $wa.X + $emuW
+    }
+    "poptracker-left" {
+        $emuW = [Math]::Min(1569, $wa.Width - 600); $popW = $wa.Width - $emuW
+        $popX = $wa.X; $emuX = $wa.X + $popW
+    }
+    default {
+        $emuW = [Math]::Min(1569, $wa.Width - 600); $popW = $wa.Width - $emuW
+        $emuX = $wa.X; $popX = $wa.X + $emuW
+    }
+}
+
+if ($emuHwnd -ne [IntPtr]::Zero) { [SnesWinSnap]::SnapWindow($emuHwnd, $emuX, $wa.Y, $emuW, $wa.Height) }
+if ($popHwnd -ne [IntPtr]::Zero) { [SnesWinSnap]::SnapWindow($popHwnd, $popX, $wa.Y, $popW, $wa.Height) }
+
+Start-Sleep -Milliseconds 900
+if ($emuHwnd -ne [IntPtr]::Zero) {
+    [SnesWinSnap]::SnapWindow($emuHwnd, $emuX, $wa.Y, $emuW, $wa.Height)
+    [SnesWinSnap]::SetForegroundWindow($emuHwnd) | Out-Null
+}
+if ($popHwnd -ne [IntPtr]::Zero) { [SnesWinSnap]::SnapWindow($popHwnd, $popX, $wa.Y, $popW, $wa.Height) }
+
+# --- 6. Launch Transparent Floating Timer ---
+if ($useTimer -and (Test-Path -LiteralPath $TimerScript)) {
+    Start-Process -FilePath "powershell.exe" -ArgumentList "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$TimerScript`" -AnchorRight $($emuX + $emuW) -AnchorBottom $($wa.Y + $wa.Height)" -WindowStyle Hidden
+}

@@ -1,0 +1,16 @@
+# Never commit ROMs, saves, emulator binaries, or machine-specific prefs
+*.sfc
+*.smc
+*.srm
+*.sav
+*.zip
+*.exe
+launcher-prefs.json
+
+# Emulator & ROM folders
+snes9x-*/
+A Link to the Past/
+Soul Blazer/
+Mega Man X/
+Super Mario World/
+Illusion of Gaia/
