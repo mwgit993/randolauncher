@@ -655,6 +655,250 @@ function Show-HistoryDialog {
     [void]$dlg.ShowDialog($OwnerForm)
 }
 
+function Export-ArchipelagoFriendKit {
+    param(
+        [string]$RoomName,
+        [string]$ApUri,
+        [string]$ApSlot,
+        [string]$ApPass,
+        [string]$RoomUrl,
+        $PackInfo,
+        [string]$OutZipPath
+    )
+
+    $stage = Join-Path ([System.IO.Path]::GetTempPath()) ("APFriendKit_" + [Guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Path (Join-Path $stage "ROM") -Force | Out-Null
+    New-Item -ItemType Directory -Path (Join-Path $stage "packs") -Force | Out-Null
+
+    # Copy the selected open-source PopTracker pack (.zip) if available so friend has it ready offline
+    $bundledPackFile = ""
+    if ($PackInfo -and $PackInfo.Path -and (Test-Path -LiteralPath $PackInfo.Path)) {
+        if ($PackInfo.Path -like "*.zip") {
+            $bundledPackFile = [System.IO.Path]::GetFileName($PackInfo.Path)
+            Copy-Item -LiteralPath $PackInfo.Path -Destination (Join-Path $stage "packs\$bundledPackFile") -Force
+        }
+    }
+
+    # 1. room-config.json
+    $cfg = [PSCustomObject]@{
+        room_name        = if ($RoomName) { $RoomName } else { "Archipelago Multiworld" }
+        ap_uri           = $ApUri
+        ap_slot          = $ApSlot
+        ap_password      = $ApPass
+        room_url         = $RoomUrl
+        pack_uid         = if ($PackInfo) { $PackInfo.Uid } else { "" }
+        pack_variant     = if ($PackInfo) { $PackInfo.Variant } else { "" }
+        pack_version     = if ($PackInfo) { $PackInfo.Version } else { "" }
+        bundled_pack_zip = $bundledPackFile
+    }
+    [System.IO.File]::WriteAllText((Join-Path $stage "room-config.json"), ($cfg | ConvertTo-Json -Depth 5), (New-Object System.Text.UTF8Encoding($false)))
+
+    # 2. ROM placeholder
+    [System.IO.File]::WriteAllText((Join-Path $stage "ROM\PUT_YOUR_ROM_HERE.txt"), "Drop your patched .sfc or .smc ROM file into this folder, then double-click Play-Archipelago.bat!", (New-Object System.Text.UTF8Encoding($false)))
+
+    # 3. Play-Archipelago.bat
+    $bat = "@echo off`r`npowershell -NoProfile -ExecutionPolicy Bypass -File `"%~dp0Play-Archipelago.ps1`"`r`nif errorlevel 1 pause`r`n"
+    [System.IO.File]::WriteAllText((Join-Path $stage "Play-Archipelago.bat"), $bat, (New-Object System.Text.UTF8Encoding($false)))
+
+    # 4. Play-Archipelago.ps1 (portable zero-setup bootstrapper for Windows friends)
+    $ps1 = @'
+Set-StrictMode -Version Latest
+$ErrorActionPreference = "Stop"
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+
+$KitDir   = Split-Path -Parent $MyInvocation.MyCommand.Path
+$ToolsDir = Join-Path $KitDir "tools"
+$RomDir   = Join-Path $KitDir "ROM"
+$PacksDir = Join-Path $KitDir "packs"
+$Cfg      = Get-Content -LiteralPath (Join-Path $KitDir "room-config.json") -Raw | ConvertFrom-Json
+New-Item -ItemType Directory -Path $ToolsDir -Force | Out-Null
+
+function Get-GitHubAssetZip {
+    param([string]$Repo, [string]$Pattern, [string]$DestDir, [string]$Label)
+    Write-Host "Downloading $Label from github.com/$Repo ..." -ForegroundColor Cyan
+    $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -Headers @{ "User-Agent" = "PowerShell" }
+    $asset = $rel.assets | Where-Object { $_.name -like $Pattern } | Select-Object -First 1
+    if (-not $asset) { throw "Could not find asset matching $Pattern in $Repo" }
+    $tmp = Join-Path $env:TEMP $asset.name
+    Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $tmp -UseBasicParsing
+    New-Item -ItemType Directory -Path $DestDir -Force | Out-Null
+    Expand-Archive -LiteralPath $tmp -DestinationPath $DestDir -Force
+    Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+}
+
+# 1. Auto-download Snes9x-nwa if missing
+$snesExe = Get-ChildItem -Path $ToolsDir -Recurse -Filter "snes9x-x64.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+if (-not $snesExe) {
+    Get-GitHubAssetZip -Repo "Skarsnik/snes9x-emunwa" -Pattern "*win32-x64*.zip" -DestDir (Join-Path $ToolsDir "snes9x-nwa") -Label "Snes9x-nwa"
+    $snesExe = Get-ChildItem -Path $ToolsDir -Recurse -Filter "snes9x-x64.exe" | Select-Object -First 1
+}
+
+# Ensure [EmuNetworkAccess] Enabled = ON in snes9x.conf
+$snesDir  = Split-Path $snesExe.FullName
+$snesConf = Join-Path $snesDir "snes9x.conf"
+if (Test-Path -LiteralPath $snesConf) {
+    $c = Get-Content -LiteralPath $snesConf -Raw
+    if ($c -match '(?ms)\[EmuNetworkAccess\]\r?\nEnabled\s*=\s*OFF') {
+        $c = $c -replace '(?ms)(\[EmuNetworkAccess\]\r?\nEnabled\s*=\s*)OFF', '${1}ON'
+        [System.IO.File]::WriteAllText($snesConf, $c, (New-Object System.Text.UTF8Encoding($false)))
+    }
+} else {
+    [System.IO.File]::WriteAllText($snesConf, "[EmuNetworkAccess]`r`nEnabled = ON`r`n", (New-Object System.Text.UTF8Encoding($false)))
+}
+
+# 2. Auto-download SNI if missing
+$sniExe = Get-ChildItem -Path $ToolsDir -Recurse -Filter "sni.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+if (-not $sniExe) {
+    Get-GitHubAssetZip -Repo "alttpo/sni" -Pattern "*windows-amd64*.zip" -DestDir (Join-Path $ToolsDir "sni") -Label "SNI"
+    $sniExe = Get-ChildItem -Path $ToolsDir -Recurse -Filter "sni.exe" | Select-Object -First 1
+}
+
+# 3. Auto-download PopTracker if missing
+$popExe = Get-ChildItem -Path $ToolsDir -Recurse -Filter "poptracker.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+if (-not $popExe) {
+    Get-GitHubAssetZip -Repo "black-sliver/PopTracker" -Pattern "*win64.zip" -DestDir (Join-Path $ToolsDir "poptracker") -Label "PopTracker"
+    $popExe = Get-ChildItem -Path $ToolsDir -Recurse -Filter "poptracker.exe" | Select-Object -First 1
+}
+
+# Copy bundled PopTracker pack into PopTracker's packs folder
+$popPacks = Join-Path (Split-Path $popExe.FullName) "packs"
+New-Item -ItemType Directory -Path $popPacks -Force | Out-Null
+$packInstalledPath = ""
+if ($Cfg.bundled_pack_zip) {
+    $srcPack = Join-Path $PacksDir $Cfg.bundled_pack_zip
+    if (Test-Path -LiteralPath $srcPack) {
+        $packInstalledPath = Join-Path $popPacks $Cfg.bundled_pack_zip
+        Copy-Item -LiteralPath $srcPack -Destination $packInstalledPath -Force
+    }
+}
+
+# 4. Find ROM in ROM\ folder (or prompt friend to browse)
+$romFile = Get-ChildItem -LiteralPath $RomDir -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in ".sfc", ".smc" } | Select-Object -First 1
+$romPath = if ($romFile) { $romFile.FullName } else { "" }
+if (-not $romPath) {
+    $ofd = New-Object System.Windows.Forms.OpenFileDialog
+    $ofd.Title = "Select your patched SNES ROM (.sfc / .smc)"
+    $ofd.InitialDirectory = $RomDir
+    $ofd.Filter = "SNES ROMs (*.sfc;*.smc)|*.sfc;*.smc|All files (*.*)|*.*"
+    if ($ofd.ShowDialog() -ne "OK") { exit 0 }
+    $romPath = $ofd.FileName
+}
+
+# 5. Pre-fill PopTracker.json with room address, slot name, and pack
+$ptCfgDir = Join-Path $env:APPDATA "PopTracker"
+New-Item -ItemType Directory -Path $ptCfgDir -Force | Out-Null
+$ptCfgPath = Join-Path $ptCfgDir "PopTracker.json"
+$ptJson = if (Test-Path -LiteralPath $ptCfgPath) { Get-Content -LiteralPath $ptCfgPath -Raw | ConvertFrom-Json } else { [PSCustomObject]@{ format_version = 1 } }
+if ($Cfg.ap_uri)  { $ptJson | Add-Member -MemberType NoteProperty -Name "at_uri"  -Value $Cfg.ap_uri  -Force }
+if ($Cfg.ap_slot) { $ptJson | Add-Member -MemberType NoteProperty -Name "at_slot" -Value $Cfg.ap_slot -Force }
+if ($packInstalledPath -and $Cfg.pack_uid) {
+    $ptJson | Add-Member -MemberType NoteProperty -Name "pack" -Value ([PSCustomObject]@{
+        path    = $packInstalledPath
+        uid     = $Cfg.pack_uid
+        variant = $Cfg.pack_variant
+        version = $Cfg.pack_version
+    }) -Force
+}
+[System.IO.File]::WriteAllText($ptCfgPath, ($ptJson | ConvertTo-Json -Depth 10), (New-Object System.Text.UTF8Encoding($false)))
+
+# 6. Launch Snes9x-nwa -> fresh SNI -> ArchipelagoSNIClient (if installed) -> PopTracker -> Web Room
+Write-Host "Launching Snes9x-nwa, SNI, and PopTracker..." -ForegroundColor Green
+$emuProc = Start-Process -FilePath $snesExe.FullName -ArgumentList "`"$romPath`"" -WorkingDirectory $snesDir -PassThru
+Start-Sleep -Seconds 2
+
+Get-Process -Name "sni" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+Start-Sleep -Milliseconds 300
+Start-Process -FilePath $sniExe.FullName -WorkingDirectory (Split-Path $sniExe.FullName) -WindowStyle Hidden
+Start-Sleep -Milliseconds 700
+
+$apClient = "C:\ProgramData\Archipelago\ArchipelagoSNIClient.exe"
+if ((Test-Path -LiteralPath $apClient) -and $Cfg.ap_uri) {
+    $apArgs = "--connect `"$($Cfg.ap_uri)`""
+    if ($Cfg.ap_slot)     { $apArgs += " --name `"$($Cfg.ap_slot)`"" }
+    if ($Cfg.ap_password) { $apArgs += " --password `"$($Cfg.ap_password)`"" }
+    Start-Process -FilePath $apClient -ArgumentList $apArgs -WorkingDirectory (Split-Path $apClient)
+}
+if ($Cfg.room_url -and $Cfg.room_url -match '^https?://') {
+    Start-Process $Cfg.room_url
+}
+
+$popProc = Start-Process -FilePath $popExe.FullName -WorkingDirectory (Split-Path $popExe.FullName) -PassThru
+Start-Sleep -Seconds 2
+
+# 7. Snap Snes9x-nwa (61% left) and PopTracker (39% right) to friend's primary monitor
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public static class KitSnap {
+    [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+    [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out RECT pvAttribute, int cbAttribute);
+    [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+    public static void Snap(IntPtr hWnd, int x, int y, int w, int h) {
+        if (hWnd == IntPtr.Zero) return;
+        ShowWindow(hWnd, 9);
+        RECT wr, er; int pl=0, pt=0, pr=0, pb=0;
+        if (GetWindowRect(hWnd, out wr) && DwmGetWindowAttribute(hWnd, 9, out er, Marshal.SizeOf(typeof(RECT))) == 0) {
+            pl = Math.Max(0, er.Left - wr.Left); pt = Math.Max(0, er.Top - wr.Top);
+            pr = Math.Max(0, wr.Right - er.Right); pb = Math.Max(0, wr.Bottom - er.Bottom);
+        }
+        SetWindowPos(hWnd, IntPtr.Zero, x - pl, y - pt, w + pl + pr, h + pt + pb, 0x0044);
+    }
+}
+"@
+
+$wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+$emuW = [int][Math]::Round($wa.Width * 0.61)
+$popW = $wa.Width - $emuW
+$emuProc.Refresh(); $popProc.Refresh()
+if ($emuProc.MainWindowHandle -ne [IntPtr]::Zero) { [KitSnap]::Snap($emuProc.MainWindowHandle, $wa.X, $wa.Y, $emuW, $wa.Height) }
+if ($popProc.MainWindowHandle -ne [IntPtr]::Zero) { [KitSnap]::Snap($popProc.MainWindowHandle, $wa.X + $emuW, $wa.Y, $popW, $wa.Height) }
+'@
+    [System.IO.File]::WriteAllText((Join-Path $stage "Play-Archipelago.ps1"), $ps1, (New-Object System.Text.UTF8Encoding($false)))
+
+    # 5. Friendly README.txt (Windows + macOS instructions)
+    $readme = @"
+============================================================
+  ARCHIPELAGO MULTIWORLD FRIEND KIT
+  Room: $($cfg.room_name)
+  Server: $($cfg.ap_uri)
+  Slot Name: $($cfg.ap_slot)
+  Web Room: $(if ($cfg.room_url) { $cfg.room_url } else { "(none provided)" })
+============================================================
+
+WINDOWS QUICK START (3 STEPS):
+  1. Unzip this folder anywhere (e.g. your Desktop).
+  2. Drop your patched SNES ROM (.sfc / .smc) into the "ROM" folder.
+     (If you haven't installed Archipelago yet, install it once from:
+      https://github.com/ArchipelagoMW/Archipelago/releases)
+  3. Double-click "Play-Archipelago.bat"!
+     - First launch automatically downloads Snes9x-nwa, SNI, and PopTracker
+       into the local "tools" folder (no installer wizards needed).
+     - Both windows snap side-by-side automatically!
+     - In PopTracker, click the "AP" icon in the top toolbar to connect.
+
+MACOS QUICK START:
+  Archipelago works natively on macOS too!
+  1. Install Archipelago (macOS): https://github.com/ArchipelagoMW/Archipelago/releases
+  2. Install RetroArch (macOS):   https://www.retroarch.com
+     - Download the "Nintendo - SNES / SFC (bsnes-mercury Balanced)" or "Snes9x" core.
+     - Enable: Settings -> Network -> Network Commands = ON.
+  3. Install PopTracker (macOS):  https://github.com/black-sliver/PopTracker/releases
+     - Drag the pack from this kit's "packs" folder onto PopTracker.
+  4. Connect Archipelago SNI Client & PopTracker using:
+     - Server: $($cfg.ap_uri)
+     - Slot:   $($cfg.ap_slot)
+"@
+    [System.IO.File]::WriteAllText((Join-Path $stage "README.txt"), $readme, (New-Object System.Text.UTF8Encoding($false)))
+
+    if (Test-Path -LiteralPath $OutZipPath) { Remove-Item -LiteralPath $OutZipPath -Force }
+    [System.IO.Compression.ZipFile]::CreateFromDirectory($stage, $OutZipPath)
+    Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
+}
+
 function Show-ArchipelagoDialog {
     param($OwnerForm, $CustomIcon, [array]$AllRoms, [array]$AllPacks, [array]$AllMsuPacks)
 
@@ -851,6 +1095,31 @@ function Show-ArchipelagoDialog {
         [System.IO.File]::WriteAllText($ApRoomsFile, $json, (New-Object System.Text.UTF8Encoding($false)))
         & $refreshRooms
     })
+
+    $btnExportKit = New-Object System.Windows.Forms.Button
+    $btnExportKit.Text = "Export Friend Kit..."; $btnExportKit.Location = New-Object System.Drawing.Point(20, 450); $btnExportKit.Size = New-Object System.Drawing.Size(148, 36)
+    $btnExportKit.FlatStyle = "Flat"; $btnExportKit.BackColor = [System.Drawing.Color]::FromArgb(24, 46, 48)
+    $btnExportKit.ForeColor = [System.Drawing.Color]::FromArgb(110, 231, 183); $btnExportKit.FlatAppearance.BorderColor = [System.Drawing.Color]::FromArgb(45, 120, 108)
+    $btnExportKit.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnExportKit.Add_Click({
+        $safeSlot = ($txtSlot.Text.Trim() -replace '[^a-zA-Z0-9_-]', '')
+        if (-not $safeSlot) { $safeSlot = "Friend" }
+        $sfd = New-Object System.Windows.Forms.SaveFileDialog
+        $sfd.Title = "Save Archipelago Friend Kit (.zip)"
+        $sfd.InitialDirectory = $BaseDir
+        $sfd.FileName = "Friend-Kit-$safeSlot.zip"
+        $sfd.Filter = "ZIP Archive (*.zip)|*.zip"
+        if ($sfd.ShowDialog($dlg) -eq "OK") {
+            try {
+                $selPack = if ($cmbApPack.SelectedIndex -ge 0) { $AllPacks[$cmbApPack.SelectedIndex] } else { $null }
+                Export-ArchipelagoFriendKit -RoomName $txtName.Text.Trim() -ApUri $txtUri.Text.Trim() -ApSlot $txtSlot.Text.Trim() -ApPass $txtPass.Text -RoomUrl $txtRoomUrl.Text.Trim() -PackInfo $selPack -OutZipPath $sfd.FileName
+                [System.Windows.Forms.MessageBox]::Show("Friend Kit exported cleanly!`n`n$($sfd.FileName)`n`nSend this .zip to your friend—they just unzip, drop their ROM into ROM\, and double-click Play-Archipelago.bat.", "Friend Kit Ready", "OK", "Information") | Out-Null
+            } catch {
+                [System.Windows.Forms.MessageBox]::Show("Export failed: $($_.Exception.Message)", "Export Friend Kit", "OK", "Error") | Out-Null
+            }
+        }
+    })
+    $dlg.Controls.Add($btnExportKit)
 
     $btnApCancel = New-Object System.Windows.Forms.Button
     $btnApCancel.Text = "Cancel"; $btnApCancel.Location = New-Object System.Drawing.Point(312, 450); $btnApCancel.Size = New-Object System.Drawing.Size(84, 36)
