@@ -94,10 +94,11 @@ public static class SnesWinSnap {
 "@
 }
 
-# --- Strip // JSONC comments safely so EmoTracker manifests parse cleanly ---
+# --- Strip // and /* */ JSONC comments safely so all manifests parse cleanly ---
 function ConvertFrom-JsonC {
     param([string]$Raw)
-    $cleaned = ($Raw -split "`r?`n" | Where-Object { $_ -notmatch '^\s*//' }) -join "`n"
+    $cleaned = $Raw -replace '(?s)/\*.*?\*/', ''
+    $cleaned = ($cleaned -split "`r?`n" | Where-Object { $_ -notmatch '^\s*//' }) -join "`n"
     $cleaned = $cleaned -replace ',(\s*[\}\]])', '$1'
     return ($cleaned | ConvertFrom-Json)
 }
