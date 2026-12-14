@@ -5,11 +5,15 @@
 *.sav
 *.zip
 *.exe
+*.msu
+*.pcm
 launcher-prefs.json
 runs.json
+.msu-active.json
 
 # Emulator & ROM folders
 snes9x-*/
+MSU-1 Packs/
 A Link to the Past/
 Super Metroid/
 SMZ3/

@@ -2,6 +2,7 @@
     [string]$RomPath = "",
     [string]$GameFilter = "All",
     [string]$PackKey = "auto",
+    [string]$MsuPack = "none",
     [ValidateSet("snapped-60-40", "snapped-50-50", "poptracker-left")]
     [string]$Layout = "snapped-60-40",
     [switch]$NoTimer,
@@ -26,6 +27,7 @@ $TimerScript    = Join-Path $BaseDir "SNES-Timer.ps1"
 $RollerScript   = Join-Path $BaseDir "roll_alttpr.py"
 $PresetsFile    = Join-Path $BaseDir "alttpr-presets.json"
 $RunsFile       = Join-Path $BaseDir "runs.json"
+$MsuPacksDir    = Join-Path $BaseDir "MSU-1 Packs"
 $IconPath       = Join-Path $BaseDir "snes-rando.ico"
 $PrefsFile      = Join-Path $BaseDir "launcher-prefs.json"
 
@@ -339,6 +341,79 @@ function New-DarkComboBox {
     return $cmb
 }
 
+# --- Discover installed MSU-1 soundtrack packs (subfolders containing .pcm tracks) ---
+function Get-InstalledMsuPacks {
+    $packs = New-Object System.Collections.ArrayList
+    if (-not (Test-Path -LiteralPath $MsuPacksDir)) { return @() }
+    foreach ($dir in (Get-ChildItem -LiteralPath $MsuPacksDir -Directory -ErrorAction SilentlyContinue | Sort-Object Name)) {
+        $pcms = @(Get-ChildItem -LiteralPath $dir.FullName -Filter "*.pcm" -File -ErrorAction SilentlyContinue)
+        if ($pcms.Count -gt 0) {
+            [void]$packs.Add([PSCustomObject]@{
+                Name       = $dir.Name
+                FullName   = $dir.FullName
+                TrackCount = $pcms.Count
+                Label      = "$($dir.Name)  ($($pcms.Count) tracks)"
+            })
+        }
+    }
+    return @($packs)
+}
+
+# --- Safely inject (via zero-space NTFS hardlinks) or clear MSU-1 tracks for a ROM ---
+function Set-MsuForRom {
+    param([string]$RomFullPath, [string]$SelectedMsuDir)
+    $romDir  = Split-Path -LiteralPath $RomFullPath
+    $romBase = [System.IO.Path]::GetFileNameWithoutExtension($RomFullPath)
+    $marker  = Join-Path $romDir ".msu-active.json"
+
+    # 1. Clean up any files we previously linked in this ROM folder
+    if (Test-Path -LiteralPath $marker) {
+        try {
+            $prev = Get-Content -LiteralPath $marker -Raw | ConvertFrom-Json
+            foreach ($f in @($prev.files)) {
+                $fp = Join-Path $romDir $f
+                if (Test-Path -LiteralPath $fp) { Remove-Item -LiteralPath $fp -Force -ErrorAction SilentlyContinue }
+            }
+        } catch { }
+        Remove-Item -LiteralPath $marker -Force -ErrorAction SilentlyContinue
+    }
+
+    if (-not $SelectedMsuDir -or $SelectedMsuDir -eq "none" -or -not (Test-Path -LiteralPath $SelectedMsuDir)) {
+        return
+    }
+
+    # 2. Create <RomBase>.msu and hardlink every *-<track>.pcm -> <RomBase>-<track>.pcm
+    $created = New-Object System.Collections.ArrayList
+    $msuDest = Join-Path $romDir "$romBase.msu"
+    $srcMsu  = Get-ChildItem -LiteralPath $SelectedMsuDir -Filter "*.msu" -File -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($srcMsu) {
+        try { New-Item -ItemType HardLink -Path $msuDest -Target $srcMsu.FullName -Force | Out-Null }
+        catch { Copy-Item -LiteralPath $srcMsu.FullName -Destination $msuDest -Force }
+    } else {
+        [System.IO.File]::WriteAllBytes($msuDest, @())
+    }
+    [void]$created.Add("$romBase.msu")
+
+    $pcms = Get-ChildItem -LiteralPath $SelectedMsuDir -Filter "*.pcm" -File -ErrorAction SilentlyContinue
+    foreach ($pcm in $pcms) {
+        if ($pcm.Name -match '-(\d+)\.pcm$') {
+            $trackNum = $Matches[1]
+            $destName = "$romBase-$trackNum.pcm"
+            $destPath = Join-Path $romDir $destName
+            if (Test-Path -LiteralPath $destPath) { Remove-Item -LiteralPath $destPath -Force -ErrorAction SilentlyContinue }
+            try {
+                New-Item -ItemType HardLink -Path $destPath -Target $pcm.FullName -Force | Out-Null
+            } catch {
+                Copy-Item -LiteralPath $pcm.FullName -Destination $destPath -Force
+            }
+            [void]$created.Add($destName)
+        }
+    }
+
+    $state = [PSCustomObject]@{ pack = $SelectedMsuDir; rom = $romBase; files = @($created) }
+    [System.IO.File]::WriteAllText($marker, ($state | ConvertTo-Json -Depth 5), (New-Object System.Text.UTF8Encoding($false)))
+}
+
 function Show-RollSeedDialog {
     param($OwnerForm, $CustomIcon)
 
@@ -579,7 +654,7 @@ function Show-HistoryDialog {
 }
 
 function Show-LauncherDialog {
-    param([array]$AllRoms, [array]$AllPacks, [string]$InitialRom, [string]$InitialFilter, [string]$InitialLayout, [bool]$InitialTimer, [bool]$InitialAutoTrack, [bool]$InitialDS4)
+    param([array]$AllRoms, [array]$AllPacks, [array]$AllMsuPacks, [string]$InitialRom, [string]$InitialFilter, [string]$InitialLayout, [bool]$InitialTimer, [bool]$InitialAutoTrack, [bool]$InitialDS4)
 
     # Palette: Deep Obsidian + Subtle SNES Indigo-Violet accent
     $cBg          = [System.Drawing.Color]::FromArgb(16, 19, 27)
@@ -597,7 +672,7 @@ function Show-LauncherDialog {
 
     $form = New-Object System.Windows.Forms.Form
     $form.Text = "SNES Randomizer Launcher"
-    $form.ClientSize = New-Object System.Drawing.Size(640, 506)
+    $form.ClientSize = New-Object System.Drawing.Size(640, 568)
     $form.StartPosition = "CenterScreen"
     $form.FormBorderStyle = "FixedSingle"
     $form.MaximizeBox = $false
@@ -687,7 +762,7 @@ function Show-LauncherDialog {
     # Main settings card
     $card = New-Object System.Windows.Forms.Panel
     $card.Location = New-Object System.Drawing.Point(22, 80)
-    $card.Size = New-Object System.Drawing.Size(596, 354)
+    $card.Size = New-Object System.Drawing.Size(596, 416)
     $card.BackColor = $cCard
     $card.Add_Paint({
         param($s, $e)
@@ -863,10 +938,50 @@ function Show-LauncherDialog {
     $cmbLayout.SelectedIndex = [Math]::Max(0, [Array]::IndexOf($layoutKeys, $InitialLayout))
     $card.Controls.Add($cmbLayout)
 
+    # --- 4b. MSU-1 Soundtrack Selector ---
+    $lblMsu = New-Object System.Windows.Forms.Label
+    $lblMsu.Text = "MSU-1 SOUNDTRACK  (optional custom music)"
+    $lblMsu.Location = New-Object System.Drawing.Point(18, 264)
+    $lblMsu.AutoSize = $true
+    $lblMsu.ForeColor = $cMuted
+    $lblMsu.Font = New-Object System.Drawing.Font("Segoe UI Semibold", 8.25)
+    $card.Controls.Add($lblMsu)
+
+    $cmbMsu = New-DarkComboBox -X 18 -Y 284 -W 454
+    $msuValues = New-Object System.Collections.ArrayList
+    [void]$cmbMsu.Items.Add("None  (Original SNES Music)")
+    [void]$msuValues.Add("none")
+    if ($AllMsuPacks.Count -ge 2) {
+        [void]$cmbMsu.Items.Add("Random Installed Pack  (Surprise Soundtrack!)")
+        [void]$msuValues.Add("random")
+    }
+    foreach ($mp in $AllMsuPacks) {
+        [void]$cmbMsu.Items.Add($mp.Label)
+        [void]$msuValues.Add($mp.FullName)
+    }
+    $cmbMsu.SelectedIndex = 0
+    $card.Controls.Add($cmbMsu)
+
+    $btnMsuFolder = New-Object System.Windows.Forms.Button
+    $btnMsuFolder.Text = "MSU Folder"
+    $btnMsuFolder.Location = New-Object System.Drawing.Point(480, 284)
+    $btnMsuFolder.Size = New-Object System.Drawing.Size(98, 30)
+    $btnMsuFolder.FlatStyle = "Flat"
+    $btnMsuFolder.BackColor = $cBtnDark
+    $btnMsuFolder.ForeColor = $cText
+    $btnMsuFolder.FlatAppearance.BorderColor = $cBorder
+    $btnMsuFolder.FlatAppearance.MouseOverBackColor = $cBtnDarkHov
+    $btnMsuFolder.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnMsuFolder.Add_Click({
+        if (-not (Test-Path -LiteralPath $MsuPacksDir)) { New-Item -ItemType Directory -Path $MsuPacksDir -Force | Out-Null }
+        Start-Process explorer.exe -ArgumentList "`"$MsuPacksDir`""
+    })
+    $card.Controls.Add($btnMsuFolder)
+
     # --- 5. Toggles ---
     $chkTimer = New-Object System.Windows.Forms.CheckBox
     $chkTimer.Text = "Launch transparent timer   (F6 Start/Pause · F7 Reset · F8 Save Run)"
-    $chkTimer.Location = New-Object System.Drawing.Point(19, 264)
+    $chkTimer.Location = New-Object System.Drawing.Point(19, 326)
     $chkTimer.AutoSize = $true
     $chkTimer.Checked = $InitialTimer
     $chkTimer.ForeColor = $cText
@@ -874,7 +989,7 @@ function Show-LauncherDialog {
 
     $chkAutoTrack = New-Object System.Windows.Forms.CheckBox
     $chkAutoTrack.Text = "Enable SNES Auto-Tracking   (SNI + Snes9x-nwa)"
-    $chkAutoTrack.Location = New-Object System.Drawing.Point(19, 291)
+    $chkAutoTrack.Location = New-Object System.Drawing.Point(19, 353)
     $chkAutoTrack.AutoSize = $true
     $chkAutoTrack.Checked = $InitialAutoTrack
     $chkAutoTrack.ForeColor = $cText
@@ -882,7 +997,7 @@ function Show-LauncherDialog {
 
     $chkDS4 = New-Object System.Windows.Forms.CheckBox
     $chkDS4.Text = "Start DS4Windows in background   (PS4 Bluetooth Controller)"
-    $chkDS4.Location = New-Object System.Drawing.Point(19, 318)
+    $chkDS4.Location = New-Object System.Drawing.Point(19, 380)
     $chkDS4.AutoSize = $true
     $chkDS4.Checked = $InitialDS4
     $chkDS4.ForeColor = $cText
@@ -891,7 +1006,7 @@ function Show-LauncherDialog {
     # --- Bottom Action Bar ---
     $btnCloseAll = New-Object System.Windows.Forms.Button
     $btnCloseAll.Text = "Close All"
-    $btnCloseAll.Location = New-Object System.Drawing.Point(22, 448)
+    $btnCloseAll.Location = New-Object System.Drawing.Point(22, 510)
     $btnCloseAll.Size = New-Object System.Drawing.Size(96, 38)
     $btnCloseAll.FlatStyle = "Flat"
     $btnCloseAll.BackColor = [System.Drawing.Color]::FromArgb(48, 24, 30)
@@ -919,7 +1034,7 @@ function Show-LauncherDialog {
 
     $lblFooter = New-Object System.Windows.Forms.Label
     $lblFooter.Text = "Drop any .sfc/.smc on the .exe to quick-launch"
-    $lblFooter.Location = New-Object System.Drawing.Point(130, 460)
+    $lblFooter.Location = New-Object System.Drawing.Point(130, 522)
     $lblFooter.AutoSize = $true
     $lblFooter.ForeColor = $cMuted
     $lblFooter.Font = New-Object System.Drawing.Font("Segoe UI", 8.5)
@@ -927,7 +1042,7 @@ function Show-LauncherDialog {
 
     $btnCancel = New-Object System.Windows.Forms.Button
     $btnCancel.Text = "Cancel"
-    $btnCancel.Location = New-Object System.Drawing.Point(396, 448)
+    $btnCancel.Location = New-Object System.Drawing.Point(396, 510)
     $btnCancel.Size = New-Object System.Drawing.Size(84, 38)
     $btnCancel.FlatStyle = "Flat"
     $btnCancel.BackColor = $cBtnDark
@@ -941,7 +1056,7 @@ function Show-LauncherDialog {
 
     $btnLaunch = New-Object System.Windows.Forms.Button
     $btnLaunch.Text = "Launch && Snap"
-    $btnLaunch.Location = New-Object System.Drawing.Point(488, 448)
+    $btnLaunch.Location = New-Object System.Drawing.Point(488, 510)
     $btnLaunch.Size = New-Object System.Drawing.Size(130, 38)
     $btnLaunch.FlatStyle = "Flat"
     $btnLaunch.BackColor = $cAccent
@@ -960,6 +1075,7 @@ function Show-LauncherDialog {
     return [PSCustomObject]@{
         RomPath      = $romMap[$cmbRom.SelectedItem]
         Pack         = if ($cmbPack.SelectedIndex -ge 0) { $packByIndex[$cmbPack.SelectedIndex] } else { $null }
+        MsuDir       = if ($cmbMsu.SelectedIndex -ge 0) { $msuValues[$cmbMsu.SelectedIndex] } else { "none" }
         Layout       = $layoutKeys[$cmbLayout.SelectedIndex]
         UseTimer     = $chkTimer.Checked
         UseAutoTrack = $chkAutoTrack.Checked
@@ -1013,11 +1129,13 @@ if (-not (Test-Path -LiteralPath $PopTrackerExe)) {
     exit 1
 }
 
-$allPacks = @(Get-InstalledSnesPacks)
-$allRoms  = @(Get-SnesRoms)
+$allPacks    = @(Get-InstalledSnesPacks)
+$allRoms     = @(Get-SnesRoms)
+$allMsuPacks = @(Get-InstalledMsuPacks)
 
 $selectedRom    = $RomPath
 $selectedPack   = $null
+$selectedMsu    = $MsuPack
 $selectedLayout = $Layout
 $useTimer       = (-not $NoTimer)
 $useAutoTrack   = (-not $NoAutoTrack)
@@ -1025,10 +1143,11 @@ $useDS4         = (-not $NoDS4)
 
 if (-not $NoDialog -and -not ($RomPath -and (Test-Path -LiteralPath $RomPath))) {
     $initFilter = if ($GameFilter -eq "All") { "All SNES Games" } else { $GameFilter }
-    $choice = Show-LauncherDialog -AllRoms $allRoms -AllPacks $allPacks -InitialRom $selectedRom -InitialFilter $initFilter -InitialLayout $selectedLayout -InitialTimer $useTimer -InitialAutoTrack $useAutoTrack -InitialDS4 $useDS4
+    $choice = Show-LauncherDialog -AllRoms $allRoms -AllPacks $allPacks -AllMsuPacks $allMsuPacks -InitialRom $selectedRom -InitialFilter $initFilter -InitialLayout $selectedLayout -InitialTimer $useTimer -InitialAutoTrack $useAutoTrack -InitialDS4 $useDS4
     if (-not $choice) { exit 0 }
     $selectedRom    = $choice.RomPath
     $selectedPack   = $choice.Pack
+    $selectedMsu    = $choice.MsuDir
     $selectedLayout = $choice.Layout
     $useTimer       = $choice.UseTimer
     $useAutoTrack   = $choice.UseAutoTrack
@@ -1047,6 +1166,11 @@ if (-not $NoDialog -and -not ($RomPath -and (Test-Path -LiteralPath $RomPath))) 
         Resolve-BestPack -RomFullPath $selectedRom -AllPacks $allPacks
     }
 }
+
+if ($selectedMsu -eq "random" -and $allMsuPacks.Count -gt 0) {
+    $selectedMsu = ($allMsuPacks | Get-Random).FullName
+}
+Set-MsuForRom -RomFullPath $selectedRom -SelectedMsuDir $selectedMsu
 
 if ($selectedPack) {
     Save-LastPackPref -Category (Get-SnesGameCategory -Text $selectedRom) -Key $selectedPack.Key
