@@ -777,17 +777,12 @@ function Show-NewApRoomDialog {
         $raw = $raw -replace '(?m)^name:\s*.*$', "name: $pName"
 
         if ($gName -eq "A Link to the Past" -and $chkAlttpPreset.Checked) {
-            $raw = $raw -replace '(?ms)(smallkey_shuffle:\r?\n(?:[ \t]+#[^\r\n]*\r?\n)*[ \t]+original_dungeon:\s*)50', '${1}0'
-            $raw = $raw -replace '(?ms)(smallkey_shuffle:.*?\r?\n[ \t]+universal:\s*)0', '${1}0'
-            $raw = $raw -replace '(?ms)(smallkey_shuffle:.*?\r?\n[ \t]+anywhere:\s*)0', '${1}50'
-            $raw = $raw -replace '(?ms)(bigkey_shuffle:\r?\n(?:[ \t]+#[^\r\n]*\r?\n)*[ \t]+original_dungeon:\s*)50', '${1}0'
-            $raw = $raw -replace '(?ms)(bigkey_shuffle:.*?\r?\n[ \t]+anywhere:\s*)0', '${1}50'
-            $raw = $raw -replace '(?ms)(map_shuffle:\r?\n(?:[ \t]+#[^\r\n]*\r?\n)*[ \t]+original_dungeon:\s*)50', '${1}0'
-            $raw = $raw -replace '(?ms)(map_shuffle:.*?\r?\n[ \t]+anywhere:\s*)0', '${1}50'
-            $raw = $raw -replace '(?ms)(compass_shuffle:\r?\n(?:[ \t]+#[^\r\n]*\r?\n)*[ \t]+original_dungeon:\s*)50', '${1}0'
-            $raw = $raw -replace '(?ms)(compass_shuffle:.*?\r?\n[ \t]+anywhere:\s*)0', '${1}50'
-            $raw = $raw -replace '(?m)^(\s*crystals_needed_for_gt:\s*).*$', '${1}3'
-            $raw = $raw -replace '(?m)^(\s*start_inventory:\s*)\{\}\s*$', "`${1}`r`n    Pegasus Boots: 1"
+            foreach ($k in @("smallkey_shuffle", "bigkey_shuffle", "map_shuffle", "compass_shuffle")) {
+                $raw = $raw -replace "(?ms)(${k}:\r?\n(?:[ \t]+#[^\r\n]*\r?\n)*[ \t]+original_dungeon:\s*)50", '${1}0'
+                $raw = $raw -replace "(?ms)(${k}:(?:(?!(?:\r?\n  [a-z_]+:)).)*?\r?\n[ \t]+any_world:\s*)0", '${1}50'
+            }
+            $raw = $raw -replace '(?ms)(crystals_needed_for_gt:(?:(?!(?:\r?\n  [a-z_]+:)).)*?\r?\n[ \t]+)7:\s*50', '${1}3: 50'
+            $raw = $raw -replace '(?ms)(start_inventory_from_pool:\r?\n(?:[ \t]+#[^\r\n]*\r?\n)*[ \t]+)\{\}', '${1}Pegasus Boots: 1'
         }
 
         [System.IO.File]::WriteAllText($destYaml, $raw, (New-Object System.Text.UTF8Encoding($false)))
