@@ -3,7 +3,10 @@ param(
     [int]$AnchorBottom = 1400,
     [string]$GameName = "SNES Randomizer",
     [string]$SeedName = "Manual Run",
-    [string]$RunsFile = "C:\Users\Work9\Documents\SNES Randomizers\runs.json"
+    [string]$RunsFile = "C:\Users\Work9\Documents\SNES Randomizers\runs.json",
+    [string]$TaskbarMarker = "C:\Users\Work9\Documents\SNES Randomizers\.taskbar-restore",
+    [double]$StartSeconds = 0,
+    [string]$StateFile = "C:\Users\Work9\Documents\SNES Randomizers\timer-state.json"
 )
 
 Add-Type -AssemblyName System.Windows.Forms
@@ -44,6 +47,22 @@ public class FloatingTimerForm : Form {
     [DllImport("dwmapi.dll")]
     private static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out RECT pvAttribute, int cbAttribute);
 
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr FindWindow(string lpClassName, string lpWindowName);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct APPBARDATA {
+        public int cbSize;
+        public IntPtr hWnd;
+        public uint uCallbackMessage;
+        public uint uEdge;
+        public RECT rc;
+        public IntPtr lParam;
+    }
+
+    [DllImport("shell32.dll")]
+    private static extern UIntPtr SHAppBarMessage(uint dwMessage, ref APPBARDATA pData);
+
     private const int WM_HOTKEY = 0x0312;
     private const int WM_NCLBUTTONDOWN = 0xA1;
     private const int HT_CAPTION = 0x2;
@@ -55,11 +74,14 @@ public class FloatingTimerForm : Form {
     private const uint VK_F8 = 0x77;
 
     private Stopwatch sw = new Stopwatch();
+    private TimeSpan baseOffset = TimeSpan.Zero;
     private Timer uiTimer = new Timer();
     private bool hasStarted = false;
+    private bool runCompleted = false;
     private bool sawBizHawk = false;
     private bool hoverClose = false;
     private DateTime savedFlashUntil = DateTime.MinValue;
+    private DateTime lastPersist = DateTime.MinValue;
     private Rectangle closeRect = new Rectangle(246, 18, 22, 22);
     private ToolTip tip = new ToolTip();
     private int defaultRight;
@@ -67,13 +89,22 @@ public class FloatingTimerForm : Form {
     private string gameName;
     private string seedName;
     private string runsFile;
+    private string taskbarMarker;
+    private string stateFile;
+    private bool closeTimerOnly = false;
 
-    public FloatingTimerForm(int anchorRight, int anchorBottom, string game, string seed, string runsPath) {
+    public FloatingTimerForm(int anchorRight, int anchorBottom, string game, string seed, string runsPath, string tbMarker, double startSeconds, string timerStatePath) {
         defaultRight = anchorRight;
         defaultBottom = anchorBottom;
         gameName = string.IsNullOrWhiteSpace(game) ? "SNES Randomizer" : game;
         seedName = string.IsNullOrWhiteSpace(seed) ? "Manual Run" : seed;
         runsFile = runsPath;
+        taskbarMarker = tbMarker;
+        stateFile = timerStatePath;
+        if (startSeconds >= 1.0) {
+            baseOffset = TimeSpan.FromSeconds(startSeconds);
+            hasStarted = true;
+        }
 
         this.FormBorderStyle = FormBorderStyle.None;
         this.TopMost = true;
@@ -93,7 +124,7 @@ public class FloatingTimerForm : Form {
         menu.Items.Add("Snap to Emulator Bottom-Right", null, (s, e) => SnapToBizHawk());
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Close All", null, (s, e) => CloseAllApps());
-        menu.Items.Add("Close Timer Only", null, (s, e) => this.Close());
+        menu.Items.Add("Close Timer Only", null, (s, e) => { closeTimerOnly = true; this.Close(); });
         this.ContextMenuStrip = menu;
 
         this.MouseMove += (s, e) => {
@@ -141,6 +172,10 @@ public class FloatingTimerForm : Form {
                 this.Close();
                 return;
             }
+            if (sw.IsRunning && (DateTime.Now - lastPersist).TotalSeconds >= 5.0) {
+                PersistTimerState(false);
+                lastPersist = DateTime.Now;
+            }
             this.Invalidate();
         };
         uiTimer.Start();
@@ -172,30 +207,69 @@ public class FloatingTimerForm : Form {
         base.WndProc(ref m);
     }
 
+    private TimeSpan GetTotalElapsed() {
+        return baseOffset + sw.Elapsed;
+    }
+
+    private void PersistTimerState(bool clear) {
+        if (string.IsNullOrWhiteSpace(stateFile) || string.IsNullOrWhiteSpace(seedName)) return;
+        try {
+            var ser = new JavaScriptSerializer();
+            var map = new Dictionary<string, object>();
+            if (File.Exists(stateFile)) {
+                string raw = File.ReadAllText(stateFile, Encoding.UTF8);
+                if (!string.IsNullOrWhiteSpace(raw)) {
+                    var parsed = ser.Deserialize<Dictionary<string, object>>(raw);
+                    if (parsed != null) map = parsed;
+                }
+            }
+            TimeSpan ts = GetTotalElapsed();
+            if (clear || ts.TotalSeconds < 1.0) {
+                if (map.ContainsKey(seedName)) map.Remove(seedName);
+            } else {
+                map[seedName] = new Dictionary<string, object> {
+                    { "seconds", Math.Round(ts.TotalSeconds, 1) },
+                    { "formatted", FormatElapsed(ts) },
+                    { "game", gameName },
+                    { "updated", DateTime.Now.ToString("yyyy-MM-dd HH:mm") }
+                };
+            }
+            File.WriteAllText(stateFile, ser.Serialize(map), new UTF8Encoding(false));
+        } catch { }
+    }
+
     private void ToggleStartPause() {
         if (sw.IsRunning) {
             sw.Stop();
+            PersistTimerState(false);
         } else {
             hasStarted = true;
+            runCompleted = false;
             sw.Start();
+            lastPersist = DateTime.Now;
         }
         this.Invalidate();
     }
 
     private void ResetTimer() {
         sw.Reset();
+        baseOffset = TimeSpan.Zero;
         hasStarted = false;
+        runCompleted = false;
+        PersistTimerState(true);
         this.Invalidate();
     }
 
     private string FormatElapsed(TimeSpan ts) {
-        return ts.Hours > 0
-            ? string.Format("{0}:{1:D2}:{2:D2}", ts.Hours, ts.Minutes, ts.Seconds)
+        int totalHours = (int)ts.TotalHours;
+        return totalHours > 0
+            ? string.Format("{0}:{1:D2}:{2:D2}", totalHours, ts.Minutes, ts.Seconds)
             : string.Format("{0:D2}:{1:D2}", ts.Minutes, ts.Seconds);
     }
 
     private void SaveRun() {
-        if (sw.Elapsed.TotalSeconds < 1.0) return;
+        TimeSpan ts = GetTotalElapsed();
+        if (ts.TotalSeconds < 1.0) return;
         sw.Stop();
         try {
             var ser = new JavaScriptSerializer();
@@ -207,7 +281,6 @@ public class FloatingTimerForm : Form {
                     if (parsed != null) list = parsed;
                 }
             }
-            TimeSpan ts = sw.Elapsed;
             var entry = new Dictionary<string, object> {
                 { "date", DateTime.Now.ToString("yyyy-MM-dd HH:mm") },
                 { "game", gameName },
@@ -217,13 +290,44 @@ public class FloatingTimerForm : Form {
             };
             list.Add(entry);
             File.WriteAllText(runsFile, ser.Serialize(list), new UTF8Encoding(false));
+            runCompleted = true;
+            PersistTimerState(true);
             savedFlashUntil = DateTime.Now.AddSeconds(2.0);
             tip.Show("Run saved: " + FormatElapsed(ts), this, 60, -24, 2000);
         } catch { }
         this.Invalidate();
     }
 
+    private void RestoreTaskbarIfNeeded() {
+        if (string.IsNullOrWhiteSpace(taskbarMarker) || !File.Exists(taskbarMarker)) return;
+        try {
+            IntPtr tray = FindWindow("Shell_TrayWnd", null);
+            var abd = new APPBARDATA {
+                cbSize = Marshal.SizeOf(typeof(APPBARDATA)),
+                hWnd = tray,
+                lParam = IntPtr.Zero
+            };
+            SHAppBarMessage(0x0000000A, ref abd);
+        } catch { }
+        try { File.Delete(taskbarMarker); } catch { }
+    }
+
+    protected override void OnFormClosed(FormClosedEventArgs e) {
+        if (!runCompleted && GetTotalElapsed().TotalSeconds >= 1.0) {
+            sw.Stop();
+            PersistTimerState(false);
+        }
+        if (!closeTimerOnly) {
+            RestoreTaskbarIfNeeded();
+        }
+        base.OnFormClosed(e);
+    }
+
     private void CloseAllApps() {
+        if (!runCompleted && GetTotalElapsed().TotalSeconds >= 1.0) {
+            sw.Stop();
+            PersistTimerState(false);
+        }
         foreach (string procName in new[] { "snes9x-x64", "EmuHawk", "poptracker", "ArchipelagoSNIClient", "sni", "DS4Windows" }) {
             try {
                 foreach (var p in Process.GetProcessesByName(procName)) {
@@ -267,7 +371,7 @@ public class FloatingTimerForm : Form {
 
     protected override void OnPaint(PaintEventArgs e) {
         base.OnPaint(e);
-        string text = FormatElapsed(sw.Elapsed);
+        string text = FormatElapsed(GetTotalElapsed());
 
         Color fillColor = (DateTime.Now < savedFlashUntil)
             ? Color.FromArgb(229, 184, 75)   // Gold flash when run saved!
@@ -323,5 +427,5 @@ Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction Silen
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 
 [System.Windows.Forms.Application]::EnableVisualStyles()
-$form = New-Object FloatingTimerForm($AnchorRight, $AnchorBottom, $GameName, $SeedName, $RunsFile)
+$form = New-Object FloatingTimerForm($AnchorRight, $AnchorBottom, $GameName, $SeedName, $RunsFile, $TaskbarMarker, $StartSeconds, $StateFile)
 [System.Windows.Forms.Application]::Run($form)

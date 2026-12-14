@@ -8,6 +8,7 @@
     [switch]$NoTimer,
     [switch]$NoAutoTrack,
     [switch]$NoDS4,
+    [switch]$NoHideTaskbar,
     [switch]$NoDialog
 )
 
@@ -35,6 +36,8 @@ $ApRoomsFile    = Join-Path $BaseDir "ap-rooms.json"
 $MsuPacksDir    = Join-Path $BaseDir "MSU-1 Packs"
 $IconPath       = Join-Path $BaseDir "snes-rando.ico"
 $PrefsFile      = Join-Path $BaseDir "launcher-prefs.json"
+$TaskbarMarker  = Join-Path $BaseDir ".taskbar-restore"
+$TimerStateFile = Join-Path $BaseDir "timer-state.json"
 
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
@@ -73,6 +76,38 @@ public static class SnesWinSnap {
 
     [DllImport("user32.dll", CharSet = CharSet.Auto)]
     public static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr FindWindow(string lpClassName, string lpWindowName);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct APPBARDATA {
+        public int cbSize;
+        public IntPtr hWnd;
+        public uint uCallbackMessage;
+        public uint uEdge;
+        public RECT rc;
+        public IntPtr lParam;
+    }
+
+    [DllImport("shell32.dll")]
+    public static extern UIntPtr SHAppBarMessage(uint dwMessage, ref APPBARDATA pData);
+
+    public static bool GetTaskbarAutoHide() {
+        var abd = new APPBARDATA { cbSize = Marshal.SizeOf(typeof(APPBARDATA)) };
+        uint state = SHAppBarMessage(0x00000004, ref abd).ToUInt32();
+        return (state & 0x01) != 0;
+    }
+
+    public static void SetTaskbarAutoHide(bool autoHide) {
+        IntPtr tray = FindWindow("Shell_TrayWnd", null);
+        var abd = new APPBARDATA {
+            cbSize = Marshal.SizeOf(typeof(APPBARDATA)),
+            hWnd = tray,
+            lParam = (IntPtr)(autoHide ? 1 : 0)
+        };
+        SHAppBarMessage(0x0000000A, ref abd);
+    }
 
     public static void SetTaskbarIcon(IntPtr hWnd, IntPtr hIcon) {
         if (hWnd == IntPtr.Zero || hIcon == IntPtr.Zero) return;
@@ -508,8 +543,10 @@ function Show-RollSeedDialog {
         $lblStatus.Text = "Rolling seed on alttpr.com and patching with $spr sprite..."
         $dlg.Refresh()
         try {
+            $foundPy = Get-ChildItem "$env:LOCALAPPDATA\Programs\Python\Python*\python.exe" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
+            $pyExe = if ($foundPy) { $foundPy.FullName } else { "python" }
             $psi = New-Object System.Diagnostics.ProcessStartInfo
-            $psi.FileName = "python"
+            $psi.FileName = $pyExe
             $psi.Arguments = "`"$RollerScript`" --preset `"$key`" --sprite `"$spr`""
             $psi.RedirectStandardOutput = $true
             $psi.RedirectStandardError = $true
@@ -1362,7 +1399,7 @@ function Show-ArchipelagoDialog {
 }
 
 function Show-LauncherDialog {
-    param([array]$AllRoms, [array]$AllPacks, [array]$AllMsuPacks, [string]$InitialRom, [string]$InitialFilter, [string]$InitialLayout, [bool]$InitialTimer, [bool]$InitialAutoTrack, [bool]$InitialDS4)
+    param([array]$AllRoms, [array]$AllPacks, [array]$AllMsuPacks, [string]$InitialRom, [string]$InitialFilter, [string]$InitialLayout, [bool]$InitialTimer, [bool]$InitialAutoTrack, [bool]$InitialDS4, [bool]$InitialHideTaskbar)
 
     # Palette: Deep Midnight Obsidian + Retro-Modern SNES Indigo/Lavender/Emerald
     $cBg          = [System.Drawing.Color]::FromArgb(13, 16, 24)
@@ -1393,7 +1430,7 @@ function Show-LauncherDialog {
 
     $form = New-Object System.Windows.Forms.Form
     $form.Text = "SNES Randomizer Launcher"
-    $form.ClientSize = New-Object System.Drawing.Size(660, 622)
+    $form.ClientSize = New-Object System.Drawing.Size(660, 649)
     $form.StartPosition = "CenterScreen"
     $form.FormBorderStyle = "FixedSingle"
     $form.MaximizeBox = $false
@@ -1593,7 +1630,7 @@ function Show-LauncherDialog {
     # --- Main Rounded Settings Card (with subtle top glass highlight) ---
     $card = New-Object System.Windows.Forms.Panel
     $card.Location = New-Object System.Drawing.Point(22, 134)
-    $card.Size = New-Object System.Drawing.Size(616, 418)
+    $card.Size = New-Object System.Drawing.Size(616, 445)
     $card.BackColor = $cCard
     $card.Add_Paint({
         param($s, $e)
@@ -1848,10 +1885,18 @@ function Show-LauncherDialog {
     $chkDS4.ForeColor = $cText
     $card.Controls.Add($chkDS4)
 
+    $chkHideTaskbar = New-Object System.Windows.Forms.CheckBox
+    $chkHideTaskbar.Text = "Auto-hide taskbar while playing   (full screen height, restores on exit)"
+    $chkHideTaskbar.Location = New-Object System.Drawing.Point(19, 407)
+    $chkHideTaskbar.AutoSize = $true
+    $chkHideTaskbar.Checked = $InitialHideTaskbar
+    $chkHideTaskbar.ForeColor = $cText
+    $card.Controls.Add($chkHideTaskbar)
+
     # --- Bottom Action Bar ---
     $btnCloseAll = New-Object System.Windows.Forms.Button
     $btnCloseAll.Text = "Close All"
-    $btnCloseAll.Location = New-Object System.Drawing.Point(22, 566)
+    $btnCloseAll.Location = New-Object System.Drawing.Point(22, 593)
     $btnCloseAll.Size = New-Object System.Drawing.Size(96, 38)
     $btnCloseAll.FlatStyle = "Flat"
     $btnCloseAll.BackColor = [System.Drawing.Color]::FromArgb(48, 24, 30)
@@ -1872,6 +1917,10 @@ function Show-LauncherDialog {
         Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue |
             Where-Object { $_.CommandLine -match '-File\s+"?[^"]*(ALTTPR-Timer|SNES-Timer)\.ps1' } |
             ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+        if (Test-Path -LiteralPath $TaskbarMarker) {
+            try { [SnesWinSnap]::SetTaskbarAutoHide($false) } catch { }
+            Remove-Item -LiteralPath $TaskbarMarker -Force -ErrorAction SilentlyContinue
+        }
         $form.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
         $form.Close()
     })
@@ -1879,7 +1928,7 @@ function Show-LauncherDialog {
 
     $lblFooter = New-Object System.Windows.Forms.Label
     $lblFooter.Text = "Drop any .sfc/.smc on the .exe to quick-launch"
-    $lblFooter.Location = New-Object System.Drawing.Point(130, 578)
+    $lblFooter.Location = New-Object System.Drawing.Point(130, 605)
     $lblFooter.AutoSize = $true
     $lblFooter.ForeColor = $cMuted
     $lblFooter.Font = New-Object System.Drawing.Font("Segoe UI", 8.5)
@@ -1887,7 +1936,7 @@ function Show-LauncherDialog {
 
     $btnCancel = New-Object System.Windows.Forms.Button
     $btnCancel.Text = "Cancel"
-    $btnCancel.Location = New-Object System.Drawing.Point(406, 566)
+    $btnCancel.Location = New-Object System.Drawing.Point(406, 593)
     $btnCancel.Size = New-Object System.Drawing.Size(84, 38)
     $btnCancel.FlatStyle = "Flat"
     $btnCancel.BackColor = $cBtnDark
@@ -1901,7 +1950,7 @@ function Show-LauncherDialog {
 
     $btnLaunch = New-Object System.Windows.Forms.Button
     $btnLaunch.Text = "Launch && Snap"
-    $btnLaunch.Location = New-Object System.Drawing.Point(498, 566)
+    $btnLaunch.Location = New-Object System.Drawing.Point(498, 593)
     $btnLaunch.Size = New-Object System.Drawing.Size(140, 38)
     $btnLaunch.FlatStyle = "Flat"
     $btnLaunch.BackColor = [System.Drawing.Color]::FromArgb(118, 100, 240)
@@ -1926,8 +1975,9 @@ function Show-LauncherDialog {
             Layout       = $layoutKeys[$cmbLayout.SelectedIndex]
             UseTimer     = $chkTimer.Checked
             UseAutoTrack = $true
-            UseDS4       = $chkDS4.Checked
-            ApUri        = $script:apLaunchChoice.ApUri
+            UseDS4         = $chkDS4.Checked
+            UseHideTaskbar = $chkHideTaskbar.Checked
+            ApUri          = $script:apLaunchChoice.ApUri
             ApSlot       = $script:apLaunchChoice.ApSlot
             ApPass       = $script:apLaunchChoice.ApPass
             ApRoomUrl    = $script:apLaunchChoice.RoomUrl
@@ -1943,8 +1993,9 @@ function Show-LauncherDialog {
         Layout       = $layoutKeys[$cmbLayout.SelectedIndex]
         UseTimer     = $chkTimer.Checked
         UseAutoTrack = $chkAutoTrack.Checked
-        UseDS4       = $chkDS4.Checked
-        ApUri        = ""
+        UseDS4         = $chkDS4.Checked
+        UseHideTaskbar = $chkHideTaskbar.Checked
+        ApUri          = ""
         ApSlot       = ""
         ApPass       = ""
         ApRoomUrl    = ""
@@ -1953,7 +2004,7 @@ function Show-LauncherDialog {
 
 function Set-PopTrackerPackConfig {
     param($PackInfo, [string]$ApUri = "", [string]$ApSlot = "")
-    if (-not $PackInfo -or -not (Test-Path -LiteralPath $PopTrackerCfg)) { return }
+    if (-not $PackInfo) { return }
 
     $existing = Get-Process -Name "poptracker" -ErrorAction SilentlyContinue
     if ($existing) {
@@ -1963,15 +2014,24 @@ function Set-PopTrackerPackConfig {
         Start-Sleep -Milliseconds 300
     }
 
-    $json = Get-Content -LiteralPath $PopTrackerCfg -Raw | ConvertFrom-Json
-    $json.pack = [PSCustomObject]@{
+    $cfgDir = Split-Path -LiteralPath $PopTrackerCfg
+    if (-not (Test-Path -LiteralPath $cfgDir)) {
+        New-Item -ItemType Directory -Path $cfgDir -Force | Out-Null
+    }
+    if (Test-Path -LiteralPath $PopTrackerCfg) {
+        $json = Get-Content -LiteralPath $PopTrackerCfg -Raw | ConvertFrom-Json
+    } else {
+        $json = [PSCustomObject]@{}
+    }
+    $packObj = [PSCustomObject]@{
         path    = $PackInfo.Path
         uid     = $PackInfo.Uid
         variant = $PackInfo.Variant
         version = $PackInfo.Version
     }
-    if ($ApUri)  { $json.at_uri  = $ApUri }
-    if ($ApSlot) { $json.at_slot = $ApSlot }
+    $json | Add-Member -MemberType NoteProperty -Name "pack" -Value $packObj -Force
+    if ($ApUri)  { $json | Add-Member -MemberType NoteProperty -Name "at_uri"  -Value $ApUri  -Force }
+    if ($ApSlot) { $json | Add-Member -MemberType NoteProperty -Name "at_slot" -Value $ApSlot -Force }
     [System.IO.File]::WriteAllText($PopTrackerCfg, ($json | ConvertTo-Json -Depth 10), (New-Object System.Text.UTF8Encoding($false)))
 }
 
@@ -1987,6 +2047,87 @@ function Wait-ForMainWindow {
         Start-Sleep -Milliseconds 200
     }
     return [IntPtr]::Zero
+}
+
+function Resolve-TimerResumeSeconds {
+    param([string]$SeedLabel)
+    if (-not $SeedLabel -or -not (Test-Path -LiteralPath $TimerStateFile)) { return 0 }
+    try {
+        $raw = Get-Content -LiteralPath $TimerStateFile -Raw
+        if (-not $raw) { return 0 }
+        $map = $raw | ConvertFrom-Json
+        if (-not $map -or -not $map.PSObject.Properties[$SeedLabel]) { return 0 }
+        $entry = $map.$SeedLabel
+        $secs = [double]$entry.seconds
+        if ($secs -lt 1) { return 0 }
+        $fmt = if ($entry.PSObject.Properties['formatted']) { [string]$entry.formatted } else {
+            $ts = [TimeSpan]::FromSeconds($secs)
+            if ([int]$ts.TotalHours -gt 0) { "{0}:{1:D2}:{2:D2}" -f [int]$ts.TotalHours, $ts.Minutes, $ts.Seconds } else { "{0:D2}:{1:D2}" -f $ts.Minutes, $ts.Seconds }
+        }
+        $upd = if ($entry.PSObject.Properties['updated']) { "  (saved $($entry.updated))" } else { "" }
+
+        $cBg      = [System.Drawing.Color]::FromArgb(16, 19, 27)
+        $cBorder  = [System.Drawing.Color]::FromArgb(46, 55, 74)
+        $cAccent  = [System.Drawing.Color]::FromArgb(118, 100, 240)
+        $cText    = [System.Drawing.Color]::FromArgb(241, 245, 249)
+        $cMuted   = [System.Drawing.Color]::FromArgb(148, 163, 184)
+        $cBtnDark = [System.Drawing.Color]::FromArgb(34, 41, 56)
+
+        $dlg = New-Object System.Windows.Forms.Form
+        $dlg.Text = "Resume Saved Timer?"
+        $dlg.ClientSize = New-Object System.Drawing.Size(440, 178)
+        $dlg.StartPosition = "CenterScreen"
+        $dlg.FormBorderStyle = "FixedDialog"
+        $dlg.MaximizeBox = $false; $dlg.MinimizeBox = $false
+        $dlg.TopMost = $true
+        $dlg.BackColor = $cBg; $dlg.ForeColor = $cText
+        $dlg.Font = New-Object System.Drawing.Font("Segoe UI", 9.5)
+        if (Test-Path -LiteralPath $IconPath) {
+            try { $dlg.Icon = New-Object System.Drawing.Icon($IconPath) } catch { }
+        }
+        $dlg.Add_HandleCreated({ [SnesWinSnap]::EnableDarkTitleBar($dlg.Handle) })
+
+        $lblTitle = New-Object System.Windows.Forms.Label
+        $lblTitle.Text = "Saved timer found:  $fmt"
+        $lblTitle.Location = New-Object System.Drawing.Point(20, 18)
+        $lblTitle.Size = New-Object System.Drawing.Size(400, 28)
+        $lblTitle.ForeColor = [System.Drawing.Color]::FromArgb(251, 191, 36)
+        $lblTitle.Font = New-Object System.Drawing.Font("Segoe UI Semibold", 12)
+        $dlg.Controls.Add($lblTitle)
+
+        $lblSub = New-Object System.Windows.Forms.Label
+        $lblSub.Text = "$SeedLabel$upd`nResume paused at $fmt (press F6 to continue), or start fresh?"
+        $lblSub.Location = New-Object System.Drawing.Point(20, 54)
+        $lblSub.Size = New-Object System.Drawing.Size(400, 52)
+        $lblSub.ForeColor = $cMuted
+        $dlg.Controls.Add($lblSub)
+
+        $btnFresh = New-Object System.Windows.Forms.Button
+        $btnFresh.Text = "Start Fresh (00:00)"
+        $btnFresh.Location = New-Object System.Drawing.Point(108, 122); $btnFresh.Size = New-Object System.Drawing.Size(146, 36)
+        $btnFresh.FlatStyle = "Flat"; $btnFresh.BackColor = $cBtnDark; $btnFresh.ForeColor = $cText
+        $btnFresh.FlatAppearance.BorderColor = $cBorder; $btnFresh.DialogResult = [System.Windows.Forms.DialogResult]::No
+        $dlg.CancelButton = $btnFresh; $dlg.Controls.Add($btnFresh)
+
+        $btnResume = New-Object System.Windows.Forms.Button
+        $btnResume.Text = "Resume ($fmt)"
+        $btnResume.Location = New-Object System.Drawing.Point(262, 122); $btnResume.Size = New-Object System.Drawing.Size(158, 36)
+        $btnResume.FlatStyle = "Flat"; $btnResume.BackColor = $cAccent; $btnResume.ForeColor = [System.Drawing.Color]::White
+        $btnResume.Font = New-Object System.Drawing.Font("Segoe UI Semibold", 9.5); $btnResume.FlatAppearance.BorderSize = 0
+        $btnResume.DialogResult = [System.Windows.Forms.DialogResult]::Yes
+        $dlg.AcceptButton = $btnResume; $dlg.Controls.Add($btnResume)
+
+        $ans = $dlg.ShowDialog()
+        if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) {
+            return $secs
+        } else {
+            $map.PSObject.Properties.Remove($SeedLabel)
+            [System.IO.File]::WriteAllText($TimerStateFile, ($map | ConvertTo-Json -Depth 5), (New-Object System.Text.UTF8Encoding($false)))
+            return 0
+        }
+    } catch {
+        return 0
+    }
 }
 
 # --- Validate core tools ---
@@ -2010,6 +2151,7 @@ $selectedLayout = $Layout
 $useTimer       = (-not $NoTimer)
 $useAutoTrack   = (-not $NoAutoTrack)
 $useDS4         = (-not $NoDS4)
+$useHideTaskbar = (-not $NoHideTaskbar)
 $apUri          = ""
 $apSlot         = ""
 $apPass         = ""
@@ -2017,7 +2159,7 @@ $apRoomUrl      = ""
 
 if (-not $NoDialog -and -not ($RomPath -and (Test-Path -LiteralPath $RomPath))) {
     $initFilter = if ($GameFilter -eq "All") { "All SNES Games" } else { $GameFilter }
-    $choice = Show-LauncherDialog -AllRoms $allRoms -AllPacks $allPacks -AllMsuPacks $allMsuPacks -InitialRom $selectedRom -InitialFilter $initFilter -InitialLayout $selectedLayout -InitialTimer $useTimer -InitialAutoTrack $useAutoTrack -InitialDS4 $useDS4
+    $choice = Show-LauncherDialog -AllRoms $allRoms -AllPacks $allPacks -AllMsuPacks $allMsuPacks -InitialRom $selectedRom -InitialFilter $initFilter -InitialLayout $selectedLayout -InitialTimer $useTimer -InitialAutoTrack $useAutoTrack -InitialDS4 $useDS4 -InitialHideTaskbar $useHideTaskbar
     if (-not $choice) { exit 0 }
     $selectedRom    = $choice.RomPath
     $selectedPack   = $choice.Pack
@@ -2026,6 +2168,7 @@ if (-not $NoDialog -and -not ($RomPath -and (Test-Path -LiteralPath $RomPath))) 
     $useTimer       = $choice.UseTimer
     $useAutoTrack   = $choice.UseAutoTrack
     $useDS4         = $choice.UseDS4
+    $useHideTaskbar = $choice.UseHideTaskbar
     $apUri          = $choice.ApUri
     $apSlot         = $choice.ApSlot
     $apPass         = $choice.ApPass
@@ -2043,6 +2186,12 @@ if (-not $NoDialog -and -not ($RomPath -and (Test-Path -LiteralPath $RomPath))) 
     } else {
         Resolve-BestPack -RomFullPath $selectedRom -AllPacks $allPacks
     }
+}
+
+$startTimerSec = 0
+if ($useTimer) {
+    $seedLabelCheck = [System.IO.Path]::GetFileNameWithoutExtension($selectedRom)
+    $startTimerSec = Resolve-TimerResumeSeconds -SeedLabel $seedLabelCheck
 }
 
 if ($selectedMsu -eq "random" -and $allMsuPacks.Count -gt 0) {
@@ -2092,8 +2241,19 @@ $popProc = Start-Process -FilePath $PopTrackerExe -WorkingDirectory (Split-Path 
 $popHwnd = Wait-ForMainWindow -Process $popProc -TimeoutSeconds 25
 Start-Sleep -Milliseconds 1000
 
-# --- 5. Snap Windows ---
-$wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+# --- 5. Auto-Hide Taskbar (optional) & Snap Windows ---
+if ($useHideTaskbar) {
+    try {
+        if (-not [SnesWinSnap]::GetTaskbarAutoHide()) {
+            [System.IO.File]::WriteAllText($TaskbarMarker, "restore", (New-Object System.Text.UTF8Encoding($false)))
+            [SnesWinSnap]::SetTaskbarAutoHide($true)
+            Start-Sleep -Milliseconds 350
+        }
+    } catch { }
+    $wa = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+} else {
+    $wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+}
 switch ($selectedLayout) {
     "snapped-50-50" {
         $emuW = [int][Math]::Round($wa.Width * 0.50); $popW = $wa.Width - $emuW
@@ -2123,5 +2283,11 @@ if ($popHwnd -ne [IntPtr]::Zero) { [SnesWinSnap]::SnapWindow($popHwnd, $popX, $w
 if ($useTimer -and (Test-Path -LiteralPath $TimerScript)) {
     $gameCat = Get-SnesGameCategory -Text $selectedRom
     $seedLabel = [System.IO.Path]::GetFileNameWithoutExtension($selectedRom)
-    Start-Process -FilePath "powershell.exe" -ArgumentList "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$TimerScript`" -AnchorRight $($emuX + $emuW) -AnchorBottom $($wa.Y + $wa.Height) -GameName `"$gameCat`" -SeedName `"$seedLabel`"" -WindowStyle Hidden
+    Start-Process -FilePath "powershell.exe" -ArgumentList "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$TimerScript`" -AnchorRight $($emuX + $emuW) -AnchorBottom $($wa.Y + $wa.Height) -GameName `"$gameCat`" -SeedName `"$seedLabel`" -TaskbarMarker `"$TaskbarMarker`" -StartSeconds $startTimerSec -StateFile `"$TimerStateFile`"" -WindowStyle Hidden
+} elseif ($useHideTaskbar -and (Test-Path -LiteralPath $TaskbarMarker) -and $emuProc) {
+    try { $emuProc.WaitForExit() } catch { }
+    if (Test-Path -LiteralPath $TaskbarMarker) {
+        try { [SnesWinSnap]::SetTaskbarAutoHide($false) } catch { }
+        Remove-Item -LiteralPath $TaskbarMarker -Force -ErrorAction SilentlyContinue
+    }
 }
