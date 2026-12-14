@@ -1430,7 +1430,7 @@ function Show-LauncherDialog {
 
     $form = New-Object System.Windows.Forms.Form
     $form.Text = "SNES Randomizer Launcher"
-    $form.ClientSize = New-Object System.Drawing.Size(660, 649)
+    $form.ClientSize = New-Object System.Drawing.Size(660, 671)
     $form.StartPosition = "CenterScreen"
     $form.FormBorderStyle = "FixedSingle"
     $form.MaximizeBox = $false
@@ -1630,7 +1630,7 @@ function Show-LauncherDialog {
     # --- Main Rounded Settings Card (with subtle top glass highlight) ---
     $card = New-Object System.Windows.Forms.Panel
     $card.Location = New-Object System.Drawing.Point(22, 134)
-    $card.Size = New-Object System.Drawing.Size(616, 445)
+    $card.Size = New-Object System.Drawing.Size(616, 467)
     $card.BackColor = $cCard
     $card.Add_Paint({
         param($s, $e)
@@ -1860,10 +1860,24 @@ function Show-LauncherDialog {
     })
     $card.Controls.Add($btnMsuFolder)
 
+    $lnkMsuSheet = New-Object System.Windows.Forms.LinkLabel
+    $lnkMsuSheet.Text = "Browse ALTTPR MSU-1 Soundtrack Packs (Google Sheet)"
+    $lnkMsuSheet.Location = New-Object System.Drawing.Point(18, 319)
+    $lnkMsuSheet.AutoSize = $true
+    $lnkMsuSheet.LinkColor = [System.Drawing.Color]::FromArgb(164, 152, 255)
+    $lnkMsuSheet.ActiveLinkColor = [System.Drawing.Color]::White
+    $lnkMsuSheet.VisitedLinkColor = [System.Drawing.Color]::FromArgb(164, 152, 255)
+    $lnkMsuSheet.LinkBehavior = "HoverUnderline"
+    $lnkMsuSheet.Font = New-Object System.Drawing.Font("Segoe UI", 8.5)
+    $lnkMsuSheet.Add_LinkClicked({
+        Start-Process "https://docs.google.com/spreadsheets/d/1XRkR4Xy6S24UzYkYBAOv-VYWPKZIoUKgX04RbjF128Q/edit"
+    })
+    $card.Controls.Add($lnkMsuSheet)
+
     # --- 5. Toggles ---
     $chkTimer = New-Object System.Windows.Forms.CheckBox
     $chkTimer.Text = "Launch transparent timer   (F6 Start/Pause · F7 Reset · F8 Save Run)"
-    $chkTimer.Location = New-Object System.Drawing.Point(19, 326)
+    $chkTimer.Location = New-Object System.Drawing.Point(19, 348)
     $chkTimer.AutoSize = $true
     $chkTimer.Checked = $InitialTimer
     $chkTimer.ForeColor = $cText
@@ -1871,7 +1885,7 @@ function Show-LauncherDialog {
 
     $chkAutoTrack = New-Object System.Windows.Forms.CheckBox
     $chkAutoTrack.Text = "Enable SNES Auto-Tracking   (SNI + Snes9x-nwa)"
-    $chkAutoTrack.Location = New-Object System.Drawing.Point(19, 353)
+    $chkAutoTrack.Location = New-Object System.Drawing.Point(19, 375)
     $chkAutoTrack.AutoSize = $true
     $chkAutoTrack.Checked = $InitialAutoTrack
     $chkAutoTrack.ForeColor = $cText
@@ -1879,7 +1893,7 @@ function Show-LauncherDialog {
 
     $chkDS4 = New-Object System.Windows.Forms.CheckBox
     $chkDS4.Text = "Start DS4Windows in background   (PS4 Bluetooth Controller)"
-    $chkDS4.Location = New-Object System.Drawing.Point(19, 380)
+    $chkDS4.Location = New-Object System.Drawing.Point(19, 402)
     $chkDS4.AutoSize = $true
     $chkDS4.Checked = $InitialDS4
     $chkDS4.ForeColor = $cText
@@ -1887,7 +1901,7 @@ function Show-LauncherDialog {
 
     $chkHideTaskbar = New-Object System.Windows.Forms.CheckBox
     $chkHideTaskbar.Text = "Auto-hide taskbar while playing   (full screen height, restores on exit)"
-    $chkHideTaskbar.Location = New-Object System.Drawing.Point(19, 407)
+    $chkHideTaskbar.Location = New-Object System.Drawing.Point(19, 429)
     $chkHideTaskbar.AutoSize = $true
     $chkHideTaskbar.Checked = $InitialHideTaskbar
     $chkHideTaskbar.ForeColor = $cText
@@ -1896,7 +1910,7 @@ function Show-LauncherDialog {
     # --- Bottom Action Bar ---
     $btnCloseAll = New-Object System.Windows.Forms.Button
     $btnCloseAll.Text = "Close All"
-    $btnCloseAll.Location = New-Object System.Drawing.Point(22, 593)
+    $btnCloseAll.Location = New-Object System.Drawing.Point(22, 615)
     $btnCloseAll.Size = New-Object System.Drawing.Size(96, 38)
     $btnCloseAll.FlatStyle = "Flat"
     $btnCloseAll.BackColor = [System.Drawing.Color]::FromArgb(48, 24, 30)
@@ -1928,7 +1942,7 @@ function Show-LauncherDialog {
 
     $lblFooter = New-Object System.Windows.Forms.Label
     $lblFooter.Text = "Drop any .sfc/.smc on the .exe to quick-launch"
-    $lblFooter.Location = New-Object System.Drawing.Point(130, 605)
+    $lblFooter.Location = New-Object System.Drawing.Point(130, 627)
     $lblFooter.AutoSize = $true
     $lblFooter.ForeColor = $cMuted
     $lblFooter.Font = New-Object System.Drawing.Font("Segoe UI", 8.5)
@@ -1936,7 +1950,7 @@ function Show-LauncherDialog {
 
     $btnCancel = New-Object System.Windows.Forms.Button
     $btnCancel.Text = "Cancel"
-    $btnCancel.Location = New-Object System.Drawing.Point(406, 593)
+    $btnCancel.Location = New-Object System.Drawing.Point(406, 615)
     $btnCancel.Size = New-Object System.Drawing.Size(84, 38)
     $btnCancel.FlatStyle = "Flat"
     $btnCancel.BackColor = $cBtnDark
@@ -1950,7 +1964,7 @@ function Show-LauncherDialog {
 
     $btnLaunch = New-Object System.Windows.Forms.Button
     $btnLaunch.Text = "Launch && Snap"
-    $btnLaunch.Location = New-Object System.Drawing.Point(498, 593)
+    $btnLaunch.Location = New-Object System.Drawing.Point(498, 615)
     $btnLaunch.Size = New-Object System.Drawing.Size(140, 38)
     $btnLaunch.FlatStyle = "Flat"
     $btnLaunch.BackColor = [System.Drawing.Color]::FromArgb(118, 100, 240)
