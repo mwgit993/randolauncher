@@ -23,6 +23,9 @@ $EmoPacksDir    = "C:\Users\Work9\Documents\EmoTracker\packs"
 $SniExe         = "C:\ProgramData\Archipelago\SNI\sni.exe"
 $Ds4Exe         = "C:\Users\Work9\Documents\My Games\emu\DS4Windows\DS4Windows.exe"
 $TimerScript    = Join-Path $BaseDir "SNES-Timer.ps1"
+$RollerScript   = Join-Path $BaseDir "roll_alttpr.py"
+$PresetsFile    = Join-Path $BaseDir "alttpr-presets.json"
+$RunsFile       = Join-Path $BaseDir "runs.json"
 $IconPath       = Join-Path $BaseDir "snes-rando.ico"
 $PrefsFile      = Join-Path $BaseDir "launcher-prefs.json"
 
@@ -336,6 +339,245 @@ function New-DarkComboBox {
     return $cmb
 }
 
+function Show-RollSeedDialog {
+    param($OwnerForm, $CustomIcon)
+
+    if (-not (Test-Path -LiteralPath $PresetsFile) -or -not (Test-Path -LiteralPath $RollerScript)) {
+        [System.Windows.Forms.MessageBox]::Show("ALTTPR roller script or presets not found.", "Roll Seed", "OK", "Error") | Out-Null
+        return $null
+    }
+
+    $cfg = Get-Content -LiteralPath $PresetsFile -Raw | ConvertFrom-Json
+    $cBg      = [System.Drawing.Color]::FromArgb(16, 19, 27)
+    $cCard    = [System.Drawing.Color]::FromArgb(25, 30, 42)
+    $cBorder  = [System.Drawing.Color]::FromArgb(46, 55, 74)
+    $cAccent  = [System.Drawing.Color]::FromArgb(139, 124, 246)
+    $cText    = [System.Drawing.Color]::FromArgb(241, 245, 249)
+    $cMuted   = [System.Drawing.Color]::FromArgb(148, 163, 184)
+    $cBtnDark = [System.Drawing.Color]::FromArgb(34, 41, 56)
+
+    $dlg = New-Object System.Windows.Forms.Form
+    $dlg.Text = "Roll New ALTTPR Seed"
+    $dlg.ClientSize = New-Object System.Drawing.Size(500, 245)
+    $dlg.StartPosition = "CenterParent"
+    $dlg.FormBorderStyle = "FixedDialog"
+    $dlg.MaximizeBox = $false; $dlg.MinimizeBox = $false
+    $dlg.BackColor = $cBg; $dlg.ForeColor = $cText
+    $dlg.Font = New-Object System.Drawing.Font("Segoe UI", 9.5)
+    if ($CustomIcon) { $dlg.Icon = $CustomIcon }
+    $dlg.Add_HandleCreated({ [SnesWinSnap]::EnableDarkTitleBar($dlg.Handle) })
+
+    $lblP = New-Object System.Windows.Forms.Label
+    $lblP.Text = "SEED PRESET"
+    $lblP.Location = New-Object System.Drawing.Point(20, 18); $lblP.AutoSize = $true
+    $lblP.ForeColor = $cMuted; $lblP.Font = New-Object System.Drawing.Font("Segoe UI Semibold", 8.25)
+    $dlg.Controls.Add($lblP)
+
+    $cmbPreset = New-DarkComboBox -X 20 -Y 38 -W 460
+    $presetKeys = New-Object System.Collections.ArrayList
+    foreach ($prop in $cfg.presets.PSObject.Properties) {
+        [void]$presetKeys.Add($prop.Name)
+        [void]$cmbPreset.Items.Add($prop.Value.label)
+    }
+    if ($cmbPreset.Items.Count -gt 0) { $cmbPreset.SelectedIndex = 0 }
+    $dlg.Controls.Add($cmbPreset)
+
+    $lblS = New-Object System.Windows.Forms.Label
+    $lblS.Text = "SPRITE  (Quickswap & MSU-1 Resume enabled)"
+    $lblS.Location = New-Object System.Drawing.Point(20, 82); $lblS.AutoSize = $true
+    $lblS.ForeColor = $cMuted; $lblS.Font = New-Object System.Drawing.Font("Segoe UI Semibold", 8.25)
+    $dlg.Controls.Add($lblS)
+
+    $txtSprite = New-Object System.Windows.Forms.TextBox
+    $txtSprite.Text = if ($cfg.default_sprite) { $cfg.default_sprite } else { "Celes" }
+    $txtSprite.Location = New-Object System.Drawing.Point(20, 102)
+    $txtSprite.Size = New-Object System.Drawing.Size(460, 28)
+    $txtSprite.BackColor = [System.Drawing.Color]::FromArgb(20, 24, 34)
+    $txtSprite.ForeColor = $cText
+    $txtSprite.BorderStyle = "FixedSingle"
+    $dlg.Controls.Add($txtSprite)
+
+    $lblStatus = New-Object System.Windows.Forms.Label
+    $lblStatus.Text = "Ready — generates on alttpr.com and patches locally."
+    $lblStatus.Location = New-Object System.Drawing.Point(20, 144)
+    $lblStatus.Size = New-Object System.Drawing.Size(460, 24)
+    $lblStatus.ForeColor = $cMuted
+    $dlg.Controls.Add($lblStatus)
+
+    $btnCancel = New-Object System.Windows.Forms.Button
+    $btnCancel.Text = "Cancel"
+    $btnCancel.Location = New-Object System.Drawing.Point(272, 186); $btnCancel.Size = New-Object System.Drawing.Size(84, 36)
+    $btnCancel.FlatStyle = "Flat"; $btnCancel.BackColor = $cBtnDark; $btnCancel.ForeColor = $cText
+    $btnCancel.FlatAppearance.BorderColor = $cBorder; $btnCancel.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
+    $dlg.CancelButton = $btnCancel; $dlg.Controls.Add($btnCancel)
+
+    $btnRoll = New-Object System.Windows.Forms.Button
+    $btnRoll.Text = "Roll Seed"
+    $btnRoll.Location = New-Object System.Drawing.Point(364, 186); $btnRoll.Size = New-Object System.Drawing.Size(116, 36)
+    $btnRoll.FlatStyle = "Flat"; $btnRoll.BackColor = $cAccent; $btnRoll.ForeColor = [System.Drawing.Color]::FromArgb(15, 17, 24)
+    $btnRoll.Font = New-Object System.Drawing.Font("Segoe UI Semibold", 9.5); $btnRoll.FlatAppearance.BorderSize = 0
+    $dlg.AcceptButton = $btnRoll; $dlg.Controls.Add($btnRoll)
+
+    $script:rolledResult = $null
+    $btnRoll.Add_Click({
+        $key = $presetKeys[$cmbPreset.SelectedIndex]
+        $spr = $txtSprite.Text.Trim()
+        if (-not $spr) { $spr = "Celes" }
+        $btnRoll.Enabled = $false; $btnCancel.Enabled = $false
+        $lblStatus.ForeColor = [System.Drawing.Color]::FromArgb(167, 155, 255)
+        $lblStatus.Text = "Rolling seed on alttpr.com and patching with $spr sprite..."
+        $dlg.Refresh()
+        try {
+            $psi = New-Object System.Diagnostics.ProcessStartInfo
+            $psi.FileName = "python"
+            $psi.Arguments = "`"$RollerScript`" --preset `"$key`" --sprite `"$spr`""
+            $psi.RedirectStandardOutput = $true
+            $psi.RedirectStandardError = $true
+            $psi.UseShellExecute = $false
+            $psi.CreateNoWindow = $true
+            $p = [System.Diagnostics.Process]::Start($psi)
+            $out = $p.StandardOutput.ReadToEnd()
+            $err = $p.StandardError.ReadToEnd()
+            $p.WaitForExit()
+            if ($p.ExitCode -ne 0) {
+                throw "Generator failed: $err"
+            }
+            $script:rolledResult = $out | ConvertFrom-Json
+            $dlg.DialogResult = [System.Windows.Forms.DialogResult]::OK
+            $dlg.Close()
+        } catch {
+            $lblStatus.ForeColor = [System.Drawing.Color]::FromArgb(248, 113, 113)
+            $lblStatus.Text = "Error: $($_.Exception.Message)"
+            $btnRoll.Enabled = $true; $btnCancel.Enabled = $true
+        }
+    })
+
+    if ($dlg.ShowDialog($OwnerForm) -eq [System.Windows.Forms.DialogResult]::OK) {
+        return $script:rolledResult
+    }
+    return $null
+}
+
+function Show-HistoryDialog {
+    param($OwnerForm, $CustomIcon)
+
+    $cBg      = [System.Drawing.Color]::FromArgb(16, 19, 27)
+    $cCard    = [System.Drawing.Color]::FromArgb(25, 30, 42)
+    $cBorder  = [System.Drawing.Color]::FromArgb(46, 55, 74)
+    $cAccent  = [System.Drawing.Color]::FromArgb(139, 124, 246)
+    $cText    = [System.Drawing.Color]::FromArgb(241, 245, 249)
+    $cMuted   = [System.Drawing.Color]::FromArgb(148, 163, 184)
+    $cBtnDark = [System.Drawing.Color]::FromArgb(34, 41, 56)
+
+    $dlg = New-Object System.Windows.Forms.Form
+    $dlg.Text = "Run History & Personal Bests"
+    $dlg.ClientSize = New-Object System.Drawing.Size(700, 440)
+    $dlg.StartPosition = "CenterParent"
+    $dlg.FormBorderStyle = "FixedDialog"
+    $dlg.MaximizeBox = $false; $dlg.MinimizeBox = $false
+    $dlg.BackColor = $cBg; $dlg.ForeColor = $cText
+    $dlg.Font = New-Object System.Drawing.Font("Segoe UI", 9.5)
+    if ($CustomIcon) { $dlg.Icon = $CustomIcon }
+    $dlg.Add_HandleCreated({ [SnesWinSnap]::EnableDarkTitleBar($dlg.Handle) })
+
+    $runs = New-Object System.Collections.ArrayList
+    if (Test-Path -LiteralPath $RunsFile) {
+        try {
+            $raw = Get-Content -LiteralPath $RunsFile -Raw
+            if ($raw) {
+                $parsed = @($raw | ConvertFrom-Json)
+                foreach ($r in $parsed) { [void]$runs.Add($r) }
+            }
+        } catch { }
+    }
+
+    $lblStats = New-Object System.Windows.Forms.Label
+    $lblStats.Location = New-Object System.Drawing.Point(18, 16)
+    $lblStats.Size = New-Object System.Drawing.Size(664, 28)
+    $lblStats.ForeColor = [System.Drawing.Color]::FromArgb(74, 222, 128)
+    $lblStats.Font = New-Object System.Drawing.Font("Segoe UI Semibold", 10)
+    $dlg.Controls.Add($lblStats)
+
+    $grid = New-Object System.Windows.Forms.DataGridView
+    $grid.Location = New-Object System.Drawing.Point(18, 52)
+    $grid.Size = New-Object System.Drawing.Size(664, 322)
+    $grid.BackgroundColor = $cCard
+    $grid.BorderStyle = "FixedSingle"
+    $grid.GridColor = $cBorder
+    $grid.EnableHeadersVisualStyles = $false
+    $grid.ColumnHeadersDefaultCellStyle.BackColor = [System.Drawing.Color]::FromArgb(30, 36, 52)
+    $grid.ColumnHeadersDefaultCellStyle.ForeColor = $cText
+    $grid.ColumnHeadersDefaultCellStyle.Font = New-Object System.Drawing.Font("Segoe UI Semibold", 9)
+    $grid.DefaultCellStyle.BackColor = $cCard
+    $grid.DefaultCellStyle.ForeColor = $cText
+    $grid.DefaultCellStyle.SelectionBackColor = [System.Drawing.Color]::FromArgb(46, 54, 80)
+    $grid.DefaultCellStyle.SelectionForeColor = [System.Drawing.Color]::FromArgb(167, 155, 255)
+    $grid.RowHeadersVisible = $false
+    $grid.AllowUserToAddRows = $false
+    $grid.AllowUserToDeleteRows = $false
+    $grid.ReadOnly = $true
+    $grid.SelectionMode = "FullRowSelect"
+    $grid.AutoSizeColumnsMode = "Fill"
+
+    [void]$grid.Columns.Add("date", "Date")
+    [void]$grid.Columns.Add("game", "Game")
+    [void]$grid.Columns.Add("seed", "Seed / Mode")
+    [void]$grid.Columns.Add("time", "Clear Time")
+    $grid.Columns[0].FillWeight = 20
+    $grid.Columns[1].FillWeight = 22
+    $grid.Columns[2].FillWeight = 42
+    $grid.Columns[3].FillWeight = 16
+    $dlg.Controls.Add($grid)
+
+    $refreshGrid = {
+        $grid.Rows.Clear()
+        $ordered = @($runs | Sort-Object date -Descending)
+        foreach ($r in $ordered) {
+            [void]$grid.Rows.Add($r.date, $r.game, $r.seed, $r.time)
+        }
+        if ($runs.Count -eq 0) {
+            $lblStats.ForeColor = $cMuted
+            $lblStats.Text = "No runs saved yet — press F8 (or right-click the timer -> Save Run) when you finish a seed!"
+        } else {
+            $pb = $runs | Sort-Object seconds | Select-Object -First 1
+            $avgSec = [int][Math]::Round(($runs | Measure-Object -Property seconds -Average).Average)
+            $avgTs = [TimeSpan]::FromSeconds($avgSec)
+            $avgStr = if ($avgTs.Hours -gt 0) { "{0}:{1:D2}:{2:D2}" -f $avgTs.Hours, $avgTs.Minutes, $avgTs.Seconds } else { "{0:D2}:{1:D2}" -f $avgTs.Minutes, $avgTs.Seconds }
+            $lblStats.ForeColor = [System.Drawing.Color]::FromArgb(74, 222, 128)
+            $lblStats.Text = "Total Runs: $($runs.Count)   ·   Fastest PB: $($pb.time) ($($pb.game))   ·   Average: $avgStr"
+        }
+    }
+    & $refreshGrid
+
+    $btnDelete = New-Object System.Windows.Forms.Button
+    $btnDelete.Text = "Delete Selected"
+    $btnDelete.Location = New-Object System.Drawing.Point(18, 388); $btnDelete.Size = New-Object System.Drawing.Size(124, 34)
+    $btnDelete.FlatStyle = "Flat"; $btnDelete.BackColor = [System.Drawing.Color]::FromArgb(48, 24, 30)
+    $btnDelete.ForeColor = [System.Drawing.Color]::FromArgb(248, 113, 113); $btnDelete.FlatAppearance.BorderColor = [System.Drawing.Color]::FromArgb(127, 29, 29)
+    $btnDelete.Add_Click({
+        if ($grid.SelectedRows.Count -eq 0) { return }
+        $selDate = $grid.SelectedRows[0].Cells[0].Value
+        $selSeed = $grid.SelectedRows[0].Cells[2].Value
+        $toRemove = $runs | Where-Object { $_.date -eq $selDate -and $_.seed -eq $selSeed } | Select-Object -First 1
+        if ($toRemove) {
+            $runs.Remove($toRemove)
+            $json = if ($runs.Count -gt 0) { ConvertTo-Json -InputObject @($runs) -Depth 5 } else { "[]" }
+            [System.IO.File]::WriteAllText($RunsFile, $json, (New-Object System.Text.UTF8Encoding($false)))
+            & $refreshGrid
+        }
+    })
+    $dlg.Controls.Add($btnDelete)
+
+    $btnClose = New-Object System.Windows.Forms.Button
+    $btnClose.Text = "Close"
+    $btnClose.Location = New-Object System.Drawing.Point(592, 388); $btnClose.Size = New-Object System.Drawing.Size(90, 34)
+    $btnClose.FlatStyle = "Flat"; $btnClose.BackColor = $cBtnDark; $btnClose.ForeColor = $cText
+    $btnClose.FlatAppearance.BorderColor = $cBorder; $btnClose.DialogResult = [System.Windows.Forms.DialogResult]::OK
+    $dlg.AcceptButton = $btnClose; $dlg.Controls.Add($btnClose)
+
+    [void]$dlg.ShowDialog($OwnerForm)
+}
+
 function Show-LauncherDialog {
     param([array]$AllRoms, [array]$AllPacks, [string]$InitialRom, [string]$InitialFilter, [string]$InitialLayout, [bool]$InitialTimer, [bool]$InitialAutoTrack, [bool]$InitialDS4)
 
@@ -410,12 +652,37 @@ function Show-LauncherDialog {
     $header.Controls.Add($lblTitle)
 
     $lblSub = New-Object System.Windows.Forms.Label
-    $lblSub.Text = "Snes9x-nwa  ·  PopTracker  ·  SNI Auto-Tracking  ·  Floating Timer"
+    $lblSub.Text = "Snes9x-nwa  ·  PopTracker  ·  SNI  ·  Timer"
     $lblSub.Location = New-Object System.Drawing.Point(54, 32)
     $lblSub.AutoSize = $true
     $lblSub.ForeColor = $cMuted
     $lblSub.Font = New-Object System.Drawing.Font("Segoe UI", 9)
     $header.Controls.Add($lblSub)
+
+    $btnRollSeed = New-Object System.Windows.Forms.Button
+    $btnRollSeed.Text = "Roll Seed"
+    $btnRollSeed.Location = New-Object System.Drawing.Point(406, 12)
+    $btnRollSeed.Size = New-Object System.Drawing.Size(88, 30)
+    $btnRollSeed.FlatStyle = "Flat"
+    $btnRollSeed.BackColor = [System.Drawing.Color]::FromArgb(40, 36, 68)
+    $btnRollSeed.ForeColor = [System.Drawing.Color]::FromArgb(196, 187, 255)
+    $btnRollSeed.FlatAppearance.BorderColor = $cAccent
+    $btnRollSeed.FlatAppearance.MouseOverBackColor = [System.Drawing.Color]::FromArgb(56, 48, 96)
+    $btnRollSeed.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $header.Controls.Add($btnRollSeed)
+
+    $btnHistory = New-Object System.Windows.Forms.Button
+    $btnHistory.Text = "History / PBs"
+    $btnHistory.Location = New-Object System.Drawing.Point(500, 12)
+    $btnHistory.Size = New-Object System.Drawing.Size(96, 30)
+    $btnHistory.FlatStyle = "Flat"
+    $btnHistory.BackColor = $cBtnDark
+    $btnHistory.ForeColor = $cText
+    $btnHistory.FlatAppearance.BorderColor = $cBorder
+    $btnHistory.FlatAppearance.MouseOverBackColor = $cBtnDarkHov
+    $btnHistory.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btnHistory.Add_Click({ Show-HistoryDialog -OwnerForm $form -CustomIcon $customIcon })
+    $header.Controls.Add($btnHistory)
 
     # Main settings card
     $card = New-Object System.Windows.Forms.Panel
@@ -564,6 +831,18 @@ function Show-LauncherDialog {
         }
     })
 
+    $btnRollSeed.Add_Click({
+        $rolled = Show-RollSeedDialog -OwnerForm $form -CustomIcon $customIcon
+        if ($rolled -and $rolled.rom_path -and (Test-Path -LiteralPath $rolled.rom_path)) {
+            $disp = "[A Link to the Past]  $($rolled.filename)"
+            $romMap[$disp] = $rolled.rom_path
+            if (-not $cmbRom.Items.Contains($disp)) { [void]$cmbRom.Items.Insert(0, $disp) }
+            $cmbRom.SelectedItem = $disp
+            & $syncPackToRom
+            [System.Windows.Forms.MessageBox]::Show("Seed rolled and patched with $($rolled.sprite) sprite!`n`nFile: $($rolled.filename)`nPermalink: $($rolled.url)", "ALTTPR Seed Ready", "OK", "Information") | Out-Null
+        }
+    })
+
     # --- 4. Window Layout ---
     $lblLayout = New-Object System.Windows.Forms.Label
     $lblLayout.Text = "WINDOW LAYOUT"
@@ -586,7 +865,7 @@ function Show-LauncherDialog {
 
     # --- 5. Toggles ---
     $chkTimer = New-Object System.Windows.Forms.CheckBox
-    $chkTimer.Text = "Launch transparent timer overlay   (F6 Start/Pause · F7 Reset)"
+    $chkTimer.Text = "Launch transparent timer   (F6 Start/Pause · F7 Reset · F8 Save Run)"
     $chkTimer.Location = New-Object System.Drawing.Point(19, 264)
     $chkTimer.AutoSize = $true
     $chkTimer.Checked = $InitialTimer
@@ -827,7 +1106,9 @@ if ($emuHwnd -ne [IntPtr]::Zero) {
 }
 if ($popHwnd -ne [IntPtr]::Zero) { [SnesWinSnap]::SnapWindow($popHwnd, $popX, $wa.Y, $popW, $wa.Height) }
 
-# --- 6. Launch Transparent Floating Timer ---
+# --- 6. Launch Transparent Floating Timer (with Game & Seed metadata for F8 Save Run) ---
 if ($useTimer -and (Test-Path -LiteralPath $TimerScript)) {
-    Start-Process -FilePath "powershell.exe" -ArgumentList "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$TimerScript`" -AnchorRight $($emuX + $emuW) -AnchorBottom $($wa.Y + $wa.Height)" -WindowStyle Hidden
+    $gameCat = Get-SnesGameCategory -Text $selectedRom
+    $seedLabel = [System.IO.Path]::GetFileNameWithoutExtension($selectedRom)
+    Start-Process -FilePath "powershell.exe" -ArgumentList "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$TimerScript`" -AnchorRight $($emuX + $emuW) -AnchorBottom $($wa.Y + $wa.Height) -GameName `"$gameCat`" -SeedName `"$seedLabel`"" -WindowStyle Hidden
 }

@@ -1,17 +1,25 @@
 param(
     [int]$AnchorRight = 1569,
-    [int]$AnchorBottom = 1400
+    [int]$AnchorBottom = 1400,
+    [string]$GameName = "SNES Randomizer",
+    [string]$SeedName = "Manual Run",
+    [string]$RunsFile = "C:\Users\Work9\Documents\SNES Randomizers\runs.json"
 )
 
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName System.Web.Extensions
 
-Add-Type -ReferencedAssemblies System.Windows.Forms, System.Drawing @"
+Add-Type -ReferencedAssemblies System.Windows.Forms, System.Drawing, System.Web.Extensions @"
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
+using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
 public class FloatingTimerForm : Form {
@@ -41,22 +49,31 @@ public class FloatingTimerForm : Form {
     private const int HT_CAPTION = 0x2;
     private const int HK_START_PAUSE = 1;
     private const int HK_RESET = 2;
+    private const int HK_SAVE = 3;
     private const uint VK_F6 = 0x75;
     private const uint VK_F7 = 0x76;
+    private const uint VK_F8 = 0x77;
 
     private Stopwatch sw = new Stopwatch();
     private Timer uiTimer = new Timer();
     private bool hasStarted = false;
     private bool sawBizHawk = false;
     private bool hoverClose = false;
+    private DateTime savedFlashUntil = DateTime.MinValue;
     private Rectangle closeRect = new Rectangle(246, 18, 22, 22);
     private ToolTip tip = new ToolTip();
     private int defaultRight;
     private int defaultBottom;
+    private string gameName;
+    private string seedName;
+    private string runsFile;
 
-    public FloatingTimerForm(int anchorRight, int anchorBottom) {
+    public FloatingTimerForm(int anchorRight, int anchorBottom, string game, string seed, string runsPath) {
         defaultRight = anchorRight;
         defaultBottom = anchorBottom;
+        gameName = string.IsNullOrWhiteSpace(game) ? "SNES Randomizer" : game;
+        seedName = string.IsNullOrWhiteSpace(seed) ? "Manual Run" : seed;
+        runsFile = runsPath;
 
         this.FormBorderStyle = FormBorderStyle.None;
         this.TopMost = true;
@@ -72,6 +89,7 @@ public class FloatingTimerForm : Form {
         var menu = new ContextMenuStrip();
         menu.Items.Add("Start / Pause (F6)", null, (s, e) => ToggleStartPause());
         menu.Items.Add("Reset (F7)", null, (s, e) => ResetTimer());
+        menu.Items.Add("Save Run to History (F8)", null, (s, e) => SaveRun());
         menu.Items.Add("Snap to Emulator Bottom-Right", null, (s, e) => SnapToBizHawk());
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Close All", null, (s, e) => CloseAllApps());
@@ -112,7 +130,6 @@ public class FloatingTimerForm : Form {
             }
         };
 
-        // Check if Snes9x-nwa (or BizHawk) is currently running
         sawBizHawk = (Process.GetProcessesByName("snes9x-x64").Length > 0) || (Process.GetProcessesByName("EmuHawk").Length > 0);
 
         uiTimer.Interval = 250;
@@ -135,11 +152,13 @@ public class FloatingTimerForm : Form {
         base.OnHandleCreated(e);
         RegisterHotKey(this.Handle, HK_START_PAUSE, 0, VK_F6);
         RegisterHotKey(this.Handle, HK_RESET, 0, VK_F7);
+        RegisterHotKey(this.Handle, HK_SAVE, 0, VK_F8);
     }
 
     protected override void OnHandleDestroyed(EventArgs e) {
         UnregisterHotKey(this.Handle, HK_START_PAUSE);
         UnregisterHotKey(this.Handle, HK_RESET);
+        UnregisterHotKey(this.Handle, HK_SAVE);
         base.OnHandleDestroyed(e);
     }
 
@@ -148,6 +167,7 @@ public class FloatingTimerForm : Form {
             int id = m.WParam.ToInt32();
             if (id == HK_START_PAUSE) ToggleStartPause();
             else if (id == HK_RESET) ResetTimer();
+            else if (id == HK_SAVE) SaveRun();
         }
         base.WndProc(ref m);
     }
@@ -168,6 +188,41 @@ public class FloatingTimerForm : Form {
         this.Invalidate();
     }
 
+    private string FormatElapsed(TimeSpan ts) {
+        return ts.Hours > 0
+            ? string.Format("{0}:{1:D2}:{2:D2}", ts.Hours, ts.Minutes, ts.Seconds)
+            : string.Format("{0:D2}:{1:D2}", ts.Minutes, ts.Seconds);
+    }
+
+    private void SaveRun() {
+        if (sw.Elapsed.TotalSeconds < 1.0) return;
+        sw.Stop();
+        try {
+            var ser = new JavaScriptSerializer();
+            var list = new List<Dictionary<string, object>>();
+            if (File.Exists(runsFile)) {
+                string raw = File.ReadAllText(runsFile, Encoding.UTF8);
+                if (!string.IsNullOrWhiteSpace(raw)) {
+                    var parsed = ser.Deserialize<List<Dictionary<string, object>>>(raw);
+                    if (parsed != null) list = parsed;
+                }
+            }
+            TimeSpan ts = sw.Elapsed;
+            var entry = new Dictionary<string, object> {
+                { "date", DateTime.Now.ToString("yyyy-MM-dd HH:mm") },
+                { "game", gameName },
+                { "seed", seedName },
+                { "seconds", (int)Math.Round(ts.TotalSeconds) },
+                { "time", FormatElapsed(ts) }
+            };
+            list.Add(entry);
+            File.WriteAllText(runsFile, ser.Serialize(list), new UTF8Encoding(false));
+            savedFlashUntil = DateTime.Now.AddSeconds(2.0);
+            tip.Show("Run saved: " + FormatElapsed(ts), this, 60, -24, 2000);
+        } catch { }
+        this.Invalidate();
+    }
+
     private void CloseAllApps() {
         foreach (string procName in new[] { "snes9x-x64", "EmuHawk", "poptracker", "sni", "DS4Windows" }) {
             try {
@@ -178,7 +233,6 @@ public class FloatingTimerForm : Form {
                 }
             } catch { }
         }
-        // Ensure tray-only processes (SNI / DS4Windows) exit cleanly if CloseMainWindow only minimized them
         System.Threading.Thread.Sleep(250);
         foreach (string trayProc in new[] { "sni", "DS4Windows" }) {
             try {
@@ -213,20 +267,18 @@ public class FloatingTimerForm : Form {
 
     protected override void OnPaint(PaintEventArgs e) {
         base.OnPaint(e);
-        TimeSpan ts = sw.Elapsed;
-        string text = ts.Hours > 0
-            ? string.Format("{0}:{1:D2}:{2:D2}", ts.Hours, ts.Minutes, ts.Seconds)
-            : string.Format("{0:D2}:{1:D2}", ts.Minutes, ts.Seconds);
+        string text = FormatElapsed(sw.Elapsed);
 
-        Color fillColor = sw.IsRunning
-            ? Color.FromArgb(74, 222, 128)   // Green when running
-            : (hasStarted ? Color.FromArgb(251, 191, 36) : Color.White); // Amber when paused, white at 00:00
+        Color fillColor = (DateTime.Now < savedFlashUntil)
+            ? Color.FromArgb(229, 184, 75)   // Gold flash when run saved!
+            : (sw.IsRunning
+                ? Color.FromArgb(74, 222, 128)   // Green when running
+                : (hasStarted ? Color.FromArgb(251, 191, 36) : Color.White));
 
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.None;
         g.PixelOffsetMode = PixelOffsetMode.HighQuality;
 
-        // Draw outlined timer text to the left of the close button
         using (var path = new GraphicsPath())
         using (var ff = new FontFamily("Consolas"))
         using (var pen = new Pen(Color.Black, 6f) { LineJoin = LineJoin.Round })
@@ -240,7 +292,7 @@ public class FloatingTimerForm : Form {
             g.FillPath(brush, path);
         }
 
-        // Draw retro SNES beveled square button (classic SNES purple/lavender or crimson on hover)
+        // Retro 16-bit SNES purple beveled Close All button
         Color btnFace      = hoverClose ? Color.FromArgb(196, 48, 56)   : Color.FromArgb(98, 86, 178);
         Color btnHighlight = hoverClose ? Color.FromArgb(245, 132, 138) : Color.FromArgb(168, 158, 232);
         Color btnShadow    = hoverClose ? Color.FromArgb(118, 22, 28)   : Color.FromArgb(52, 44, 106);
@@ -251,14 +303,11 @@ public class FloatingTimerForm : Form {
         using (var outPen    = new Pen(Color.Black, 2f))
         using (var xPen      = new Pen(Color.FromArgb(242, 240, 250), 2f)) {
             g.FillRectangle(faceBrush, closeRect);
-            // Retro 16-bit top-left highlight & bottom-right bevel shadow
             g.DrawLine(hiPen, closeRect.Left + 2, closeRect.Top + 2, closeRect.Right - 2, closeRect.Top + 2);
             g.DrawLine(hiPen, closeRect.Left + 2, closeRect.Top + 2, closeRect.Left + 2, closeRect.Bottom - 2);
             g.DrawLine(shPen, closeRect.Left + 2, closeRect.Bottom - 2, closeRect.Right - 2, closeRect.Bottom - 2);
             g.DrawLine(shPen, closeRect.Right - 2, closeRect.Top + 2, closeRect.Right - 2, closeRect.Bottom - 2);
-            // Crisp black pixel outer border
             g.DrawRectangle(outPen, closeRect);
-            // Centered crisp X
             int pad = 6;
             g.DrawLine(xPen, closeRect.Left + pad, closeRect.Top + pad, closeRect.Right - pad, closeRect.Bottom - pad);
             g.DrawLine(xPen, closeRect.Right - pad, closeRect.Top + pad, closeRect.Left + pad, closeRect.Bottom - pad);
@@ -274,5 +323,5 @@ Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction Silen
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 
 [System.Windows.Forms.Application]::EnableVisualStyles()
-$form = New-Object FloatingTimerForm($AnchorRight, $AnchorBottom)
+$form = New-Object FloatingTimerForm($AnchorRight, $AnchorBottom, $GameName, $SeedName, $RunsFile)
 [System.Windows.Forms.Application]::Run($form)

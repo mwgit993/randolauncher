@@ -1,0 +1,57 @@
+{
+  "base_rom": "C:\\Users\\Work9\\Documents\\My Games\\emu\\Zelda no Densetsu - Kamigami no Triforce (Japan).sfc",
+  "output_dir": "C:\\Users\\Work9\\Documents\\SNES Randomizers\\A Link to the Past",
+  "default_sprite": "Celes",
+  "default_quickswap": true,
+  "default_msu1_resume": true,
+  "presets": {
+    "keysanity-3gt-boots": {
+      "label": "Keysanity - 3 Crystal GT - Starting Boots",
+      "file_tag": "Keysanity - 3 Crystal GT - Starting Boots - Quickswap",
+      "customizer": true,
+      "dungeon_items": "full",
+      "tower_open": "3",
+      "ganon_open": "7",
+      "goal": "ganon",
+      "mode": "open",
+      "weapons": "randomized",
+      "starting_boots": true
+    },
+    "open-boots": {
+      "label": "Open - Standard - Starting Boots",
+      "file_tag": "Open - Starting Boots - Quickswap",
+      "customizer": true,
+      "dungeon_items": "standard",
+      "tower_open": "7",
+      "ganon_open": "7",
+      "goal": "ganon",
+      "mode": "open",
+      "weapons": "randomized",
+      "starting_boots": true
+    },
+    "fastganon-keysanity-boots": {
+      "label": "Fast Ganon - Keysanity - 3 GT - Starting Boots",
+      "file_tag": "Fast Ganon - Keysanity - 3 GT - Starting Boots - Quickswap",
+      "customizer": true,
+      "dungeon_items": "full",
+      "tower_open": "3",
+      "ganon_open": "7",
+      "goal": "fast_ganon",
+      "mode": "open",
+      "weapons": "randomized",
+      "starting_boots": true
+    },
+    "open-standard": {
+      "label": "Open - Standard (No Starting Boots)",
+      "file_tag": "Open - Standard - Quickswap",
+      "customizer": false,
+      "dungeon_items": "standard",
+      "tower_open": "7",
+      "ganon_open": "7",
+      "goal": "ganon",
+      "mode": "open",
+      "weapons": "randomized",
+      "starting_boots": false
+    }
+  }
+}

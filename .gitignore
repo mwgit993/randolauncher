@@ -6,6 +6,7 @@
 *.zip
 *.exe
 launcher-prefs.json
+runs.json
 
 # Emulator & ROM folders
 snes9x-*/
