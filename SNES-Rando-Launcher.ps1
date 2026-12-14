@@ -816,7 +816,6 @@ Start-Sleep -Milliseconds 700
 $apClient = "C:\ProgramData\Archipelago\ArchipelagoSNIClient.exe"
 if ((Test-Path -LiteralPath $apClient) -and $Cfg.ap_uri) {
     $apArgs = "--connect `"$($Cfg.ap_uri)`""
-    if ($Cfg.ap_slot)     { $apArgs += " --name `"$($Cfg.ap_slot)`"" }
     if ($Cfg.ap_password) { $apArgs += " --password `"$($Cfg.ap_password)`"" }
     Start-Process -FilePath $apClient -ArgumentList $apArgs -WorkingDirectory (Split-Path $apClient)
 }
@@ -1752,7 +1751,6 @@ if ($useAutoTrack -and (Test-Path -LiteralPath $SniExe)) {
 # --- 3b. Launch Archipelago SNI Client & optional Web Room URL if launching an AP Multiworld session ---
 if ($apUri -and (Test-Path -LiteralPath $ApSniClientExe)) {
     $apArgs = "--connect `"$apUri`""
-    if ($apSlot) { $apArgs += " --name `"$apSlot`"" }
     if ($apPass) { $apArgs += " --password `"$apPass`"" }
     Start-Process -FilePath $ApSniClientExe -ArgumentList $apArgs -WorkingDirectory (Split-Path $ApSniClientExe)
     Start-Sleep -Milliseconds 500
