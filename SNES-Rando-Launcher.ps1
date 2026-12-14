@@ -105,10 +105,16 @@ function ConvertFrom-JsonC {
 # --- Classify SNES game category from path / name ---
 function Get-SnesGameCategory {
     param([string]$Text)
-    if ($Text -match 'alttp|lttp|link to the past|keysanity|triforce|zelda') { return "A Link to the Past" }
+    if ($Text -match 'smz3|super\s*metroid.*alttp|combo')                       { return "SMZ3" }
+    if ($Text -match 'super\s*metroid|sm_ap|sm-ap')                            { return "Super Metroid" }
+    if ($Text -match 'alttp|lttp|link to the past|keysanity|triforce|zelda')   { return "A Link to the Past" }
     if ($Text -match 'soul\s*blazer|soulblazer')                               { return "Soul Blazer" }
     if ($Text -match 'mega\s*man\s*x|mmx')                                     { return "Mega Man X" }
+    if ($Text -match 'mario\s*rpg|smrpg')                                      { return "Super Mario RPG" }
     if ($Text -match 'mario|smw')                                              { return "Super Mario World" }
+    if ($Text -match 'donkey\s*kong|dkc')                                      { return "Donkey Kong Country" }
+    if ($Text -match 'kirby|kss')                                              { return "Kirby Super Star" }
+    if ($Text -match 'secret\s*of\s*mana|som[-_ ]')                            { return "Secret of Mana" }
     if ($Text -match 'illusion\s*of\s*gaia|iogr|gaia')                         { return "Illusion of Gaia" }
     return "Other SNES"
 }
@@ -130,7 +136,7 @@ function Get-InstalledSnesPacks {
         # Keep SNES games only (exclude KH2, OoT, SC2, MM1 NES, etc.)
         $combined = "$uid $gameName $packName $platform"
         if ($combined -match 'kingdom hearts|kh2|oot|ocarina|starcraft|sc2|mm1|pughud') { return }
-        $isSnes = ($platform -match 'snes|super nintendo') -or ($combined -match 'alttp|lttp|link to the past|soul\s*blazer|mega\s*man\s*x|mmx|mario|smw|gaia|iogr|metroid|chrono|earthbound|final fantasy|ff4|ff6|secret of mana|dkc|donkey kong')
+        $isSnes = ($platform -match 'snes|super nintendo') -or ($combined -match 'alttp|lttp|link to the past|soul\s*blazer|mega\s*man\s*x|mmx|mario|smw|smrpg|gaia|iogr|metroid|smz3|sm_ap|kirby|kss|chrono|earthbound|final fantasy|ff4|ff6|secret of mana|som[-_ ]|dkc|donkey kong')
         if (-not $isSnes) { return }
 
         $cat = Get-SnesGameCategory -Text $combined
@@ -432,7 +438,20 @@ function Show-LauncherDialog {
     $lblGame.Font = New-Object System.Drawing.Font("Segoe UI Semibold", 8.25)
     $card.Controls.Add($lblGame)
 
-    $categories = @("All SNES Games", "A Link to the Past", "Soul Blazer", "Mega Man X", "Super Mario World", "Illusion of Gaia")
+    $categories = @(
+        "All SNES Games",
+        "A Link to the Past",
+        "Super Metroid",
+        "SMZ3",
+        "Super Mario World",
+        "Super Mario RPG",
+        "Donkey Kong Country",
+        "Mega Man X",
+        "Kirby Super Star",
+        "Soul Blazer",
+        "Illusion of Gaia",
+        "Secret of Mana"
+    )
     $cmbGame = New-DarkComboBox -X 18 -Y 36 -W 454
     foreach ($cat in $categories) { [void]$cmbGame.Items.Add($cat) }
     $initIdx = [Array]::IndexOf($categories, $InitialFilter)
