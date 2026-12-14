@@ -1068,13 +1068,25 @@ class SNESRandomizerLauncher(QWidget):
             self.layout_combo.addItem(label)
         form.addRow(self._lbl("Window Layout:"), self.layout_combo)
 
-        # MSU-1 Soundtrack
+        # MSU-1 Soundtrack + clickable Google Sheet link
+        msu_col = QVBoxLayout()
+        msu_col.setSpacing(3)
         self.msu_combo = QComboBox()
         self.msu_combo.addItem("None")
         self.msu_combo.addItem("Random Installed Pack")
         for mp in list_msu_packs():
             self.msu_combo.addItem(mp.name)
-        form.addRow(self._lbl("MSU-1 Soundtrack:"), self.msu_combo)
+        msu_col.addWidget(self.msu_combo)
+
+        msu_link = QLabel(
+            '<a href="https://docs.google.com/spreadsheets/d/1XRkR4Xy6S24UzYkYBAOv-VYWPKZIoUKgX04RbjF128Q/edit" '
+            'style="color:#A498FF; text-decoration:none; font-size:11px;">'
+            'Browse ALTTPR MSU-1 Soundtrack Packs (Google Sheet) ↗</a>'
+        )
+        msu_link.setOpenExternalLinks(True)
+        msu_link.setCursor(Qt.CursorShape.PointingHandCursor)
+        msu_col.addWidget(msu_link)
+        form.addRow(self._lbl("MSU-1 Soundtrack:"), msu_col)
 
         c_lay.addLayout(form)
 
