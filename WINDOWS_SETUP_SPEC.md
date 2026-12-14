@@ -30,3 +30,12 @@
    - `SNES-Rando-Launcher.ps1` already calls `SetCurrentProcessExplicitAppUserModelID("SNES.Randomizer.Launcher")` + `WM_SETICON` so the taskbar shows the custom SNES icon instead of PowerShell.
 4. **Create Clean Game Subfolders:**
    - `A Link to the Past/`, `Soul Blazer/`, `Mega Man X/`, `Super Mario World/`, `Illusion of Gaia/`.
+
+
+---
+
+## 5. Latest Features Included in Repo (Keep All of These!)
+- **One-Click ALTTPR Seed Roller (`roll_alttpr.py` + `alttpr-presets.json`):** Uses `pyz3r` to roll seeds on `alttpr.com` and patch the base JP v1.0 ROM with **Celes (FF6)** default sprite, **Item Quickswap**, and **MSU-1 Resume** (`Roll Seed` button in launcher header).
+- **Run History & PB Tracker (`runs.json`):** Press **`F8`** (or right-click timer → *Save Run*) to log clear times with a gold flash; **`History`** button in launcher shows total runs, fastest PB, average time, and run table.
+- **MSU-1 Custom Soundtrack Selector (`MSU-1 Packs/`):** Dropdown with `None`, `Random Installed Pack`, or any subfolder containing `.pcm` tracks—injects via zero-disk-space NTFS hardlinks and auto-cleans old links.
+- **Archipelago Multiworld Quick-Launcher (`Archipelago` button + `ap-rooms.json`):** Saves multiple AP rooms (`host:port`, slot name, optional password, ROM, AP PopTracker pack, MSU-1 pack, and optional **Web Room / Tracker URL** that opens in your browser on launch), launches `ArchipelagoSNIClient` pre-connected, and pre-fills `at_uri` + `at_slot` in `PopTracker.json`.

@@ -689,7 +689,7 @@ function Show-ArchipelagoDialog {
 
     $dlg = New-Object System.Windows.Forms.Form
     $dlg.Text = "Archipelago Multiworld Launcher"
-    $dlg.ClientSize = New-Object System.Drawing.Size(580, 444)
+    $dlg.ClientSize = New-Object System.Drawing.Size(580, 504)
     $dlg.StartPosition = "CenterParent"
     $dlg.FormBorderStyle = "FixedDialog"
     $dlg.MaximizeBox = $false; $dlg.MinimizeBox = $false
@@ -791,6 +791,11 @@ function Show-ArchipelagoDialog {
     $cmbApMsu.SelectedIndex = 0
     $dlg.Controls.Add($cmbApMsu)
 
+    # Optional Archipelago Web Room / Tracker URL
+    $dlg.Controls.Add((& $mkLabel "WEB ROOM / TRACKER URL (optional — opens in browser on launch)" 20 384))
+    $txtRoomUrl = & $mkText "" 20 404 540
+    $dlg.Controls.Add($txtRoomUrl)
+
     $refreshRooms = {
         $cmbRooms.Items.Clear()
         [void]$cmbRooms.Items.Add("-- New / Unsaved Room --")
@@ -804,6 +809,7 @@ function Show-ArchipelagoDialog {
         if ($idx -lt 0 -or $idx -ge $rooms.Count) { return }
         $rm = $rooms[$idx]
         $txtName.Text = $rm.name; $txtUri.Text = $rm.uri; $txtSlot.Text = $rm.slot; $txtPass.Text = $rm.password
+        $txtRoomUrl.Text = if ($rm.PSObject.Properties['room_url']) { [string]$rm.room_url } else { "" }
         if ($rm.rom -and (Test-Path -LiteralPath $rm.rom)) {
             $disp = "[$(Get-SnesGameCategory -Text $rm.rom)]  $([System.IO.Path]::GetFileName($rm.rom))"
             $apRomMap[$disp] = $rm.rom
@@ -825,6 +831,7 @@ function Show-ArchipelagoDialog {
             password = $txtPass.Text
             rom      = if ($cmbApRom.SelectedItem) { $apRomMap[$cmbApRom.SelectedItem] } else { "" }
             pack_key = if ($cmbApPack.SelectedIndex -ge 0) { $AllPacks[$cmbApPack.SelectedIndex].Key } else { "" }
+            room_url = $txtRoomUrl.Text.Trim()
         }
         $existing = $rooms | Where-Object { $_.name -eq $entry.name } | Select-Object -First 1
         if ($existing) { $rooms.Remove($existing) }
@@ -846,13 +853,13 @@ function Show-ArchipelagoDialog {
     })
 
     $btnApCancel = New-Object System.Windows.Forms.Button
-    $btnApCancel.Text = "Cancel"; $btnApCancel.Location = New-Object System.Drawing.Point(312, 390); $btnApCancel.Size = New-Object System.Drawing.Size(84, 36)
+    $btnApCancel.Text = "Cancel"; $btnApCancel.Location = New-Object System.Drawing.Point(312, 450); $btnApCancel.Size = New-Object System.Drawing.Size(84, 36)
     $btnApCancel.FlatStyle = "Flat"; $btnApCancel.BackColor = $cBtnDark; $btnApCancel.ForeColor = $cText
     $btnApCancel.FlatAppearance.BorderColor = $cBorder; $btnApCancel.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
     $dlg.CancelButton = $btnApCancel; $dlg.Controls.Add($btnApCancel)
 
     $btnApLaunch = New-Object System.Windows.Forms.Button
-    $btnApLaunch.Text = "Launch AP Session"; $btnApLaunch.Location = New-Object System.Drawing.Point(404, 390); $btnApLaunch.Size = New-Object System.Drawing.Size(156, 36)
+    $btnApLaunch.Text = "Launch AP Session"; $btnApLaunch.Location = New-Object System.Drawing.Point(404, 450); $btnApLaunch.Size = New-Object System.Drawing.Size(156, 36)
     $btnApLaunch.FlatStyle = "Flat"; $btnApLaunch.BackColor = $cAccent; $btnApLaunch.ForeColor = [System.Drawing.Color]::FromArgb(15, 17, 24)
     $btnApLaunch.Font = New-Object System.Drawing.Font("Segoe UI Semibold", 9.5); $btnApLaunch.FlatAppearance.BorderSize = 0
     $btnApLaunch.DialogResult = [System.Windows.Forms.DialogResult]::OK
@@ -870,6 +877,7 @@ function Show-ArchipelagoDialog {
         ApUri    = $txtUri.Text.Trim()
         ApSlot   = $txtSlot.Text.Trim()
         ApPass   = $txtPass.Text
+        RoomUrl  = $txtRoomUrl.Text.Trim()
     }
 }
 
@@ -1326,6 +1334,7 @@ function Show-LauncherDialog {
             ApUri        = $script:apLaunchChoice.ApUri
             ApSlot       = $script:apLaunchChoice.ApSlot
             ApPass       = $script:apLaunchChoice.ApPass
+            ApRoomUrl    = $script:apLaunchChoice.RoomUrl
         }
     }
 
@@ -1342,6 +1351,7 @@ function Show-LauncherDialog {
         ApUri        = ""
         ApSlot       = ""
         ApPass       = ""
+        ApRoomUrl    = ""
     }
 }
 
@@ -1407,6 +1417,7 @@ $useDS4         = (-not $NoDS4)
 $apUri          = ""
 $apSlot         = ""
 $apPass         = ""
+$apRoomUrl      = ""
 
 if (-not $NoDialog -and -not ($RomPath -and (Test-Path -LiteralPath $RomPath))) {
     $initFilter = if ($GameFilter -eq "All") { "All SNES Games" } else { $GameFilter }
@@ -1422,6 +1433,7 @@ if (-not $NoDialog -and -not ($RomPath -and (Test-Path -LiteralPath $RomPath))) 
     $apUri          = $choice.ApUri
     $apSlot         = $choice.ApSlot
     $apPass         = $choice.ApPass
+    $apRoomUrl      = $choice.ApRoomUrl
 } else {
     if (-not $selectedRom) {
         if ($allRoms.Count -eq 0) {
@@ -1468,13 +1480,16 @@ if ($useAutoTrack -and (Test-Path -LiteralPath $SniExe)) {
     Start-Sleep -Milliseconds 600
 }
 
-# --- 3b. Launch Archipelago SNI Client if launching an AP Multiworld session ---
+# --- 3b. Launch Archipelago SNI Client & optional Web Room URL if launching an AP Multiworld session ---
 if ($apUri -and (Test-Path -LiteralPath $ApSniClientExe)) {
     $apArgs = "--connect `"$apUri`""
     if ($apSlot) { $apArgs += " --name `"$apSlot`"" }
     if ($apPass) { $apArgs += " --password `"$apPass`"" }
     Start-Process -FilePath $ApSniClientExe -ArgumentList $apArgs -WorkingDirectory (Split-Path $ApSniClientExe)
     Start-Sleep -Milliseconds 500
+}
+if ($apRoomUrl -and $apRoomUrl -match '^https?://') {
+    Start-Process $apRoomUrl
 }
 
 # --- 4. Launch PopTracker ---

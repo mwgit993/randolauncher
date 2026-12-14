@@ -61,3 +61,13 @@ Port the **SNES Randomizer Launcher** (dark obsidian + SNES-indigo UI, auto-disc
 ├── snes-rando.png
 └── launcher-prefs.json
 ```
+
+
+---
+
+## 4. Latest Features to Include in the Steam Deck Port
+Make sure to include all 3 phases from the Windows reference scripts (`SNES-Rando-Launcher.ps1`, `SNES-Timer.ps1`, `roll_alttpr.py`, `alttpr-presets.json`):
+- **One-Click ALTTPR Seed Roller (`roll_alttpr.py` runs natively on SteamOS Python!):** `pip install pyz3r` in the launcher venv, default sprite **`Celes` (FF6)**, Quickswap ON, MSU-1 Resume ON, triggered from **`Roll Seed`** in the header.
+- **Run History & PB Tracker (`runs.json`):** **`F8`** / right-click *Save Run* on the timer (flashes gold) + **`History`** dialog in the launcher showing PB, average, and run log.
+- **MSU-1 Custom Soundtrack Selector (`~/Games/SNES Randomizers/MSU-1 Packs/`):** `None`, `Random Installed Pack`, or any subfolder containing `.pcm` tracks—uses zero-space symlinks/hardlinks matching `<RomBase>.msu` / `<RomBase>-<track>.pcm`.
+- **Archipelago Multiworld Quick-Launcher (`Archipelago` button + `ap-rooms.json`):** Saves rooms (`host:port`, slot, optional password, ROM, AP PopTracker pack, MSU-1 pack, optional **Web Room / Tracker URL** opened in browser via `xdg-open`), pre-fills `at_uri`/`at_slot` in `~/.config/PopTracker/PopTracker.json`, and launches Linux `ArchipelagoSNIClient` pre-connected.

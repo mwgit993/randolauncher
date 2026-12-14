@@ -82,3 +82,13 @@ Bazzite makes several pieces **even cleaner** than Windows:
 ├── snes-rando.png
 └── launcher-prefs.json
 ```
+
+
+---
+
+## 6. Latest Features to Include in the Bazzite Port
+Make sure to include all 3 phases from the Windows reference scripts (`SNES-Rando-Launcher.ps1`, `SNES-Timer.ps1`, `roll_alttpr.py`, `alttpr-presets.json`):
+- **One-Click ALTTPR Seed Roller (`roll_alttpr.py` works cross-platform on Linux too!):** `pip install pyz3r`, update `base_rom` / `output_dir` in `alttpr-presets.json`, default sprite **`Celes` (FF6)**, Quickswap ON, MSU-1 Resume ON, triggered from a **`Roll Seed`** button in the launcher header.
+- **Run History & PB Tracker (`runs.json`):** **`F8`** / right-click *Save Run* on the timer (flashes gold) + **`History`** dialog in the launcher showing PB, average, and full clear log.
+- **MSU-1 Custom Soundtrack Selector (`~/Games/SNES Randomizers/MSU-1 Packs/`):** `None`, `Random Installed Pack`, or any pack subfolder—uses zero-space Linux symlinks/hardlinks (`os.symlink`/`os.link`) matching `<RomBase>.msu` and `<RomBase>-<track>.pcm` and cleans up via `.msu-active.json`.
+- **Archipelago Multiworld Quick-Launcher (`Archipelago` button + `ap-rooms.json`):** Saves rooms (`host:port`, slot, optional password, ROM, AP PopTracker pack, MSU-1 pack, optional **Web Room / Tracker URL** opened via `xdg-open`), pre-fills `at_uri`/`at_slot` in `~/.config/PopTracker/PopTracker.json`, and launches Linux `ArchipelagoSNIClient` pre-connected.
