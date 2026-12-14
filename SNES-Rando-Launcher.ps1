@@ -1364,23 +1364,36 @@ function Show-ArchipelagoDialog {
 function Show-LauncherDialog {
     param([array]$AllRoms, [array]$AllPacks, [array]$AllMsuPacks, [string]$InitialRom, [string]$InitialFilter, [string]$InitialLayout, [bool]$InitialTimer, [bool]$InitialAutoTrack, [bool]$InitialDS4)
 
-    # Palette: Deep Obsidian + Subtle SNES Indigo-Violet accent
-    $cBg          = [System.Drawing.Color]::FromArgb(16, 19, 27)
-    $cCard        = [System.Drawing.Color]::FromArgb(25, 30, 42)
-    $cBorder      = [System.Drawing.Color]::FromArgb(46, 55, 74)
+    # Palette: Deep Midnight Obsidian + Retro-Modern SNES Indigo/Lavender/Emerald
+    $cBg          = [System.Drawing.Color]::FromArgb(13, 16, 24)
+    $cCard        = [System.Drawing.Color]::FromArgb(22, 27, 40)
+    $cBorder      = [System.Drawing.Color]::FromArgb(46, 56, 80)
     $cAccent      = [System.Drawing.Color]::FromArgb(139, 124, 246)
-    $cAccentHover = [System.Drawing.Color]::FromArgb(162, 149, 252)
+    $cAccentHover = [System.Drawing.Color]::FromArgb(164, 152, 255)
     $cAccentText  = [System.Drawing.Color]::FromArgb(15, 17, 24)
     $cText        = [System.Drawing.Color]::FromArgb(241, 245, 249)
     $cMuted       = [System.Drawing.Color]::FromArgb(148, 163, 184)
-    $cBtnDark     = [System.Drawing.Color]::FromArgb(34, 41, 56)
-    $cBtnDarkHov  = [System.Drawing.Color]::FromArgb(46, 55, 74)
+    $cBtnDark     = [System.Drawing.Color]::FromArgb(30, 37, 54)
+    $cBtnDarkHov  = [System.Drawing.Color]::FromArgb(44, 54, 78)
+
+    # Gather live status stats for the status pills bar
+    $sniRunning = ($null -ne (Get-Process -Name "sni" -ErrorAction SilentlyContinue))
+    $pbText = "No Runs Yet"
+    if (Test-Path -LiteralPath $RunsFile) {
+        try {
+            $rList = @(Get-Content -LiteralPath $RunsFile -Raw | ConvertFrom-Json)
+            if ($rList.Count -gt 0) {
+                $best = $rList | Sort-Object seconds | Select-Object -First 1
+                $pbText = "PB $($best.time)"
+            }
+        } catch { }
+    }
 
     try { [SnesWinSnap]::SetCurrentProcessExplicitAppUserModelID("SNES.Randomizer.Launcher") | Out-Null } catch { }
 
     $form = New-Object System.Windows.Forms.Form
     $form.Text = "SNES Randomizer Launcher"
-    $form.ClientSize = New-Object System.Drawing.Size(640, 568)
+    $form.ClientSize = New-Object System.Drawing.Size(660, 622)
     $form.StartPosition = "CenterScreen"
     $form.FormBorderStyle = "FixedSingle"
     $form.MaximizeBox = $false
@@ -1399,77 +1412,129 @@ function Show-LauncherDialog {
         if ($customIcon) { [SnesWinSnap]::SetTaskbarIcon($form.Handle, $customIcon.Handle) }
     })
 
-    # Top subtle SNES indigo accent strip
-    $topBar = New-Object System.Windows.Forms.Panel
-    $topBar.Location = New-Object System.Drawing.Point(0, 0)
-    $topBar.Size = New-Object System.Drawing.Size(640, 3)
-    $topBar.BackColor = $cAccent
-    $form.Controls.Add($topBar)
-
-    # Header with minimal SNES 4-button geometric badge
+    # --- Hero Header Banner (custom-painted gradient + subtle SNES diagonal stripes + glowing emblem) ---
     $header = New-Object System.Windows.Forms.Panel
-    $header.Location = New-Object System.Drawing.Point(22, 16)
-    $header.Size = New-Object System.Drawing.Size(596, 54)
-    $header.BackColor = $cBg
+    $header.Location = New-Object System.Drawing.Point(0, 0)
+    $header.Size = New-Object System.Drawing.Size(660, 88)
     $header.Add_Paint({
         param($s, $e)
         $g = $e.Graphics
         $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
-        # Minimal SNES diamond 4-dot emblem (subtle lavender/violet tones)
-        $bLight = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(196, 187, 255))
-        $bDeep  = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(124, 108, 240))
-        $g.FillEllipse($bLight, 15, 6, 11, 11)   # X (top)
-        $g.FillEllipse($bLight, 4, 18, 11, 11)   # Y (left)
-        $g.FillEllipse($bDeep,  26, 18, 11, 11)  # A (right)
-        $g.FillEllipse($bDeep,  15, 30, 11, 11)  # B (bottom)
+
+        # Deep diagonal midnight-indigo gradient
+        $grad = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
+            (New-Object System.Drawing.Point(0, 0)),
+            (New-Object System.Drawing.Point($s.Width, $s.Height)),
+            [System.Drawing.Color]::FromArgb(26, 32, 54),
+            [System.Drawing.Color]::FromArgb(14, 17, 27)
+        )
+        $g.FillRectangle($grad, 0, 0, $s.Width, $s.Height)
+        $grad.Dispose()
+
+        # Subtle SNES controller-inspired diagonal racing stripes on right side
+        $stripeBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(14, 167, 155, 255))
+        foreach ($ox in @(350, 376, 402)) {
+            $pts = [System.Drawing.Point[]]@(
+                (New-Object System.Drawing.Point($ox, 0)),
+                (New-Object System.Drawing.Point(($ox + 14), 0)),
+                (New-Object System.Drawing.Point(($ox - 34), $s.Height)),
+                (New-Object System.Drawing.Point(($ox - 48), $s.Height))
+            )
+            $g.FillPolygon($stripeBrush, $pts)
+        }
+        $stripeBrush.Dispose()
+
+        # 4-color retro SNES / Super Famicom top accent gradient bar (4px)
+        $topGrad = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
+            (New-Object System.Drawing.Point(0, 0)),
+            (New-Object System.Drawing.Point($s.Width, 0)),
+            [System.Drawing.Color]::FromArgb(139, 124, 246),
+            [System.Drawing.Color]::FromArgb(52, 211, 153)
+        )
+        $g.FillRectangle($topGrad, 0, 0, $s.Width, 4)
+        $topGrad.Dispose()
+
+        # Soft violet glow halo behind SNES emblem
+        $glowPath = New-Object System.Drawing.Drawing2D.GraphicsPath
+        $glowPath.AddEllipse(8, 12, 66, 66)
+        $glowBrush = New-Object System.Drawing.Drawing2D.PathGradientBrush($glowPath)
+        $glowBrush.CenterColor = [System.Drawing.Color]::FromArgb(64, 139, 124, 246)
+        $glowBrush.SurroundColors = @([System.Drawing.Color]::FromArgb(0, 139, 124, 246))
+        $g.FillPath($glowBrush, $glowPath)
+        $glowBrush.Dispose(); $glowPath.Dispose()
+
+        # Crisp SNES 4-button diamond emblem
+        $bLight = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(212, 204, 255))
+        $bDeep  = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(132, 114, 246))
+        $g.FillEllipse($bLight, 34, 24, 12, 12)  # X
+        $g.FillEllipse($bLight, 21, 37, 12, 12)  # Y
+        $g.FillEllipse($bDeep,  47, 37, 12, 12)  # A
+        $g.FillEllipse($bDeep,  34, 50, 12, 12)  # B
         $bLight.Dispose(); $bDeep.Dispose()
+
+        # Subtle bottom divider line
+        $divPen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(40, 50, 74), 1)
+        $g.DrawLine($divPen, 0, $s.Height - 1, $s.Width, $s.Height - 1)
+        $divPen.Dispose()
     })
     $form.Controls.Add($header)
 
     $lblTitle = New-Object System.Windows.Forms.Label
-    $lblTitle.Text = "SNES RANDO LAUNCHER"
-    $lblTitle.Location = New-Object System.Drawing.Point(52, 3)
+    $lblTitle.Text = "SNES RANDO"
+    $lblTitle.Location = New-Object System.Drawing.Point(72, 20)
     $lblTitle.AutoSize = $true
+    $lblTitle.BackColor = [System.Drawing.Color]::Transparent
     $lblTitle.ForeColor = $cText
-    $lblTitle.Font = New-Object System.Drawing.Font("Segoe UI Semibold", 13)
+    $lblTitle.Font = New-Object System.Drawing.Font("Segoe UI", 15, [System.Drawing.FontStyle]::Bold)
     $header.Controls.Add($lblTitle)
 
+    $lblBadge = New-Object System.Windows.Forms.Label
+    $lblBadge.Text = "16-BIT"
+    $lblBadge.Location = New-Object System.Drawing.Point(214, 25)
+    $lblBadge.Size = New-Object System.Drawing.Size(48, 20)
+    $lblBadge.TextAlign = "MiddleCenter"
+    $lblBadge.BackColor = [System.Drawing.Color]::FromArgb(42, 38, 76)
+    $lblBadge.ForeColor = [System.Drawing.Color]::FromArgb(196, 187, 255)
+    $lblBadge.Font = New-Object System.Drawing.Font("Segoe UI Semibold", 7.5)
+    $header.Controls.Add($lblBadge)
+
     $lblSub = New-Object System.Windows.Forms.Label
-    $lblSub.Text = "Snes9x-nwa · PopTracker · SNI · Timer"
-    $lblSub.Location = New-Object System.Drawing.Point(54, 32)
+    $lblSub.Text = "Snes9x-nwa · PopTracker · SNI · MSU-1 · Timer"
+    $lblSub.Location = New-Object System.Drawing.Point(74, 52)
     $lblSub.AutoSize = $true
+    $lblSub.BackColor = [System.Drawing.Color]::Transparent
     $lblSub.ForeColor = $cMuted
     $lblSub.Font = New-Object System.Drawing.Font("Segoe UI", 8.75)
     $header.Controls.Add($lblSub)
 
     $btnRollSeed = New-Object System.Windows.Forms.Button
     $btnRollSeed.Text = "Roll Seed"
-    $btnRollSeed.Location = New-Object System.Drawing.Point(320, 12)
-    $btnRollSeed.Size = New-Object System.Drawing.Size(82, 30)
+    $btnRollSeed.Location = New-Object System.Drawing.Point(366, 28)
+    $btnRollSeed.Size = New-Object System.Drawing.Size(86, 32)
     $btnRollSeed.FlatStyle = "Flat"
-    $btnRollSeed.BackColor = [System.Drawing.Color]::FromArgb(40, 36, 68)
-    $btnRollSeed.ForeColor = [System.Drawing.Color]::FromArgb(196, 187, 255)
+    $btnRollSeed.BackColor = [System.Drawing.Color]::FromArgb(40, 36, 72)
+    $btnRollSeed.ForeColor = [System.Drawing.Color]::FromArgb(204, 196, 255)
     $btnRollSeed.FlatAppearance.BorderColor = $cAccent
-    $btnRollSeed.FlatAppearance.MouseOverBackColor = [System.Drawing.Color]::FromArgb(56, 48, 96)
+    $btnRollSeed.FlatAppearance.MouseOverBackColor = [System.Drawing.Color]::FromArgb(58, 50, 102)
     $btnRollSeed.Cursor = [System.Windows.Forms.Cursors]::Hand
     $header.Controls.Add($btnRollSeed)
 
     $btnArchipelago = New-Object System.Windows.Forms.Button
     $btnArchipelago.Text = "Archipelago"
-    $btnArchipelago.Location = New-Object System.Drawing.Point(408, 12)
-    $btnArchipelago.Size = New-Object System.Drawing.Size(92, 30)
+    $btnArchipelago.Location = New-Object System.Drawing.Point(458, 28)
+    $btnArchipelago.Size = New-Object System.Drawing.Size(96, 32)
     $btnArchipelago.FlatStyle = "Flat"
-    $btnArchipelago.BackColor = [System.Drawing.Color]::FromArgb(24, 46, 48)
+    $btnArchipelago.BackColor = [System.Drawing.Color]::FromArgb(20, 48, 50)
     $btnArchipelago.ForeColor = [System.Drawing.Color]::FromArgb(110, 231, 183)
-    $btnArchipelago.FlatAppearance.BorderColor = [System.Drawing.Color]::FromArgb(45, 120, 108)
-    $btnArchipelago.FlatAppearance.MouseOverBackColor = [System.Drawing.Color]::FromArgb(32, 66, 68)
+    $btnArchipelago.FlatAppearance.BorderColor = [System.Drawing.Color]::FromArgb(45, 134, 118)
+    $btnArchipelago.FlatAppearance.MouseOverBackColor = [System.Drawing.Color]::FromArgb(28, 68, 70)
     $btnArchipelago.Cursor = [System.Windows.Forms.Cursors]::Hand
     $header.Controls.Add($btnArchipelago)
 
     $btnHistory = New-Object System.Windows.Forms.Button
     $btnHistory.Text = "History"
-    $btnHistory.Location = New-Object System.Drawing.Point(506, 12)
-    $btnHistory.Size = New-Object System.Drawing.Size(90, 30)
+    $btnHistory.Location = New-Object System.Drawing.Point(560, 28)
+    $btnHistory.Size = New-Object System.Drawing.Size(78, 32)
     $btnHistory.FlatStyle = "Flat"
     $btnHistory.BackColor = $cBtnDark
     $btnHistory.ForeColor = $cText
@@ -1479,16 +1544,66 @@ function Show-LauncherDialog {
     $btnHistory.Add_Click({ Show-HistoryDialog -OwnerForm $form -CustomIcon $customIcon })
     $header.Controls.Add($btnHistory)
 
-    # Main settings card
+    # --- Live Status Pills Strip ---
+    $statusBar = New-Object System.Windows.Forms.Panel
+    $statusBar.Location = New-Object System.Drawing.Point(22, 98)
+    $statusBar.Size = New-Object System.Drawing.Size(616, 28)
+    $statusBar.BackColor = $cBg
+    $packCount = $AllPacks.Count
+    $msuCount  = $AllMsuPacks.Count
+    $statusBar.Add_Paint({
+        param($s, $e)
+        $g = $e.Graphics
+        $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+        $pills = @(
+            @{ Text = "$packCount Tracker Packs"; Dot = [System.Drawing.Color]::FromArgb(139, 124, 246) },
+            @{ Text = "$msuCount MSU-1 Packs";    Dot = [System.Drawing.Color]::FromArgb(56, 189, 248) },
+            @{ Text = $(if ($sniRunning) { "SNI Connected" } else { "SNI Ready" }); Dot = [System.Drawing.Color]::FromArgb(52, 211, 153) },
+            @{ Text = $pbText;                    Dot = [System.Drawing.Color]::FromArgb(245, 197, 66) }
+        )
+        $font = New-Object System.Drawing.Font("Segoe UI Semibold", 8.25)
+        $pillBg = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(22, 27, 40))
+        $pillBorder = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(42, 52, 74), 1)
+        $txtBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(203, 213, 225))
+        $x = 0
+        foreach ($pl in $pills) {
+            $sz = $g.MeasureString($pl.Text, $font)
+            $w = [int][Math]::Ceiling($sz.Width) + 28
+            $h = 24
+            $gp = New-Object System.Drawing.Drawing2D.GraphicsPath
+            $r = 11
+            $gp.AddArc($x, 2, $r, $r, 180, 90)
+            $gp.AddArc($x + $w - $r, 2, $r, $r, 270, 90)
+            $gp.AddArc($x + $w - $r, 2 + $h - $r, $r, $r, 0, 90)
+            $gp.AddArc($x, 2 + $h - $r, $r, $r, 90, 90)
+            $gp.CloseFigure()
+            $g.FillPath($pillBg, $gp)
+            $g.DrawPath($pillBorder, $gp)
+            $dotBrush = New-Object System.Drawing.SolidBrush($pl.Dot)
+            $g.FillEllipse($dotBrush, $x + 9, 10, 7, 7)
+            $dotBrush.Dispose()
+            $g.DrawString($pl.Text, $font, $txtBrush, ($x + 20), 6)
+            $gp.Dispose()
+            $x += $w + 8
+        }
+        $font.Dispose(); $pillBg.Dispose(); $pillBorder.Dispose(); $txtBrush.Dispose()
+    })
+    $form.Controls.Add($statusBar)
+
+    # --- Main Rounded Settings Card (with subtle top glass highlight) ---
     $card = New-Object System.Windows.Forms.Panel
-    $card.Location = New-Object System.Drawing.Point(22, 80)
-    $card.Size = New-Object System.Drawing.Size(596, 416)
+    $card.Location = New-Object System.Drawing.Point(22, 134)
+    $card.Size = New-Object System.Drawing.Size(616, 418)
     $card.BackColor = $cCard
     $card.Add_Paint({
         param($s, $e)
+        $g = $e.Graphics
+        $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
         $pen = New-Object System.Drawing.Pen($cBorder, 1)
-        $e.Graphics.DrawRectangle($pen, 0, 0, $s.Width - 1, $s.Height - 1)
-        $pen.Dispose()
+        $g.DrawRectangle($pen, 0, 0, $s.Width - 1, $s.Height - 1)
+        $hiPen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(30, 255, 255, 255), 1)
+        $g.DrawLine($hiPen, 1, 1, $s.Width - 2, 1)
+        $pen.Dispose(); $hiPen.Dispose()
     })
     $form.Controls.Add($card)
 
@@ -1515,7 +1630,7 @@ function Show-LauncherDialog {
         "Illusion of Gaia",
         "Secret of Mana"
     )
-    $cmbGame = New-DarkComboBox -X 18 -Y 36 -W 454
+    $cmbGame = New-DarkComboBox -X 18 -Y 36 -W 474
     foreach ($cat in $categories) { [void]$cmbGame.Items.Add($cat) }
     $initIdx = [Array]::IndexOf($categories, $InitialFilter)
     $cmbGame.SelectedIndex = if ($initIdx -ge 0) { $initIdx } else { 0 }
@@ -1523,7 +1638,7 @@ function Show-LauncherDialog {
 
     $btnOpenFolder = New-Object System.Windows.Forms.Button
     $btnOpenFolder.Text = "ROM Folder"
-    $btnOpenFolder.Location = New-Object System.Drawing.Point(480, 36)
+    $btnOpenFolder.Location = New-Object System.Drawing.Point(500, 36)
     $btnOpenFolder.Size = New-Object System.Drawing.Size(98, 30)
     $btnOpenFolder.FlatStyle = "Flat"
     $btnOpenFolder.BackColor = $cBtnDark
@@ -1543,7 +1658,7 @@ function Show-LauncherDialog {
     $lblRom.Font = New-Object System.Drawing.Font("Segoe UI Semibold", 8.25)
     $card.Controls.Add($lblRom)
 
-    $cmbRom = New-DarkComboBox -X 18 -Y 98 -W 454
+    $cmbRom = New-DarkComboBox -X 18 -Y 98 -W 474
     $card.Controls.Add($cmbRom)
 
     $romMap = @{}
@@ -1570,7 +1685,7 @@ function Show-LauncherDialog {
 
     $btnBrowse = New-Object System.Windows.Forms.Button
     $btnBrowse.Text = "Browse..."
-    $btnBrowse.Location = New-Object System.Drawing.Point(480, 98)
+    $btnBrowse.Location = New-Object System.Drawing.Point(500, 98)
     $btnBrowse.Size = New-Object System.Drawing.Size(98, 30)
     $btnBrowse.FlatStyle = "Flat"
     $btnBrowse.BackColor = $cBtnDark
@@ -1589,7 +1704,7 @@ function Show-LauncherDialog {
     $lblPack.Font = New-Object System.Drawing.Font("Segoe UI Semibold", 8.25)
     $card.Controls.Add($lblPack)
 
-    $cmbPack = New-DarkComboBox -X 18 -Y 160 -W 560
+    $cmbPack = New-DarkComboBox -X 18 -Y 160 -W 580
     $packByIndex = New-Object System.Collections.ArrayList
     foreach ($pk in $AllPacks) {
         [void]$cmbPack.Items.Add($pk.Label)
@@ -1663,7 +1778,7 @@ function Show-LauncherDialog {
         "poptracker-left" = "PopTracker Left (991px)  +  Snes9x Right (1569px)"
     }
     $layoutKeys = @($layoutOptions.Keys)
-    $cmbLayout = New-DarkComboBox -X 18 -Y 222 -W 560
+    $cmbLayout = New-DarkComboBox -X 18 -Y 222 -W 580
     foreach ($lk in $layoutKeys) { [void]$cmbLayout.Items.Add($layoutOptions[$lk]) }
     $cmbLayout.SelectedIndex = [Math]::Max(0, [Array]::IndexOf($layoutKeys, $InitialLayout))
     $card.Controls.Add($cmbLayout)
@@ -1677,7 +1792,7 @@ function Show-LauncherDialog {
     $lblMsu.Font = New-Object System.Drawing.Font("Segoe UI Semibold", 8.25)
     $card.Controls.Add($lblMsu)
 
-    $cmbMsu = New-DarkComboBox -X 18 -Y 284 -W 454
+    $cmbMsu = New-DarkComboBox -X 18 -Y 284 -W 474
     $msuValues = New-Object System.Collections.ArrayList
     [void]$cmbMsu.Items.Add("None  (Original SNES Music)")
     [void]$msuValues.Add("none")
@@ -1694,7 +1809,7 @@ function Show-LauncherDialog {
 
     $btnMsuFolder = New-Object System.Windows.Forms.Button
     $btnMsuFolder.Text = "MSU Folder"
-    $btnMsuFolder.Location = New-Object System.Drawing.Point(480, 284)
+    $btnMsuFolder.Location = New-Object System.Drawing.Point(500, 284)
     $btnMsuFolder.Size = New-Object System.Drawing.Size(98, 30)
     $btnMsuFolder.FlatStyle = "Flat"
     $btnMsuFolder.BackColor = $cBtnDark
@@ -1736,7 +1851,7 @@ function Show-LauncherDialog {
     # --- Bottom Action Bar ---
     $btnCloseAll = New-Object System.Windows.Forms.Button
     $btnCloseAll.Text = "Close All"
-    $btnCloseAll.Location = New-Object System.Drawing.Point(22, 510)
+    $btnCloseAll.Location = New-Object System.Drawing.Point(22, 566)
     $btnCloseAll.Size = New-Object System.Drawing.Size(96, 38)
     $btnCloseAll.FlatStyle = "Flat"
     $btnCloseAll.BackColor = [System.Drawing.Color]::FromArgb(48, 24, 30)
@@ -1764,7 +1879,7 @@ function Show-LauncherDialog {
 
     $lblFooter = New-Object System.Windows.Forms.Label
     $lblFooter.Text = "Drop any .sfc/.smc on the .exe to quick-launch"
-    $lblFooter.Location = New-Object System.Drawing.Point(130, 522)
+    $lblFooter.Location = New-Object System.Drawing.Point(130, 578)
     $lblFooter.AutoSize = $true
     $lblFooter.ForeColor = $cMuted
     $lblFooter.Font = New-Object System.Drawing.Font("Segoe UI", 8.5)
@@ -1772,7 +1887,7 @@ function Show-LauncherDialog {
 
     $btnCancel = New-Object System.Windows.Forms.Button
     $btnCancel.Text = "Cancel"
-    $btnCancel.Location = New-Object System.Drawing.Point(396, 510)
+    $btnCancel.Location = New-Object System.Drawing.Point(406, 566)
     $btnCancel.Size = New-Object System.Drawing.Size(84, 38)
     $btnCancel.FlatStyle = "Flat"
     $btnCancel.BackColor = $cBtnDark
@@ -1786,14 +1901,15 @@ function Show-LauncherDialog {
 
     $btnLaunch = New-Object System.Windows.Forms.Button
     $btnLaunch.Text = "Launch && Snap"
-    $btnLaunch.Location = New-Object System.Drawing.Point(488, 510)
-    $btnLaunch.Size = New-Object System.Drawing.Size(130, 38)
+    $btnLaunch.Location = New-Object System.Drawing.Point(498, 566)
+    $btnLaunch.Size = New-Object System.Drawing.Size(140, 38)
     $btnLaunch.FlatStyle = "Flat"
-    $btnLaunch.BackColor = $cAccent
-    $btnLaunch.ForeColor = $cAccentText
+    $btnLaunch.BackColor = [System.Drawing.Color]::FromArgb(118, 100, 240)
+    $btnLaunch.ForeColor = [System.Drawing.Color]::White
     $btnLaunch.Font = New-Object System.Drawing.Font("Segoe UI Semibold", 10)
-    $btnLaunch.FlatAppearance.BorderSize = 0
-    $btnLaunch.FlatAppearance.MouseOverBackColor = $cAccentHover
+    $btnLaunch.FlatAppearance.BorderColor = [System.Drawing.Color]::FromArgb(164, 152, 255)
+    $btnLaunch.FlatAppearance.BorderSize = 1
+    $btnLaunch.FlatAppearance.MouseOverBackColor = [System.Drawing.Color]::FromArgb(139, 124, 246)
     $btnLaunch.Cursor = [System.Windows.Forms.Cursors]::Hand
     $btnLaunch.DialogResult = [System.Windows.Forms.DialogResult]::OK
     $form.AcceptButton = $btnLaunch
