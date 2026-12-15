@@ -48,7 +48,14 @@ from PySide6.QtWidgets import (
 )
 
 from emulator_settings import TabbedSettingsDialog, write_retroarch_rando_cfg
-from game_catalog import GameCatalogDialog, SNES_CATALOG, boxart_cache_path, make_fallback_boxart
+from game_catalog import (
+    GameCatalogDialog,
+    SNES_CATALOG,
+    boxart_cache_path,
+    default_core_for_game,
+    make_fallback_boxart,
+    rom_exts_for_game,
+)
 from kwin_snap import compute_geometries, detect_screen_size
 from rando_sync import DEFAULT_SYNC_DIR, get_syncthing_status, run_sync
 from seed_roller import (
@@ -492,7 +499,7 @@ def best_pack_for_game(game: str, packs: list[dict], prefs: dict) -> int:
 
 
 def scan_roms(game_filter: str) -> list[Path]:
-    exts = {".sfc", ".smc"}
+    exts = {".sfc", ".smc", ".nes", ".gb", ".gbc", ".gba", ".z64", ".n64", ".v64", ".md", ".gen", ".chd", ".cue", ".iso", ".pbp"}
     dirs: list[Path] = []
     if game_filter == "All SNES Games":
         for g in GAME_FILTERS[1:]:
@@ -1820,7 +1827,10 @@ class SNESRandomizerLauncher(QWidget):
 
     def _browse_rom(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
-            self, "Select SNES Randomizer ROM", str(APP_DIR), "SNES ROMs (*.sfc *.smc);;All Files (*)"
+            self,
+            "Select Randomizer ROM",
+            str(APP_DIR),
+            "All Retro ROMs (*.sfc *.smc *.nes *.gb *.gbc *.gba *.z64 *.n64 *.v64 *.md *.gen *.chd *.cue *.iso *.pbp);;All Files (*)",
         )
         if path:
             p = Path(path)
@@ -1978,8 +1988,29 @@ class SNESRandomizerLauncher(QWidget):
                 "retroarch_bsnes": "bsnes_libretro.so",
                 "retroarch_snes9x": "snes9x_libretro.so",
             }
-            core_name = core_map.get(emu_key, "bsnes_mercury_balanced_libretro.so")
+            entry = self._find_catalog_entry(self.selected_game)
+            if entry and entry.console != "SNES":
+                core_name = default_core_for_game(entry)
+            else:
+                core_name = core_map.get(emu_key, "bsnes_mercury_balanced_libretro.so")
             core_path = RA_CORES_DIR / core_name
+            if not core_path.is_file():
+                # Auto-download missing RetroArch core from Libretro buildbot
+                try:
+                    import urllib.request
+                    RA_CORES_DIR.mkdir(parents=True, exist_ok=True)
+                    tmp_zip = Path("/tmp") / f"{core_name}.zip"
+                    url = f"https://buildbot.libretro.com/nightly/linux/x86_64/latest/{core_name}.zip"
+                    req = urllib.request.Request(url, headers={"User-Agent": "SNES-Randomizer-Launcher"})
+                    with urllib.request.urlopen(req, timeout=30) as resp:
+                        tmp_zip.write_bytes(resp.read())
+                    with zipfile.ZipFile(tmp_zip, "r") as zf:
+                        zf.extractall(RA_CORES_DIR)
+                    tmp_zip.unlink(missing_ok=True)
+                    if core_path.is_file():
+                        os.chmod(core_path, 0o755)
+                except Exception:
+                    pass
             ra_cmd = ["flatpak", "run"]
             if self.prefs.get("bg_gamepad_input", True):
                 ra_cmd.append("--env=SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS=1")

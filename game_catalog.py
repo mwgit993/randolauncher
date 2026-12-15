@@ -65,6 +65,46 @@ LIBRETRO_BOXART_BASE = (
     "Nintendo_-_Super_Nintendo_Entertainment_System/master/Named_Boxarts/"
 )
 
+CONSOLE_FILTERS = ["All", "SNES", "N64", "GBA", "NES", "GB/GBC", "Genesis", "PS1"]
+
+CONSOLE_META: dict[str, dict] = {
+    "SNES": {
+        "repo": "Nintendo_-_Super_Nintendo_Entertainment_System",
+        "core": "bsnes_mercury_balanced_libretro.so",
+        "exts": (".sfc", ".smc"),
+    },
+    "N64": {
+        "repo": "Nintendo_-_Nintendo_64",
+        "core": "mupen64plus_next_libretro.so",
+        "exts": (".z64", ".n64", ".v64"),
+    },
+    "GBA": {
+        "repo": "Nintendo_-_Game_Boy_Advance",
+        "core": "mgba_libretro.so",
+        "exts": (".gba",),
+    },
+    "NES": {
+        "repo": "Nintendo_-_Nintendo_Entertainment_System",
+        "core": "mesen_libretro.so",
+        "exts": (".nes",),
+    },
+    "GB/GBC": {
+        "repo": "Nintendo_-_Game_Boy_Color",
+        "core": "gambatte_libretro.so",
+        "exts": (".gbc", ".gb"),
+    },
+    "Genesis": {
+        "repo": "Sega_-_Mega_Drive_-_Genesis",
+        "core": "genesis_plus_gx_libretro.so",
+        "exts": (".md", ".gen", ".bin"),
+    },
+    "PS1": {
+        "repo": "Sony_-_PlayStation",
+        "core": "swanstation_libretro.so",
+        "exts": (".chd", ".cue", ".bin", ".iso", ".pbp"),
+    },
+}
+
 
 @dataclass
 class SnesRandoGame:
@@ -76,12 +116,31 @@ class SnesRandoGame:
     web_label: str
     boxart_name: str  # Exact Libretro Named_Boxarts filename (without .png)
     accent: str
+    console: str = "SNES"
+    libretro_repo: str = ""
     has_builtin_roller: bool = False
     supports_msu1: bool = True
     pack_keywords: tuple[str, ...] = ()
     poptracker_uid: str = ""          # Official PopTracker --install-pack UID
     github_pack_repo: str = ""        # Fallback GitHub owner/repo for latest .zip release
     pack_browse_url: str = ""         # Fallback web page if no direct auto-download
+
+
+def libretro_boxart_url(game: SnesRandoGame) -> str:
+    repo = game.libretro_repo or CONSOLE_META.get(game.console, CONSOLE_META["SNES"])["repo"]
+    return f"https://raw.githubusercontent.com/libretro-thumbnails/{repo}/master/Named_Boxarts/" + urllib.parse.quote(f"{game.boxart_name}.png")
+
+
+def rom_exts_for_game(game: SnesRandoGame | None) -> tuple[str, ...]:
+    if not game:
+        return (".sfc", ".smc", ".nes", ".gb", ".gbc", ".gba", ".z64", ".n64", ".v64", ".md", ".gen", ".chd", ".cue", ".iso", ".pbp")
+    return CONSOLE_META.get(game.console, CONSOLE_META["SNES"])["exts"]
+
+
+def default_core_for_game(game: SnesRandoGame | None) -> str:
+    if not game:
+        return "bsnes_mercury_balanced_libretro.so"
+    return CONSOLE_META.get(game.console, CONSOLE_META["SNES"])["core"]
 
 
 SNES_CATALOG: list[SnesRandoGame] = [
@@ -382,6 +441,264 @@ SNES_CATALOG: list[SnesRandoGame] = [
         pack_keywords=("dream land 3", "kirbydl3", "kdl3"),
         github_pack_repo="ZobeePlays/KirbyDL3-Archipelago-Tracker",
     ),
+    # --- N64 ---
+    SnesRandoGame(
+        id="sm64",
+        title="Super Mario 64",
+        category="Super Mario 64",
+        tagline="Randomized Power Stars, caps, cannons, and castle doors.",
+        web_url="https://archipelago.gg/games/Super%20Mario%2064/info/en",
+        web_label="Open SM64 Archipelago",
+        boxart_name="Super Mario 64 (USA)",
+        accent="#EF4444",
+        console="N64",
+        supports_msu1=False,
+        pack_keywords=("super mario 64", "sm64"),
+        pack_browse_url="https://github.com/topics/poptracker-pack?q=super+mario+64",
+    ),
+    SnesRandoGame(
+        id="paper_mario",
+        title="Paper Mario",
+        category="Paper Mario",
+        tagline="Shuffled Star Spirits, partners, badges, and key items across Mushroom Kingdom.",
+        web_url="https://pm64randomizer.com",
+        web_label="Open pm64randomizer.com",
+        boxart_name="Paper Mario (USA)",
+        accent="#F97316",
+        console="N64",
+        supports_msu1=False,
+        pack_keywords=("paper mario", "pm64"),
+        pack_browse_url="https://github.com/topics/poptracker-pack?q=paper+mario",
+    ),
+    SnesRandoGame(
+        id="banjo_kazooie",
+        title="Banjo-Kazooie",
+        category="Banjo-Kazooie",
+        tagline="Randomized Jiggies, Notes, Mumbo tokens, and moves in Spiral Mountain.",
+        web_url="https://archipelago.gg/games",
+        web_label="Open Archipelago Games",
+        boxart_name="Banjo-Kazooie (USA)",
+        accent="#FACC15",
+        console="N64",
+        supports_msu1=False,
+        pack_keywords=("banjo", "kazooie"),
+        pack_browse_url="https://github.com/topics/poptracker-pack?q=banjo+kazooie",
+    ),
+    # --- GBA ---
+    SnesRandoGame(
+        id="pokemon_emerald",
+        title="Pokémon Emerald",
+        category="Pokémon Emerald",
+        tagline="Massive Archipelago & standalone rando — gyms, HMs, and wild encounters.",
+        web_url="https://archipelago.gg/games/Pokemon%20Emerald/info/en",
+        web_label="Open Pokémon Emerald AP",
+        boxart_name="Pokemon - Emerald Version (USA, Europe)",
+        accent="#10B981",
+        console="GBA",
+        supports_msu1=False,
+        pack_keywords=("emerald", "pokeemerald"),
+        pack_browse_url="https://github.com/topics/poptracker-pack?q=pokemon+emerald",
+    ),
+    SnesRandoGame(
+        id="minish_cap",
+        title="The Minish Cap",
+        category="The Minish Cap",
+        tagline="Shuffled Elements, Kinstones, and dungeon items across Hyrule.",
+        web_url="https://tmcr.app",
+        web_label="Open Minish Cap Rando",
+        boxart_name="Legend of Zelda, The - The Minish Cap (USA)",
+        accent="#4ADE80",
+        console="GBA",
+        supports_msu1=False,
+        pack_keywords=("minish cap", "tmc"),
+        pack_browse_url="https://github.com/topics/poptracker-pack?q=minish+cap",
+    ),
+    SnesRandoGame(
+        id="metroid_zm",
+        title="Metroid: Zero Mission",
+        category="Metroid Zero Mission",
+        tagline="Fast-paced GBA Metroid item & area randomizer.",
+        web_url="https://archipelago.gg/games",
+        web_label="Open Zero Mission AP",
+        boxart_name="Metroid - Zero Mission (USA)",
+        accent="#FB923C",
+        console="GBA",
+        supports_msu1=False,
+        pack_keywords=("zero mission", "mzm"),
+        pack_browse_url="https://github.com/topics/poptracker-pack?q=zero+mission",
+    ),
+    SnesRandoGame(
+        id="metroid_fusion",
+        title="Metroid Fusion",
+        category="Metroid Fusion",
+        tagline="Open-sector BSL Station randomizer with shuffled beam & suit upgrades.",
+        web_url="https://archipelago.gg/games",
+        web_label="Open Metroid Fusion AP",
+        boxart_name="Metroid Fusion (USA)",
+        accent="#38BDF8",
+        console="GBA",
+        supports_msu1=False,
+        pack_keywords=("metroid fusion", "mars"),
+        pack_browse_url="https://github.com/topics/poptracker-pack?q=metroid+fusion",
+    ),
+    SnesRandoGame(
+        id="aria_of_sorrow",
+        title="Castlevania: Aria of Sorrow",
+        category="Aria of Sorrow",
+        tagline="Shuffled Tactical Souls, weapons, and boss relics across Dracula's Castle.",
+        web_url="https://aosrando.surge.sh",
+        web_label="Open Aria of Sorrow Rando",
+        boxart_name="Castlevania - Aria of Sorrow (USA)",
+        accent="#A855F7",
+        console="GBA",
+        supports_msu1=False,
+        pack_keywords=("aria of sorrow", "aos"),
+        pack_browse_url="https://github.com/topics/poptracker-pack?q=aria+of+sorrow",
+    ),
+    SnesRandoGame(
+        id="mlss",
+        title="Mario & Luigi: Superstar Saga",
+        category="Superstar Saga",
+        tagline="Randomized Beanstar pieces, Bros. Moves, and Beanbean Kingdom treasures.",
+        web_url="https://archipelago.gg/games/Mario%20&%20Luigi%20Superstar%20Saga/info/en",
+        web_label="Open Superstar Saga AP",
+        boxart_name="Mario _ Luigi - Superstar Saga (USA)",
+        accent="#22C55E",
+        console="GBA",
+        supports_msu1=False,
+        pack_keywords=("superstar saga", "mlss"),
+        pack_browse_url="https://github.com/topics/poptracker-pack?q=superstar+saga",
+    ),
+    # --- NES ---
+    SnesRandoGame(
+        id="zelda_nes",
+        title="The Legend of Zelda (NES)",
+        category="Zelda 1 (NES)",
+        tagline="The original 8-bit Zelda randomizer — overworld & 9 dungeons shuffled.",
+        web_url="https://archipelago.gg/games/The%20Legend%20of%20Zelda/info/en",
+        web_label="Open Zelda 1 AP",
+        boxart_name="Legend of Zelda, The (USA)",
+        accent="#EAB308",
+        console="NES",
+        supports_msu1=False,
+        pack_keywords=("zelda 1", "z1r", "the legend of zelda"),
+        pack_browse_url="https://github.com/topics/poptracker-pack?q=zelda+1",
+    ),
+    SnesRandoGame(
+        id="ff1_nes",
+        title="Final Fantasy (NES)",
+        category="Final Fantasy (NES)",
+        tagline="Classic 4-Light-Warriors randomizer — shuffled key items, shops, and orbs.",
+        web_url="https://finalfantasyrandomizer.com",
+        web_label="Open finalfantasyrandomizer.com",
+        boxart_name="Final Fantasy (USA)",
+        accent="#60A5FA",
+        console="NES",
+        supports_msu1=False,
+        pack_keywords=("final fantasy 1", "ff1", "ffr"),
+        pack_browse_url="https://github.com/topics/poptracker-pack?q=final+fantasy+randomizer",
+    ),
+    SnesRandoGame(
+        id="smb3",
+        title="Super Mario Bros. 3",
+        category="Super Mario Bros. 3",
+        tagline="Shuffled stages, world maps, power-ups, and fortress keys.",
+        web_url="https://archipelago.gg/games",
+        web_label="Open SMB3 Archipelago",
+        boxart_name="Super Mario Bros. 3 (USA)",
+        accent="#F59E0B",
+        console="NES",
+        supports_msu1=False,
+        pack_keywords=("smb3", "mario bros. 3", "mario bros 3"),
+        pack_browse_url="https://github.com/topics/poptracker-pack?q=smb3",
+    ),
+    SnesRandoGame(
+        id="mm2_nes",
+        title="Mega Man 2",
+        category="Mega Man 2",
+        tagline="Randomized Robot Master weapons, items 1-3, and Wily Fortress stages.",
+        web_url="https://archipelago.gg/games/Mega%20Man%202/info/en",
+        web_label="Open Mega Man 2 AP",
+        boxart_name="Mega Man 2 (USA)",
+        accent="#3B82F6",
+        console="NES",
+        supports_msu1=False,
+        pack_keywords=("mega man 2", "mm2"),
+        pack_browse_url="https://github.com/topics/poptracker-pack?q=mega+man+2",
+    ),
+    # --- GB / GBC ---
+    SnesRandoGame(
+        id="ladx",
+        title="Link's Awakening DX",
+        category="Link's Awakening DX",
+        tagline="Shuffled Instruments of the Sirens, dungeon keys, and Koholint treasures.",
+        web_url="https://ladxr.daid.eu",
+        web_label="Open ladxr.daid.eu",
+        boxart_name="Legend of Zelda, The - Link's Awakening DX (USA, Europe) (SGB Enhanced) (GB Compatible)",
+        accent="#34D399",
+        console="GB/GBC",
+        supports_msu1=False,
+        pack_keywords=("awakening", "ladx"),
+        pack_browse_url="https://github.com/topics/poptracker-pack?q=links+awakening",
+    ),
+    SnesRandoGame(
+        id="pokemon_crystal",
+        title="Pokémon Crystal",
+        category="Pokémon Crystal",
+        tagline="Johto & Kanto randomized — badges, HMs, trainers, and Pokégear cards.",
+        web_url="https://archipelago.gg/games",
+        web_label="Open Pokémon Crystal AP",
+        boxart_name="Pokemon - Crystal Version (USA, Europe) (Rev A)",
+        accent="#38BDF8",
+        console="GB/GBC",
+        supports_msu1=False,
+        pack_keywords=("crystal", "pokecrystal"),
+        pack_browse_url="https://github.com/topics/poptracker-pack?q=pokemon+crystal",
+    ),
+    # --- Genesis ---
+    SnesRandoGame(
+        id="sonic1",
+        title="Sonic the Hedgehog",
+        category="Sonic the Hedgehog",
+        tagline="Shuffled Chaos Emeralds, zones, and acts across South Island.",
+        web_url="https://archipelago.gg/games",
+        web_label="Open Archipelago Games",
+        boxart_name="Sonic The Hedgehog (USA, Europe)",
+        accent="#2563EB",
+        console="Genesis",
+        supports_msu1=False,
+        pack_keywords=("sonic 1", "sonic the hedgehog"),
+        pack_browse_url="https://github.com/topics/poptracker-pack?q=sonic",
+    ),
+    SnesRandoGame(
+        id="landstalker",
+        title="Landstalker",
+        category="Landstalker",
+        tagline="Randstalker — isometric Genesis action-RPG randomizer with Archipelago.",
+        web_url="https://randstalker.com",
+        web_label="Open randstalker.com",
+        boxart_name="Landstalker (USA)",
+        accent="#2DD4BF",
+        console="Genesis",
+        supports_msu1=False,
+        pack_keywords=("landstalker", "randstalker"),
+        pack_browse_url="https://github.com/topics/poptracker-pack?q=landstalker",
+    ),
+    # --- PS1 ---
+    SnesRandoGame(
+        id="sotn",
+        title="Castlevania: Symphony of the Night",
+        category="Symphony of the Night",
+        tagline="Classic Metroidvania randomizer — shuffled relics, equipment, and bosses.",
+        web_url="https://sotn.io",
+        web_label="Open sotn.io",
+        boxart_name="Castlevania - Symphony of the Night (USA)",
+        accent="#C084FC",
+        console="PS1",
+        supports_msu1=False,
+        pack_keywords=("symphony of the night", "sotn"),
+        pack_browse_url="https://github.com/topics/poptracker-pack?q=symphony+of+the+night",
+    ),
 ]
 
 
@@ -424,7 +741,7 @@ def make_fallback_boxart(game: SnesRandoGame, w: int = 210, h: int = 148) -> QPi
     p.setPen(QColor("#94A3B8"))
     f2 = QFont("Noto Sans", 8, QFont.Weight.Bold)
     p.setFont(f2)
-    p.drawText(QRectF(12, h - 24, w - 24, 16), Qt.AlignmentFlag.AlignCenter, "SUPER NINTENDO")
+    p.drawText(QRectF(12, h - 24, w - 24, 16), Qt.AlignmentFlag.AlignCenter, game.console.upper())
     p.end()
     return pix
 
@@ -467,7 +784,7 @@ class BoxartFetcher(QThread):
                         combo.save(str(dest), "PNG")
                         self.art_ready.emit(g.id, str(dest))
                         continue
-            url = LIBRETRO_BOXART_BASE + urllib.parse.quote(f"{g.boxart_name}.png")
+            url = libretro_boxart_url(g)
             try:
                 req = urllib.request.Request(url, headers={"User-Agent": "SNES-Randomizer-Launcher"})
                 with urllib.request.urlopen(req, timeout=8) as resp:
@@ -689,6 +1006,12 @@ class GameCard(QFrame):
 
         badge_row = QHBoxLayout()
         badge_row.setSpacing(6)
+        b_con = QLabel(game.console)
+        b_con.setStyleSheet(
+            "background-color: #1D2538; color: #CBD5E1; font-size: 9px; font-weight: 700; "
+            "padding: 2px 6px; border-radius: 4px;"
+        )
+        badge_row.addWidget(b_con)
         self.badge_lbl = QLabel()
         self.set_tracker_installed(tracker_installed)
         badge_row.addWidget(self.badge_lbl)
@@ -816,13 +1139,30 @@ class GameCatalogDialog(QDialog):
 
         hdr = QVBoxLayout()
         hdr.setSpacing(2)
-        t = QLabel("Pick a SNES Randomizer")
+        t = QLabel("Pick a Randomizer")
         t.setStyleSheet("color: #F4F6FB; font-size: 18px; font-weight: 800;")
-        s = QLabel("Click any game to select it (and install its PopTracker pack if missing).")
+        s = QLabel("Star your favorites to pin them to the top — click any game to select it and install its tracker.")
         s.setStyleSheet("color: #94A3B8; font-size: 12px;")
         hdr.addWidget(t)
         hdr.addWidget(s)
         root.addLayout(hdr)
+
+        # Console filter pills (All | SNES | N64 | GBA | NES | GB/GBC | Genesis | PS1)
+        self._active_console = "All"
+        self._console_btns: dict[str, QPushButton] = {}
+        pill_row = QHBoxLayout()
+        pill_row.setSpacing(6)
+        for con in CONSOLE_FILTERS:
+            btn = QPushButton(con)
+            btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+            btn.setCheckable(True)
+            btn.setChecked(con == "All")
+            btn.clicked.connect(lambda checked=False, c=con: self._set_console_filter(c))
+            self._console_btns[con] = btn
+            pill_row.addWidget(btn)
+        pill_row.addStretch(1)
+        root.addLayout(pill_row)
+        self._style_console_pills()
 
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
@@ -900,6 +1240,27 @@ class GameCatalogDialog(QDialog):
             self.fetcher.art_ready.connect(self._on_art_ready)
             self.fetcher.start()
 
+    def _style_console_pills(self) -> None:
+        for con, btn in self._console_btns.items():
+            active = con == self._active_console
+            btn.setChecked(active)
+            if active:
+                btn.setStyleSheet(
+                    "QPushButton { background-color: #7C6CF6; color: #FFFFFF; border: 1px solid #A498FF; "
+                    "border-radius: 14px; padding: 4px 13px; font-size: 11.5px; font-weight: 700; }"
+                )
+            else:
+                btn.setStyleSheet(
+                    "QPushButton { background-color: #161B26; color: #94A3B8; border: 1px solid #2A344B; "
+                    "border-radius: 14px; padding: 4px 13px; font-size: 11.5px; font-weight: 600; }"
+                    "QPushButton:hover { color: #F4F6FB; border-color: #8B7CF6; }"
+                )
+
+    def _set_console_filter(self, console: str) -> None:
+        self._active_console = console
+        self._style_console_pills()
+        self._reflow_grid(self.width(), force=True)
+
     def _sort_cards(self) -> None:
         self._ordered_cards.sort(key=lambda c: (0 if c.game.id in self._favorites else 1, c.game.title.lower()))
 
@@ -933,9 +1294,14 @@ class GameCatalogDialog(QDialog):
         self._current_card_w = card_w
         while self.grid.count():
             self.grid.takeAt(0)
-        for i, card in enumerate(self._ordered_cards):
-            card.apply_card_size(card_w)
-            self.grid.addWidget(card, i // cols, i % cols)
+        visible_idx = 0
+        for card in self._ordered_cards:
+            show = self._active_console == "All" or card.game.console == self._active_console
+            card.setVisible(show)
+            if show:
+                card.apply_card_size(card_w)
+                self.grid.addWidget(card, visible_idx // cols, visible_idx % cols)
+                visible_idx += 1
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
