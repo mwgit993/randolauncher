@@ -213,6 +213,109 @@ def _build_default_vault_slots() -> list[VaultSlot]:
     return slots
 
 
+# Strict regex patterns per vault slot so Scan ROM Folder never false-matches sequels or unrelated games
+SLOT_MATCH_REGEX: dict[str, str] = {
+    "alttp_jp": r"(kamigami no triforce|link to the past.*(japan|\(j\)))",
+    "sm_ju": r"\bsuper metroid\b",
+    "smw_us": r"\bsuper mario world\b(?!\s*2)",
+    "soul_blazer_us": r"\bsoul blazer\b",
+    "dkc2_us": r"\bdonkey kong country\s*2\b",
+    "dkc3_us": r"\bdonkey kong country\s*3\b",
+    "ffmq_us": r"\bfinal fantasy\b.*\bmystic quest\b",
+    "ff6_us": r"\bfinal fantasy\s*(iii|vi|3|6)\b",
+    "kdl3_us": r"\bkirby'?s?\s+dream\s+land\s*3\b",
+    "lufia2_us": r"\blufia\s*(ii|2)\b",
+    "evermore_us": r"\bsecret of evermore\b",
+    "yi_us": r"(yoshi'?s\s+island|super mario world\s*2)",
+    "smrpg_us": r"\bsuper mario rpg\b",
+    "chrono_trigger_us": r"\bchrono trigger\b",
+    "earthbound_us": r"\bearthbound\b",
+    "terranigma_eu": r"\bterranigma\b",
+    "mmx_us": r"\bmega man x\b(?!\s*[23])",
+    "mmx2_us": r"\bmega man x\s*2\b",
+    "mmx3_us": r"\bmega man x\s*3\b",
+    "sm64_us": r"\bsuper mario 64\b",
+    "bk_us": r"\bbanjo[-\s]*kazooie\b",
+    "paper_mario_us": r"\bpaper mario\b",
+    "pokemon_emerald_us": r"\bpok[eé]mon\b.*\bemerald\b",
+    "pokemon_firered_us": r"\bpok[eé]mon\b.*\bfire\s*red\b",
+    "minish_cap_eu": r"\bminish cap\b",
+    "metroid_zm_us": r"\bmetroid\b.*\bzero mission\b",
+    "metroid_fusion_us": r"\bmetroid\s+fusion\b",
+    "mlss_us": r"\bsuperstar saga\b",
+    "castlevania_aos_us": r"\baria of sorrow\b",
+    "pokemon_red_us": r"\bpok[eé]mon\b.*\bred\b(?!.*fire)",
+    "pokemon_crystal_us": r"\bpok[eé]mon\b.*\bcrystal\b",
+    "ladx_us": r"\blink'?s\s+awakening\s*dx\b",
+    "zelda1_us": r"\blegend of zelda\b(?!.*(link|adventure|ocarina|majora|minish|oracle|phantom|spirit|wind|twilight|skyward))",
+    "smb3_us": r"\bsuper mario bros\.?\s*3\b",
+    "ff1_us": r"\bfinal fantasy\b(?!\s*(ii|iii|iv|v|vi|2|3|4|5|6|mystic|tactics|adventure|legend))",
+    "sotn_us": r"\bsymphony of the night\b",
+}
+
+
+def _match_slot_candidate(slot: VaultSlot, candidates: list[Path]) -> Path | None:
+    """Return the best clean ROM match for a VaultSlot, or None if no strict match exists."""
+    pat = SLOT_MATCH_REGEX.get(slot.key)
+    if not pat:
+        return None
+    rx = re.compile(pat, re.IGNORECASE)
+    matches: list[tuple[int, Path]] = []
+    for cand in candidates:
+        if slot.exts and cand.suffix.lower() not in slot.exts:
+            continue
+        nm = cand.stem
+        low = nm.lower()
+        if not rx.search(nm):
+            continue
+        # Score: prefer clean (USA)/(Japan)/(Europe) dumps over betas/protos/hacks/revs
+        score = 0
+        if any(bad in low for bad in ("(beta", "(proto", "(demo", "(sample", "[h", "[b", "hack", "randomizer")):
+            score -= 50
+        if slot.key == "alttp_jp":
+            if "(japan)" in low and "(rev" not in low:
+                score += 20
+        elif slot.key.endswith("_eu"):
+            if "(europe)" in low:
+                score += 15
+        else:
+            if "(usa" in low:
+                score += 15
+        if "(rev" not in low:
+            score += 3
+        matches.append((score, cand))
+    if not matches:
+        return None
+    matches.sort(key=lambda t: (-t[0], len(t[1].name)))
+    return matches[0][1]
+
+
+def scan_folder_into_vault(folder: Path, prefs: dict, overwrite: bool = False) -> int:
+    """Scan a folder (depth <= 3) and strictly auto-match clean base ROMs into prefs['base_roms']."""
+    all_exts = {e for s in VAULT_SLOTS for e in s.exts}
+    candidates: list[Path] = []
+    base_depth = len(folder.parts)
+    for dirpath, dirnames, filenames in os.walk(folder):
+        depth = len(Path(dirpath).parts) - base_depth
+        if depth >= 3:
+            dirnames[:] = []
+        for fn in filenames:
+            p = Path(dirpath) / fn
+            if p.suffix.lower() in all_exts:
+                candidates.append(p)
+
+    base_roms = prefs.setdefault("base_roms", {})
+    matched = 0
+    for slot in VAULT_SLOTS:
+        if not overwrite and os.path.isfile(str(base_roms.get(slot.key, ""))):
+            continue
+        best = _match_slot_candidate(slot, candidates)
+        if best is not None:
+            base_roms[slot.key] = str(best)
+            matched += 1
+    return matched
+
+
 VAULT_SLOTS: list[VaultSlot] = _build_default_vault_slots()
 
 
@@ -838,40 +941,7 @@ class BaseRomVaultDialog(QDialog):
         if not root.is_dir():
             return
 
-        # Collect candidate ROM files (max depth 3 so huge drives stay fast)
-        all_exts = {e for s in VAULT_SLOTS for e in s.exts}
-        candidates: list[Path] = []
-        base_depth = len(root.parts)
-        for dirpath, dirnames, filenames in os.walk(root):
-            depth = len(Path(dirpath).parts) - base_depth
-            if depth >= 3:
-                dirnames[:] = []
-            for fn in filenames:
-                p = Path(dirpath) / fn
-                if p.suffix.lower() in all_exts:
-                    candidates.append(p)
-
-        base_roms = self.prefs.setdefault("base_roms", {})
-        matched = 0
-        for slot in VAULT_SLOTS:
-            if os.path.isfile(str(base_roms.get(slot.key, ""))):
-                continue  # Don't overwrite already-linked ROMs
-            if not slot.match_tokens:
-                continue
-            for cand in candidates:
-                if slot.exts and cand.suffix.lower() not in slot.exts:
-                    continue
-                nm = cand.stem.lower()
-                # Special guard: ALttP requires JP 1.0 (Kamigami / Japan)
-                if slot.key == "alttp_jp" and not ("kamigami" in nm or "japan" in nm or "(j)" in nm):
-                    continue
-                # Require at least 2 matching tokens (or all tokens if <= 2)
-                needed = min(2, len(slot.match_tokens))
-                hits = sum(1 for tok in slot.match_tokens if tok in nm)
-                if hits >= needed:
-                    base_roms[slot.key] = str(cand)
-                    matched += 1
-                    break
+        matched = scan_folder_into_vault(root, self.prefs, overwrite=False)
 
         if matched > 0:
             save_roller_prefs(self.prefs)
