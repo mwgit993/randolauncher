@@ -31,12 +31,22 @@ SNES Rando Sync/
 
 ---
 
-## 2. Primary Hub Device (Already Configured on Bazzite PC)
-- **Device Name:** Bazzite PC
-- **Syncthing Device ID:** `5GKNAJ5-GY7BAPR-XQBTF7H-IDZCEJ4-ORXMPK5-KAUEF4Z-XRNTPQX-LUZMGQG`
-- **Syncthing Folder ID:** `snes-rando-sync`
-- **Syncthing Folder Label:** `SNES Rando Sync`
-- **Bazzite Local Path:** `~/Games/SNES Rando Sync`
+## 2. Primary Hub Device & Paired Devices
+- **Primary Hub — Bazzite PC:**
+  - **Device Name:** `Bazzite PC`
+  - **Syncthing Device ID:** `5GKNAJ5-GY7BAPR-XQBTF7H-IDZCEJ4-ORXMPK5-KAUEF4Z-XRNTPQX-LUZMGQG`
+  - **Syncthing Folder ID:** `snes-rando-sync`
+  - **Syncthing Folder Label:** `SNES Rando Sync`
+  - **Bazzite Local Path:** `~/Games/SNES Rando Sync`
+- **Paired Device — Steam Deck (Ready to Accept on Bazzite):**
+  - **Device Name:** `Steam Deck`
+  - **Syncthing Device ID:** `VEF6HWQ-UDUIMO2-IJUI67B-II2CSKG-FBA22MN-HCFXAEQ-ZBJVOPG-4HCLDAK`
+  - **Steam Deck Local Path:** `~/Games/SNES Rando Sync`
+  - **Quick pair command on Bazzite PC:**
+    ```bash
+    syncthing cli config devices add --device-id "VEF6HWQ-UDUIMO2-IJUI67B-II2CSKG-FBA22MN-HCFXAEQ-ZBJVOPG-4HCLDAK" --name "Steam Deck"
+    syncthing cli config folders snes-rando-sync devices add --device-id "VEF6HWQ-UDUIMO2-IJUI67B-II2CSKG-FBA22MN-HCFXAEQ-ZBJVOPG-4HCLDAK"
+    ```
 
 ---
 
