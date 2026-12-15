@@ -2,10 +2,11 @@
 """Tabbed Settings Dialog & Live Video Filter Preview for SNES Randomizer Launcher."""
 
 import subprocess
+import urllib.request
 from pathlib import Path
 
 from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPen, QPixmap, QRadialGradient
+from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap, QRadialGradient
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -21,6 +22,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+APP_DIR = Path(__file__).resolve().parent
+LINK_SPRITE_PATH = APP_DIR / "assets" / "link-preview.png"
+LINK_SPRITE_URL = "https://alttpr-assets.s3.us-east-2.amazonaws.com/001.link.1.zspr.png"
 RA_SHADERS_DIR = Path.home() / ".var" / "app" / "org.libretro.RetroArch" / "config" / "retroarch" / "shaders" / "shaders_slang"
 
 VIDEO_FILTERS = [
@@ -54,67 +58,30 @@ RUNAHEAD_OPTIONS = [
 
 
 def _build_snes_sprite_scene() -> QImage:
-    """Create a 96x60 16-bit SNES-style pixel-art scene for accurate filter previews."""
-    w, h = 96, 60
+    """Load the actual 16x24 ALttP Link sprite on a clean dark-obsidian backdrop for filter previews."""
+    if not LINK_SPRITE_PATH.is_file():
+        try:
+            LINK_SPRITE_PATH.parent.mkdir(parents=True, exist_ok=True)
+            req = urllib.request.Request(LINK_SPRITE_URL, headers={"User-Agent": "SNES-Randomizer-Launcher"})
+            with urllib.request.urlopen(req, timeout=6) as resp:
+                data = resp.read()
+            if len(data) > 100:
+                LINK_SPRITE_PATH.write_bytes(data)
+        except Exception:
+            pass
+
+    sprite = QImage(str(LINK_SPRITE_PATH)) if LINK_SPRITE_PATH.is_file() else QImage()
+    # Place native 16x24 Link sprite centered on a compact 48x32 native-pixel canvas
+    w, h = 48, 32
     img = QImage(w, h, QImage.Format.Format_ARGB32)
-    img.fill(QColor("#228B44"))  # Classic Hyrule grass green
-
-    p = QPainter(img)
-    p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
-
-    # Sky / dark castle stone top band
-    p.fillRect(0, 0, w, 14, QColor("#182038"))
-    # Stone brick parapet
-    for bx in range(0, w, 12):
-        p.fillRect(bx, 11, 10, 4, QColor("#64748B"))
-        p.fillRect(bx, 11, 10, 1, QColor("#94A3B8"))
-    # Dirt path
-    p.fillRect(36, 16, 24, 44, QColor("#C8A26A"))
-    p.fillRect(38, 16, 20, 44, QColor("#DFBE82"))
-
-    # Grass tuft pixels
-    for gx, gy in ((10, 24), (22, 34), (14, 46), (72, 26), (82, 42), (68, 50)):
-        p.fillRect(gx, gy, 3, 2, QColor("#166534"))
-        p.fillRect(gx + 1, gy - 1, 2, 1, QColor("#4ADE80"))
-
-    # Trees on sides
-    for tx, ty in ((8, 18), (74, 18)):
-        p.fillRect(tx, ty + 6, 12, 10, QColor("#14532D"))
-        p.fillRect(tx + 1, ty + 2, 10, 10, QColor("#15803D"))
-        p.fillRect(tx + 3, ty, 6, 6, QColor("#22C55E"))
-
-    # Golden Triforce emblem in center of path
-    p.fillRect(46, 22, 4, 4, QColor("#FACC15"))
-    p.fillRect(45, 24, 6, 2, QColor("#EAB308"))
-    p.fillRect(42, 27, 4, 4, QColor("#FACC15"))
-    p.fillRect(41, 29, 6, 2, QColor("#EAB308"))
-    p.fillRect(50, 27, 4, 4, QColor("#FACC15"))
-    p.fillRect(49, 29, 6, 2, QColor("#EAB308"))
-
-    # Mini 16-bit hero sprite (green tunic + golden hair + shield)
-    p.fillRect(45, 38, 6, 3, QColor("#FDE047"))  # Hair/cap trim
-    p.fillRect(44, 41, 8, 4, QColor("#FDBA74"))  # Face
-    p.fillRect(45, 42, 1, 1, QColor("#111827"))  # Eye
-    p.fillRect(49, 42, 1, 1, QColor("#111827"))  # Eye
-    p.fillRect(44, 45, 8, 7, QColor("#22C55E"))  # Green tunic
-    p.fillRect(44, 49, 8, 1, QColor("#78350F"))  # Belt
-    p.fillRect(41, 45, 3, 6, QColor("#3B82F6"))  # Shield
-    p.fillRect(42, 46, 1, 4, QColor("#FACC15"))  # Shield trim
-    p.fillRect(52, 41, 2, 8, QColor("#E2E8F0"))  # Sword blade
-
-    # HUD Hearts top-left (shows text/HUD crispness!)
-    for i in range(4):
-        hx = 4 + i * 7
-        p.fillRect(hx, 3, 2, 2, QColor("#EF4444"))
-        p.fillRect(hx + 3, 3, 2, 2, QColor("#EF4444"))
-        p.fillRect(hx, 5, 5, 2, QColor("#DC2626"))
-        p.fillRect(hx + 1, 7, 3, 1, QColor("#B91C1C"))
-
-    # Magic bar & rupee counter top-right
-    p.fillRect(72, 3, 18, 5, QColor("#0F172A"))
-    p.fillRect(73, 4, 13, 3, QColor("#4ADE80"))
-
-    p.end()
+    img.fill(QColor("#141926"))
+    if not sprite.isNull():
+        p = QPainter(img)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        sx = (w - sprite.width()) // 2
+        sy = (h - sprite.height()) // 2
+        p.drawImage(sx, sy, sprite)
+        p.end()
     return img
 
 
@@ -392,7 +359,7 @@ class TabbedSettingsDialog(QDialog):
         chk_row.addWidget(self.chk_vsync)
         v_lay.addLayout(chk_row)
         v_lay.addStretch(1)
-        tabs.addTab(t_vid, "Video & Filters")
+        tabs.addTab(t_vid, "Video")
 
         # --- TAB 3: Performance & Audio ---
         t_perf = QWidget()
@@ -441,7 +408,7 @@ class TabbedSettingsDialog(QDialog):
         p_lay.addWidget(self.chk_rewind)
         p_lay.addWidget(self.chk_pause_unfocus)
         p_lay.addStretch(1)
-        tabs.addTab(t_perf, "Performance & Audio")
+        tabs.addTab(t_perf, "Audio")
 
         # --- TAB 4: Input (Auto-configured for normal users!) ---
         t_in = QWidget()
