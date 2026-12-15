@@ -22,7 +22,6 @@ __pycache__/
 .venv/
 bin/
 tools/
-assets/boxart/
 
 # Emulator & ROM folders
 snes9x-*/

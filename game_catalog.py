@@ -944,7 +944,7 @@ class PackInstallerWorker(QThread):
                     safe_name += ".zip"
                 dest = POPTRACKER_PACKS_DIR / safe_name
                 if self._download_valid_pack_zip(dl_url, dest, label=safe_name):
-                    self.finished_ok.emit(f"Installed {safe_name} into ~/PopTracker/packs/!")
+                    self.finished_ok.emit(f"Installed {safe_name} into {POPTRACKER_PACKS_DIR}!")
                     return
             self.failed.emit(
                 f"Could not download a valid PopTracker pack from github.com/{repo}.\n"
@@ -1140,6 +1140,12 @@ class GameCatalogDialog(QDialog):
         self.installer: PackInstallerWorker | None = None
 
         self.setWindowTitle("Rando Launcher — Game Library")
+        self.setWindowFlags(
+            self.windowFlags()
+            | Qt.WindowType.WindowMinimizeButtonHint
+            | Qt.WindowType.WindowMaximizeButtonHint
+            | Qt.WindowType.WindowCloseButtonHint
+        )
         self.resize(968, 660)
 
         root = QVBoxLayout(self)
@@ -1189,7 +1195,7 @@ class GameCatalogDialog(QDialog):
         self._current_card_w = 0
         for game in SNES_CATALOG:
             installed = has_pack_for_game(game, self.installed_packs)
-            card = GameCard(game, installed, is_favorite=(game.id in self._favorites))
+            card = GameCard(game, installed, is_favorite=(game.id in self._favorites), parent=self.grid_host)
             cached = boxart_cache_path(game)
             if cached.is_file():
                 card.set_boxart(str(cached))
@@ -1205,7 +1211,7 @@ class GameCatalogDialog(QDialog):
 
         bot = QHBoxLayout()
         bot.setSpacing(10)
-        self.status_lbl = QLabel("Tip: After downloading a seed .sfc file from a web randomizer, drop it into ~/Games/SNES Randomizers/<Game>/.")
+        self.status_lbl = QLabel(f"Tip: Drop downloaded seed ROMs into {APP_DIR}/<Game>/.  (F11 for Fullscreen)")
         self.status_lbl.setStyleSheet("color: #94A3B8; font-size: 11.5px;")
         bot.addWidget(self.status_lbl, 1)
 
@@ -1312,16 +1318,31 @@ class GameCatalogDialog(QDialog):
             return
         self._current_cols = cols
         self._current_card_w = card_w
-        while self.grid.count():
-            self.grid.takeAt(0)
-        visible_idx = 0
-        for card in self._ordered_cards:
-            show = self._active_console == "All" or card.game.console == self._active_console
-            card.setVisible(show)
-            if show:
-                card.apply_card_size(card_w)
-                self.grid.addWidget(card, visible_idx // cols, visible_idx % cols)
-                visible_idx += 1
+        self.grid_host.setUpdatesEnabled(False)
+        try:
+            while self.grid.count():
+                self.grid.takeAt(0)
+            visible_idx = 0
+            for card in self._ordered_cards:
+                show = self._active_console == "All" or card.game.console == self._active_console
+                if show:
+                    card.apply_card_size(card_w)
+                    self.grid.addWidget(card, visible_idx // cols, visible_idx % cols)
+                    card.setVisible(True)
+                    visible_idx += 1
+                else:
+                    card.setVisible(False)
+        finally:
+            self.grid_host.setUpdatesEnabled(True)
+
+    def keyPressEvent(self, event) -> None:
+        if event.key() == Qt.Key.Key_F11:
+            if self.isFullScreen():
+                self.showNormal()
+            else:
+                self.showFullScreen()
+            return
+        super().keyPressEvent(event)
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
