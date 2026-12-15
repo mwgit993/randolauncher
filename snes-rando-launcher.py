@@ -511,10 +511,18 @@ def scan_roms(game_filter: str) -> list[Path]:
         if desk_alttp.is_dir():
             dirs.append(desk_alttp)
     else:
-        d = APP_DIR / game_filter
-        if d.is_dir():
-            dirs.append(d)
-        if game_filter == "A Link to the Past":
+        cand_names = [game_filter]
+        for entry in SNES_CATALOG:
+            if entry.title.lower() == game_filter.lower() or entry.category.lower() == game_filter.lower():
+                if entry.category not in cand_names:
+                    cand_names.append(entry.category)
+                if entry.title not in cand_names:
+                    cand_names.append(entry.title)
+        for cname in cand_names:
+            d = APP_DIR / cname
+            if d.is_dir() and d not in dirs:
+                dirs.append(d)
+        if any("link to the past" in c.lower() for c in cand_names):
             desk_alttp = Path.home() / "Desktop" / "Emulation & Randomizers" / "A Link to the Past Randomizer ROMs"
             if desk_alttp.is_dir():
                 dirs.append(desk_alttp)

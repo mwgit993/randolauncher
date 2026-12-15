@@ -146,7 +146,7 @@ def default_core_for_game(game: SnesRandoGame | None) -> str:
 SNES_CATALOG: list[SnesRandoGame] = [
     SnesRandoGame(
         id="alttp",
-        title="A Link to the Past",
+        title="The Legend of Zelda: A Link to the Past",
         category="A Link to the Past",
         tagline="The classic Zelda rando — built-in 1-click seed roller!",
         web_url="https://alttpr.com/en/start",
@@ -173,7 +173,7 @@ SNES_CATALOG: list[SnesRandoGame] = [
     ),
     SnesRandoGame(
         id="smz3",
-        title="SMZ3 Combo",
+        title="Super Metroid + A Link to the Past",
         category="SMZ3",
         tagline="Super Metroid + A Link to the Past linked in one world!",
         web_url="https://samus.link",
@@ -197,7 +197,7 @@ SNES_CATALOG: list[SnesRandoGame] = [
     ),
     SnesRandoGame(
         id="smrpg",
-        title="Super Mario RPG",
+        title="Super Mario RPG: Legend of the Seven Stars",
         category="Super Mario RPG",
         tagline="Shuffled Star Pieces, bosses, spells, and party members.",
         web_url="https://randomizer.smrpgspeedruns.com",
@@ -209,7 +209,7 @@ SNES_CATALOG: list[SnesRandoGame] = [
     ),
     SnesRandoGame(
         id="chrono_trigger",
-        title="Chrono Trigger (Jets of Time)",
+        title="Chrono Trigger",
         category="Other SNES",
         tagline="Open-world time travel with randomized characters & key items.",
         web_url="https://ctjot.com",
@@ -221,7 +221,7 @@ SNES_CATALOG: list[SnesRandoGame] = [
     ),
     SnesRandoGame(
         id="ff6",
-        title="Final Fantasy VI (Worlds Collide)",
+        title="Final Fantasy VI",
         category="Other SNES",
         tagline="Open-world FF6 — recruit heroes & espers to take on Kefka.",
         web_url="https://ff6worldscollide.com",
@@ -319,7 +319,7 @@ SNES_CATALOG: list[SnesRandoGame] = [
     ),
     SnesRandoGame(
         id="ff4fe",
-        title="Final Fantasy IV (Free Enterprise)",
+        title="Final Fantasy IV",
         category="Other SNES",
         tagline="Open-world FF4 — find key items, party members, and beat Zeromus.",
         web_url="https://ff4fe.com",
@@ -356,7 +356,7 @@ SNES_CATALOG: list[SnesRandoGame] = [
     ),
     SnesRandoGame(
         id="dkc2",
-        title="Donkey Kong Country 2",
+        title="Donkey Kong Country 2: Diddy's Kong Quest",
         category="Donkey Kong Country",
         tagline="Randomized Kremkoins, DK Coins, and Crocodile Isle stages.",
         web_url="https://archipelago.gg/games",
@@ -368,7 +368,7 @@ SNES_CATALOG: list[SnesRandoGame] = [
     ),
     SnesRandoGame(
         id="dkc3",
-        title="Donkey Kong Country 3",
+        title="Donkey Kong Country 3: Dixie Kong's Double Trouble!",
         category="Donkey Kong Country",
         tagline="Shuffled Bonus Coins, Banana Birds, and boss worlds in Archipelago.",
         web_url="https://archipelago.gg/games/Donkey%20Kong%20Country%203/info/en",
@@ -380,7 +380,7 @@ SNES_CATALOG: list[SnesRandoGame] = [
     ),
     SnesRandoGame(
         id="yoshis_island",
-        title="Yoshi's Island",
+        title="Super Mario World 2: Yoshi's Island",
         category="Super Mario World",
         tagline="Randomized stages, castles, and collectibles across all 6 worlds.",
         web_url="https://archipelago.gg/games/Yoshi's%20Island/info/en",
@@ -392,7 +392,7 @@ SNES_CATALOG: list[SnesRandoGame] = [
     ),
     SnesRandoGame(
         id="lufia2",
-        title="Lufia II (Ancient Cave)",
+        title="Lufia II: Rise of the Sinistrals",
         category="Other SNES",
         tagline="Endless 99-floor roguelike dungeon randomizer with Iris Treasures.",
         web_url="https://archipelago.gg/games/Lufia%20II%20Ancient%20Cave/info/en",
@@ -501,7 +501,7 @@ SNES_CATALOG: list[SnesRandoGame] = [
     ),
     SnesRandoGame(
         id="minish_cap",
-        title="The Minish Cap",
+        title="The Legend of Zelda: The Minish Cap",
         category="The Minish Cap",
         tagline="Shuffled Elements, Kinstones, and dungeon items across Hyrule.",
         web_url="https://tmcr.app",
@@ -572,7 +572,7 @@ SNES_CATALOG: list[SnesRandoGame] = [
     # --- NES ---
     SnesRandoGame(
         id="zelda_nes",
-        title="The Legend of Zelda (NES)",
+        title="The Legend of Zelda",
         category="Zelda 1 (NES)",
         tagline="The original 8-bit Zelda randomizer — overworld & 9 dungeons shuffled.",
         web_url="https://archipelago.gg/games/The%20Legend%20of%20Zelda/info/en",
@@ -586,7 +586,7 @@ SNES_CATALOG: list[SnesRandoGame] = [
     ),
     SnesRandoGame(
         id="ff1_nes",
-        title="Final Fantasy (NES)",
+        title="Final Fantasy",
         category="Final Fantasy (NES)",
         tagline="Classic 4-Light-Warriors randomizer — shuffled key items, shops, and orbs.",
         web_url="https://finalfantasyrandomizer.com",
@@ -629,7 +629,7 @@ SNES_CATALOG: list[SnesRandoGame] = [
     # --- GB / GBC ---
     SnesRandoGame(
         id="ladx",
-        title="Link's Awakening DX",
+        title="The Legend of Zelda: Link's Awakening DX",
         category="Link's Awakening DX",
         tagline="Shuffled Instruments of the Sirens, dungeon keys, and Koholint treasures.",
         web_url="https://ladxr.daid.eu",
@@ -672,7 +672,7 @@ SNES_CATALOG: list[SnesRandoGame] = [
     ),
     SnesRandoGame(
         id="landstalker",
-        title="Landstalker",
+        title="Landstalker: The Treasures of King Nole",
         category="Landstalker",
         tagline="Randstalker — isometric Genesis action-RPG randomizer with Archipelago.",
         web_url="https://randstalker.com",
@@ -1261,8 +1261,19 @@ class GameCatalogDialog(QDialog):
         self._style_console_pills()
         self._reflow_grid(self.width(), force=True)
 
+    @staticmethod
+    def _sort_title_key(title: str) -> str:
+        t = title.strip().lower()
+        for prefix in ("the ", "a ", "an "):
+            if t.startswith(prefix):
+                t = t[len(prefix):]
+                break
+        return t
+
     def _sort_cards(self) -> None:
-        self._ordered_cards.sort(key=lambda c: (0 if c.game.id in self._favorites else 1, c.game.title.lower()))
+        self._ordered_cards.sort(
+            key=lambda c: (0 if c.game.id in self._favorites else 1, self._sort_title_key(c.game.title))
+        )
 
     def _on_fav_toggled(self, game_id: str) -> None:
         if game_id in self._favorites:
