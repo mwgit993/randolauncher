@@ -23,12 +23,14 @@ import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QPoint, QRect, Qt, QTimer, Signal
+from PySide6.QtCore import QObject, QPoint, QRect, QRectF, SLOT, Qt, QTimer, Signal, Slot
+from PySide6.QtDBus import QDBusConnection, QDBusInterface
 from PySide6.QtGui import (
     QAction,
     QColor,
     QCursor,
     QFont,
+    QFontDatabase,
     QKeySequence,
     QPainter,
     QPainterPath,
@@ -66,6 +68,7 @@ def any_emulator_running() -> bool:
 def close_all_stack() -> None:
     patterns = [
         "[k]win_snap.py",
+        "[a]p-overlay.py",
         "[r]etroarch",
         "[E]muHawk.exe",
         "[s]nes9x",
@@ -184,6 +187,96 @@ class DeckGripListener(QObject):
                 pass
 
 
+class KGlobalAccelBridge(QObject):
+    """Registers global F6/F7/F8 shortcuts on KDE Plasma 6 Wayland via org.kde.kglobalaccel."""
+
+    toggle_pressed = Signal()
+    reset_pressed = Signal()
+    save_pressed = Signal()
+
+    COMPONENT = "snes_rando_timer"
+    FRIENDLY = "SNES Randomizer Timer"
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.bus = QDBusConnection.sessionBus()
+        self.registered: list[list[str]] = []
+        self._register_all()
+
+    def _register_all(self) -> None:
+        if not self.bus.isConnected():
+            return
+        iface = QDBusInterface("org.kde.kglobalaccel", "/kglobalaccel", "org.kde.KGlobalAccel", self.bus)
+        if not iface.isValid():
+            return
+        actions = [
+            ("toggle_timer", "Start / Pause Timer", 16777269),  # Qt.Key_F6
+            ("reset_timer", "Reset Timer", 16777270),           # Qt.Key_F7
+            ("save_run", "Save Run to History", 16777271),      # Qt.Key_F8
+        ]
+        for action_id, friendly, keycode in actions:
+            aid = [self.COMPONENT, action_id, self.FRIENDLY, friendly]
+            try:
+                iface.call("doRegister", aid)
+                subprocess.run(
+                    [
+                        "gdbus", "call", "--session",
+                        "--dest", "org.kde.kglobalaccel",
+                        "--object-path", "/kglobalaccel",
+                        "--method", "org.kde.KGlobalAccel.setShortcut",
+                        f"['{self.COMPONENT}', '{action_id}', '{self.FRIENDLY}', '{friendly}']",
+                        f"[{keycode}]",
+                        "2",
+                    ],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=2,
+                )
+                self.registered.append(aid)
+            except Exception:
+                pass
+        try:
+            comp = iface.call("getComponent", self.COMPONENT)
+            if comp.arguments():
+                comp_obj = comp.arguments()[0]
+                comp_path = comp_obj.path() if hasattr(comp_obj, "path") else str(comp_obj)
+                if comp_path and comp_path.startswith("/"):
+                    self.bus.connect(
+                        "org.kde.kglobalaccel",
+                        comp_path,
+                        "org.kde.kglobalaccel.Component",
+                        "globalShortcutPressed",
+                        self,
+                        SLOT("_on_shortcut(QString,QString,qlonglong)"),
+                    )
+        except Exception:
+            pass
+
+    @Slot(str, str, "qlonglong")
+    def _on_shortcut(self, component: str, action: str, _timestamp: int) -> None:
+        if component != self.COMPONENT:
+            return
+        if action == "toggle_timer":
+            self.toggle_pressed.emit()
+        elif action == "reset_timer":
+            self.reset_pressed.emit()
+        elif action == "save_run":
+            self.save_pressed.emit()
+
+    def cleanup(self) -> None:
+        if not self.bus.isConnected():
+            return
+        iface = QDBusInterface("org.kde.kglobalaccel", "/kglobalaccel", "org.kde.KGlobalAccel", self.bus)
+        if not iface.isValid():
+            return
+        for aid in self.registered:
+            try:
+                iface.call("setInactive", aid)
+            except Exception:
+                pass
+        self.registered.clear()
+
+
 class FloatingTimerWindow(QWidget):
     def __init__(
         self,
@@ -215,14 +308,25 @@ class FloatingTimerWindow(QWidget):
         self.saw_emulator = any_emulator_running()
         self.launch_mono = time.monotonic()
 
-        self.close_rect = QRect(246, 18, 22, 22)
+        self.close_rect = QRect(262, 21, 22, 22)
         self.hover_close = False
         self._press_pos: QPoint | None = None
         self._drag_offset: QPoint | None = None
         self._did_drag = False
 
+        # Pick an actually-installed crisp monospace font (DejaVu Sans Mono isn't on Bazzite)
+        avail_fonts = set(QFontDatabase.families())
+        chosen_font = next(
+            (f for f in ("Hack", "Liberation Mono", "DejaVu Sans Mono", "Fira Code", "Adwaita Mono", "Consolas") if f in avail_fonts),
+            "Monospace",
+        )
+        self.digit_font = QFont(chosen_font)
+        self.digit_font.setStyleHint(QFont.StyleHint.Monospace)
+        self.digit_font.setWeight(QFont.Weight.Bold)
+        self.digit_font.setPixelSize(34)
+
         self.setWindowTitle("SNES_RANDO_TIMER")
-        self.setFixedSize(278, 58)
+        self.setFixedSize(296, 64)
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint
             | Qt.WindowType.WindowStaysOnTopHint
@@ -234,7 +338,13 @@ class FloatingTimerWindow(QWidget):
         # Position initially at anchor bottom-right
         self.move(max(0, anchor_right - self.width() - 12), max(0, anchor_bottom - self.height() - 14))
 
-        # Keyboard shortcuts (when focused)
+        # Global KDE Plasma 6 Wayland shortcuts (work anytime without clicking the timer!)
+        self.global_hotkeys = KGlobalAccelBridge(self)
+        self.global_hotkeys.toggle_pressed.connect(self.toggle_start_pause)
+        self.global_hotkeys.reset_pressed.connect(self.reset_timer)
+        self.global_hotkeys.save_pressed.connect(self.save_run)
+
+        # Keyboard shortcuts (when focused fallback)
         QShortcut(QKeySequence("F6"), self, activated=self.toggle_start_pause)
         QShortcut(QKeySequence("F7"), self, activated=self.reset_timer)
         QShortcut(QKeySequence("F8"), self, activated=self.save_run)
@@ -363,6 +473,7 @@ class FloatingTimerWindow(QWidget):
         self.close()
 
     def closeEvent(self, event) -> None:
+        self.global_hotkeys.cleanup()
         self.grip_listener.stop()
         if not self.run_completed and self.get_total_seconds() >= 1.0:
             self.base_seconds = self.get_total_seconds()
@@ -380,6 +491,15 @@ class FloatingTimerWindow(QWidget):
                 marker.unlink()
             except OSError:
                 pass
+        # Auto-sync ROMs, saves, and timer state after session ends
+        sync_script = APP_DIR / "rando_sync.py"
+        if sync_script.is_file():
+            subprocess.Popen(
+                [sys.executable, str(sync_script)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
         super().closeEvent(event)
 
     def mouseMoveEvent(self, event) -> None:
@@ -473,7 +593,12 @@ class FloatingTimerWindow(QWidget):
 
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
+        # Clear translucent Wayland buffer cleanly to prevent fractional-HiDPI ghosting
+        painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
+        painter.fillRect(self.rect(), Qt.GlobalColor.transparent)
+        painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
 
         text = format_elapsed(self.get_total_seconds())
         now = time.monotonic()
@@ -486,17 +611,15 @@ class FloatingTimerWindow(QWidget):
         else:
             fill_color = QColor(255, 255, 255)  # White idle
 
-        font = QFont("DejaVu Sans Mono", 30, QFont.Weight.Bold)
-        painter.setFont(font)
-        fm = painter.fontMetrics()
-        tw = fm.horizontalAdvance(text)
-        x = self.close_rect.left() - 12 - tw
-        y = (self.height() + fm.ascent() - fm.descent()) // 2
+        painter.setFont(self.digit_font)
+        raw_path = QPainterPath()
+        raw_path.addText(0.0, 0.0, self.digit_font, text)
+        br = raw_path.boundingRect()
+        dx = (self.close_rect.left() - 12.0) - br.right()
+        dy = (self.height() / 2.0) - (br.top() + br.height() / 2.0)
+        path = raw_path.translated(dx, dy)
 
-        path = QPainterPath()
-        path.addText(x, y, font, text)
-
-        outline_pen = QPen(QColor(0, 0, 0), 6.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+        outline_pen = QPen(QColor(0, 0, 0), 5.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
         painter.setPen(outline_pen)
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawPath(path)
@@ -505,9 +628,8 @@ class FloatingTimerWindow(QWidget):
         painter.setBrush(fill_color)
         painter.drawPath(path)
 
-        # Retro 16-bit SNES purple beveled Close All button
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
-        r = self.close_rect
+        # Retro 16-bit SNES purple beveled Close All button (crisp at 1.75x fractional HiDPI)
+        r = QRectF(self.close_rect)
         if self.hover_close:
             face = QColor(196, 48, 56)
             hi = QColor(245, 132, 138)
@@ -518,19 +640,18 @@ class FloatingTimerWindow(QWidget):
             sh = QColor(52, 44, 106)
 
         painter.fillRect(r, face)
-        painter.setPen(QPen(hi, 2))
+        painter.setPen(QPen(hi, 1.8))
         painter.drawLine(r.left() + 2, r.top() + 2, r.right() - 2, r.top() + 2)
         painter.drawLine(r.left() + 2, r.top() + 2, r.left() + 2, r.bottom() - 2)
-        painter.setPen(QPen(sh, 2))
+        painter.setPen(QPen(sh, 1.8))
         painter.drawLine(r.left() + 2, r.bottom() - 2, r.right() - 2, r.bottom() - 2)
         painter.drawLine(r.right() - 2, r.top() + 2, r.right() - 2, r.bottom() - 2)
-        painter.setPen(QPen(QColor(0, 0, 0), 2))
+        painter.setPen(QPen(QColor(0, 0, 0), 1.8))
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawRect(r)
 
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        painter.setPen(QPen(QColor(242, 240, 250), 2.2))
-        pad = 6
+        painter.setPen(QPen(QColor(242, 240, 250), 2.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        pad = 6.0
         painter.drawLine(r.left() + pad, r.top() + pad, r.right() - pad, r.bottom() - pad)
         painter.drawLine(r.right() - pad, r.top() + pad, r.left() + pad, r.bottom() - pad)
 

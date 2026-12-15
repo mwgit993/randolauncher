@@ -47,6 +47,7 @@ from PySide6.QtWidgets import (
 )
 
 from kwin_snap import compute_geometries, detect_screen_size
+from rando_sync import DEFAULT_SYNC_DIR, get_syncthing_status, run_sync
 
 APP_DIR = Path(__file__).resolve().parent
 BIN_DIR = APP_DIR / "bin"
@@ -61,13 +62,20 @@ PRESETS_DECK_PATH = APP_DIR / "alttpr-presets-deck.json"
 RA_APPEND_CFG = APP_DIR / "retroarch-rando.cfg"
 ICON_PATH = APP_DIR / "snes-rando.png"
 TIMER_PATH = APP_DIR / "snes-timer.py"
+AP_OVERLAY_PATH = APP_DIR / "ap-overlay.py"
 SNAPPER_PATH = APP_DIR / "kwin_snap.py"
 ROLLER_PATH = APP_DIR / "roll_alttpr.py"
 
 POPTRACKER_CFG = Path.home() / ".config" / "PopTracker" / "PopTracker.json"
 POPTRACKER_BIN = BIN_DIR / "PopTracker.AppImage"
 SNI_BIN = BIN_DIR / "sni"
-ARCHIPELAGO_BIN = Path.home() / "Applications" / "Archipelago_0.6.6_linux-x86_64.AppImage"
+_AP_CANDIDATES = [
+    Path.home() / "Games" / "Archipelago.AppImage",
+    Path.home() / "Applications" / "Archipelago_0.6.6_linux-x86_64.AppImage",
+    *sorted((Path.home() / "Applications").glob("Archipelago*.AppImage")),
+    *sorted((Path.home() / "Games").glob("Archipelago*.AppImage")),
+]
+ARCHIPELAGO_BIN = next((p for p in _AP_CANDIDATES if p.is_file()), _AP_CANDIDATES[0])
 RA_CORES_DIR = Path.home() / ".var" / "app" / "org.libretro.RetroArch" / "config" / "retroarch" / "cores"
 BIZHAWK_CMD = [
     str(Path.home() / ".local" / "bin" / "distrobox-enter"),
@@ -86,7 +94,7 @@ GAME_FILTERS = [
 ]
 
 LAYOUT_OPTIONS = [
-    ("auto", "Auto (Docked 61/39 or Handheld Split)"),
+    ("auto", "Auto (PopTracker Left 39% | Game Right 61%)"),
     ("handheld_tracker_left", "Handheld Split — PopTracker Left (376) | Emulator Right (904)"),
     ("handheld_emu_left", "Handheld Split — Emulator Left (904) | PopTracker Right (376)"),
     ("docked_emu_left", "Docked Side-by-Side — Emulator Left (61%) | PopTracker Right (39%)"),
@@ -571,6 +579,7 @@ def close_all_apps() -> None:
     for pat in (
         "[k]win_snap.py",
         "[s]nes-timer.py",
+        "[a]p-overlay.py",
         "[r]etroarch",
         "[E]muHawk.exe",
         "[s]nes9x",
@@ -851,6 +860,19 @@ class ArchipelagoDialog(QDialog):
         for mp in list_msu_packs():
             self.msu_combo.addItem(mp.name)
 
+        self.overlay_chk = QCheckBox("Show live Archipelago item & hint overlay (top-right toasts)")
+        self.overlay_chk.setChecked(True)
+        self.overlay_filter = QComboBox()
+        self.overlay_filter.addItem("My Items & Hints", "mine")
+        self.overlay_filter.addItem("Progression Items Only", "progression")
+        self.overlay_filter.addItem("All Room Activity", "all")
+
+        overlay_row = QHBoxLayout()
+        overlay_row.addWidget(self.overlay_filter, 1)
+        btn_test_ov = QPushButton("Preview Toasts")
+        btn_test_ov.clicked.connect(self._preview_overlay)
+        overlay_row.addWidget(btn_test_ov)
+
         form.addRow("Room Name:", self.name_edit)
         form.addRow("Host : Port:", self.host_edit)
         form.addRow("Slot Name:", self.slot_edit)
@@ -859,6 +881,8 @@ class ArchipelagoDialog(QDialog):
         form.addRow("AP PopTracker Pack:", self.pack_combo)
         form.addRow("MSU-1 Pack:", self.msu_combo)
         form.addRow("Web Room URL:", self.url_edit)
+        form.addRow("Live Overlay:", self.overlay_chk)
+        form.addRow("Overlay Filter:", overlay_row)
         lay.addLayout(form)
 
         btns = QHBoxLayout()
@@ -904,6 +928,10 @@ class ArchipelagoDialog(QDialog):
         mi = self.msu_combo.findText(r.get("msu", "None"))
         if mi >= 0:
             self.msu_combo.setCurrentIndex(mi)
+        self.overlay_chk.setChecked(bool(r.get("overlay", True)))
+        fi = self.overlay_filter.findData(r.get("overlay_filter", "mine"))
+        if fi >= 0:
+            self.overlay_filter.setCurrentIndex(fi)
 
     def _new_room(self) -> None:
         self.name_edit.clear()
@@ -928,6 +956,25 @@ class ArchipelagoDialog(QDialog):
         if path:
             self.rom_edit.setText(path)
 
+    def _preview_overlay(self) -> None:
+        if AP_OVERLAY_PATH.is_file():
+            sw, sh = detect_screen_size()
+            geo = compute_geometries(sw, sh, "auto")
+            subprocess.Popen(
+                [
+                    sys.executable,
+                    str(AP_OVERLAY_PATH),
+                    "--test",
+                    "--anchor-right",
+                    str(geo["emu"][0] + geo["emu"][2]),
+                    "--anchor-top",
+                    str(geo["emu"][1]),
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+
     def _collect_room(self) -> dict:
         return {
             "name": self.name_edit.text().strip() or self.host_edit.text().strip(),
@@ -938,6 +985,8 @@ class ArchipelagoDialog(QDialog):
             "pack_label": self.pack_combo.currentText(),
             "msu": self.msu_combo.currentText(),
             "url": self.url_edit.text().strip(),
+            "overlay": self.overlay_chk.isChecked(),
+            "overlay_filter": self.overlay_filter.currentData() or "mine",
         }
 
     def _save_room(self) -> dict:
@@ -962,6 +1011,118 @@ class ArchipelagoDialog(QDialog):
         self.accept()
 
 
+class SyncDialog(QDialog):
+    def __init__(self, prefs: dict, parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("ROM & Save Sync")
+        self.setMinimumWidth(560)
+        self.prefs = prefs
+        self.synced = False
+
+        lay = QVBoxLayout(self)
+        lay.setSpacing(10)
+
+        info = QLabel(
+            "Keep your SNES randomizer ROMs, RetroArch saves (.srm), Run History, Timer State, "
+            "and Archipelago rooms in sync across devices using ONE folder (Syncthing, Google Drive, OneDrive, or USB)."
+        )
+        info.setWordWrap(True)
+        info.setStyleSheet("color: #9AA7C2; font-size: 12px;")
+        lay.addWidget(info)
+
+        form = QFormLayout()
+        form.setSpacing(8)
+
+        dir_row = QHBoxLayout()
+        self.dir_edit = QLineEdit(str(prefs.get("sync_dir") or DEFAULT_SYNC_DIR))
+        btn_browse = QPushButton("Browse...")
+        btn_browse.clicked.connect(self._browse_dir)
+        btn_open = QPushButton("Open")
+        btn_open.clicked.connect(lambda: subprocess.Popen(["xdg-open", self.dir_edit.text().strip() or str(DEFAULT_SYNC_DIR)]))
+        dir_row.addWidget(self.dir_edit, 1)
+        dir_row.addWidget(btn_browse)
+        dir_row.addWidget(btn_open)
+        form.addRow("Sync Folder:", dir_row)
+
+        self.auto_chk = QCheckBox("Auto-sync when Launcher opens and when games close")
+        self.auto_chk.setChecked(bool(prefs.get("auto_sync", True)))
+        form.addRow("", self.auto_chk)
+
+        # Syncthing live status & one-click Device ID copy
+        st = get_syncthing_status()
+        if st["running"] and st["device_id"]:
+            st_text = f"Running  ·  {st['peers']} connected peer(s)"
+            st_color = "#4ADE80"
+        elif st["installed"]:
+            st_text = "Installed (not running)"
+            st_color = "#FBBF24"
+        else:
+            st_text = "Not installed (you can still use any cloud folder)"
+            st_color = "#9AA7C2"
+
+        lbl_st = QLabel(st_text)
+        lbl_st.setStyleSheet(f"color: {st_color}; font-weight: 600;")
+        form.addRow("Syncthing:", lbl_st)
+
+        if st["device_id"]:
+            id_row = QHBoxLayout()
+            self.id_edit = QLineEdit(st["device_id"])
+            self.id_edit.setReadOnly(True)
+            btn_copy = QPushButton("Copy ID")
+            btn_copy.clicked.connect(lambda: QApplication.clipboard().setText(st["device_id"]))
+            btn_ui = QPushButton("Web UI")
+            btn_ui.clicked.connect(lambda: subprocess.Popen(["xdg-open", st["gui_url"]]))
+            id_row.addWidget(self.id_edit, 1)
+            id_row.addWidget(btn_copy)
+            id_row.addWidget(btn_ui)
+            form.addRow("Device ID:", id_row)
+
+        lay.addLayout(form)
+
+        self.status_lbl = QLabel("Ready — newest-wins sync with automatic .bak save backups.")
+        self.status_lbl.setStyleSheet("color: #9AA7C2; font-size: 12px;")
+        self.status_lbl.setWordWrap(True)
+        lay.addWidget(self.status_lbl)
+
+        btns = QHBoxLayout()
+        btns.addStretch(1)
+        btn_close = QPushButton("Close")
+        btn_close.clicked.connect(self._save_and_close)
+        btn_sync = QPushButton("Sync Now")
+        btn_sync.setObjectName("Primary")
+        btn_sync.clicked.connect(self._do_sync)
+        btns.addWidget(btn_close)
+        btns.addWidget(btn_sync)
+        lay.addLayout(btns)
+
+    def _browse_dir(self) -> None:
+        d = QFileDialog.getExistingDirectory(self, "Choose Sync Folder", self.dir_edit.text().strip() or str(Path.home()))
+        if d:
+            self.dir_edit.setText(d)
+
+    def _save_settings(self) -> Path:
+        sdir = Path(self.dir_edit.text().strip() or str(DEFAULT_SYNC_DIR)).expanduser()
+        self.prefs["sync_dir"] = str(sdir)
+        self.prefs["auto_sync"] = self.auto_chk.isChecked()
+        save_json_file(PREFS_PATH, self.prefs)
+        return sdir
+
+    def _do_sync(self) -> None:
+        sdir = self._save_settings()
+        rep = run_sync(sdir)
+        self.synced = True
+        if rep.errors:
+            self.status_lbl.setStyleSheet("color: #F87171; font-size: 12px;")
+            self.status_lbl.setText(f"{rep.summary()}  (Errors: {'; '.join(rep.errors[:2])})")
+        else:
+            self.status_lbl.setStyleSheet("color: #4ADE80; font-size: 12px;")
+            self.status_lbl.setText(f"Synced cleanly!  {rep.summary()}")
+
+    def _save_and_close(self) -> None:
+        self._save_settings()
+        self.accept()
+
+
 class SNESRandomizerLauncher(QWidget):
     def __init__(self) -> None:
         super().__init__()
@@ -978,6 +1139,11 @@ class SNESRandomizerLauncher(QWidget):
 
         self._build_ui()
         self._restore_prefs()
+        if self.prefs.get("auto_sync", True):
+            try:
+                run_sync(self.prefs.get("sync_dir") or DEFAULT_SYNC_DIR)
+            except Exception:
+                pass
         self._refresh_roms()
 
     def _build_ui(self) -> None:
@@ -1012,9 +1178,13 @@ class SNESRandomizerLauncher(QWidget):
         btn_ap = QPushButton("Archipelago")
         btn_ap.setObjectName("HeaderBtn")
         btn_ap.clicked.connect(self._open_archipelago)
+        btn_sync = QPushButton("Sync")
+        btn_sync.setObjectName("HeaderBtn")
+        btn_sync.clicked.connect(self._open_sync)
         hdr.addWidget(btn_roll)
         hdr.addWidget(btn_hist)
         hdr.addWidget(btn_ap)
+        hdr.addWidget(btn_sync)
         root.addLayout(hdr)
 
         # Main Card
@@ -1238,6 +1408,13 @@ class SNESRandomizerLauncher(QWidget):
     def _open_history(self) -> None:
         HistoryDialog(self).exec()
 
+    def _open_sync(self) -> None:
+        dlg = SyncDialog(self.prefs, self)
+        dlg.exec()
+        if dlg.synced:
+            self.packs = discover_poptracker_packs()
+            self._refresh_roms()
+
     def _open_archipelago(self) -> None:
         dlg = ArchipelagoDialog(self.packs, self)
         if dlg.exec() == QDialog.DialogCode.Accepted and dlg.selected_room:
@@ -1334,14 +1511,32 @@ class SNESRandomizerLauncher(QWidget):
                     "--",
                     "--connect",
                     ap_room["host"],
-                    "--name",
-                    ap_room["slot"],
                 ]
                 if ap_room.get("password"):
                     ap_cmd.extend(["--password", ap_room["password"]])
                 subprocess.Popen(ap_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
                 if ap_room.get("url"):
                     subprocess.Popen(["xdg-open", ap_room["url"]], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+            if ap_room and ap_room.get("overlay", True) and AP_OVERLAY_PATH.is_file():
+                geo_ov = compute_geometries(self.screen_w, self.screen_h, layout_key)
+                ov_cmd = [
+                    sys.executable,
+                    str(AP_OVERLAY_PATH),
+                    "--host",
+                    ap_room["host"],
+                    "--slot",
+                    ap_room["slot"],
+                    "--filter",
+                    ap_room.get("overlay_filter", "mine"),
+                    "--anchor-right",
+                    str(geo_ov["emu"][0] + geo_ov["emu"][2]),
+                    "--anchor-top",
+                    str(geo_ov["emu"][1]),
+                ]
+                if ap_room.get("password"):
+                    ov_cmd.extend(["--password", ap_room["password"]])
+                subprocess.Popen(ov_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
             if POPTRACKER_BIN.is_file():
                 subprocess.run(["pkill", "-fi", "[p]optracker"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

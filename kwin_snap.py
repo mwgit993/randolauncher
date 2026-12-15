@@ -89,7 +89,7 @@ def detect_screen_size() -> tuple[int, int]:
 def compute_geometries(screen_w: int, screen_h: int, layout: str) -> dict:
     """Compute exact (x, y, w, h) rectangles for emulator, tracker, and timer anchor."""
     if layout == "auto":
-        layout = "docked_emu_left" if screen_w >= 1600 else "handheld_tracker_left"
+        layout = "docked_tracker_left" if screen_w >= 1600 else "handheld_tracker_left"
 
     if layout == "docked_emu_left":
         emu_w = round(screen_w * 0.61)
@@ -98,8 +98,8 @@ def compute_geometries(screen_w: int, screen_h: int, layout: str) -> dict:
         trk = (emu_w, 0, trk_w, screen_h)
         fullscreen_emu = False
     elif layout == "docked_tracker_left":
-        trk_w = round(screen_w * 0.39)
-        emu_w = screen_w - trk_w
+        emu_w = round(screen_w * 0.631)
+        trk_w = screen_w - emu_w
         trk = (0, 0, trk_w, screen_h)
         emu = (trk_w, 0, emu_w, screen_h)
         fullscreen_emu = False
@@ -157,6 +157,7 @@ def _build_kwin_js(layout: str, cover_taskbar: bool = True) -> str:
     let emuWin = null;
     let trkWin = null;
     let timerWin = null;
+    let apOverlayWin = null;
     let backdropWin = null;
 
     for (let i = 0; i < wins.length; i++) {{
@@ -170,6 +171,10 @@ def _build_kwin_js(layout: str, cover_taskbar: bool = True) -> str:
 
         if (!backdropWin && cap === "snes_rando_backdrop") {{
             backdropWin = w;
+            continue;
+        }}
+        if (!apOverlayWin && (cls.indexOf("snes-rando-ap-overlay") !== -1 || cap === "snes_rando_ap_overlay")) {{
+            apOverlayWin = w;
             continue;
         }}
         if (!timerWin && (cls.indexOf("snes-timer") !== -1 || cap === "snes_rando_timer")) {{
@@ -206,7 +211,7 @@ def _build_kwin_js(layout: str, cover_taskbar: bool = True) -> str:
 
     let layout = {json.dumps(layout)};
     if (layout === "auto") {{
-        layout = (sw >= 1600) ? "docked_emu_left" : "handheld_tracker_left";
+        layout = (sw >= 1600) ? "docked_tracker_left" : "handheld_tracker_left";
     }}
 
     let emuG, trkG, fsEmu = false;
@@ -215,9 +220,10 @@ def _build_kwin_js(layout: str, cover_taskbar: bool = True) -> str:
         emuG = {{ x: ax, y: ay, width: ew, height: sh }};
         trkG = {{ x: ax + ew, y: ay, width: sw - ew, height: sh }};
     }} else if (layout === "docked_tracker_left") {{
-        const tw = Math.round(sw * 0.39);
+        const ew = Math.round(sw * 0.631);
+        const tw = sw - ew;
         trkG = {{ x: ax, y: ay, width: tw, height: sh }};
-        emuG = {{ x: ax + tw, y: ay, width: sw - tw, height: sh }};
+        emuG = {{ x: ax + tw, y: ay, width: ew, height: sh }};
     }} else if (layout === "handheld_emu_left") {{
         const ew = Math.min(904, Math.round(sw * 0.70625));
         emuG = {{ x: ax, y: ay, width: ew, height: sh }};
@@ -262,6 +268,18 @@ def _build_kwin_js(layout: str, cover_taskbar: bool = True) -> str:
         trkWin.setMaximize(false, false);
         trkWin.noBorder = {borderless};
         trkWin.keepAbove = false;
+        const minW = (trkWin.minSize && trkWin.minSize.width) ? Math.round(trkWin.minSize.width) : 0;
+        if (!fsEmu && minW > trkG.width && minW < sw - 400) {{
+            if (trkG.x > emuG.x) {{
+                emuG.width = sw - minW;
+                trkG.x = ax + emuG.width;
+                trkG.width = minW;
+            }} else {{
+                trkG.width = minW;
+                emuG.x = ax + minW;
+                emuG.width = sw - minW;
+            }}
+        }}
         trkWin.frameGeometry = trkG;
     }}
 
@@ -275,8 +293,8 @@ def _build_kwin_js(layout: str, cover_taskbar: bool = True) -> str:
     }}
 
     if (timerWin) {{
-        const tw = Math.round(timerWin.frameGeometry.width) || 276;
-        const th = Math.round(timerWin.frameGeometry.height) || 58;
+        const tw = Math.round(timerWin.frameGeometry.width) || 296;
+        const th = Math.round(timerWin.frameGeometry.height) || 64;
         timerWin.minimized = false;
         timerWin.noBorder = true;
         timerWin.keepAbove = true;
@@ -289,6 +307,23 @@ def _build_kwin_js(layout: str, cover_taskbar: bool = True) -> str:
             height: th
         }};
         workspace.raiseWindow(timerWin);
+    }}
+
+    if (apOverlayWin) {{
+        const ow = Math.round(apOverlayWin.frameGeometry.width) || 390;
+        const oh = Math.round(apOverlayWin.frameGeometry.height) || 340;
+        apOverlayWin.minimized = false;
+        apOverlayWin.noBorder = true;
+        apOverlayWin.keepAbove = true;
+        apOverlayWin.skipTaskbar = true;
+        apOverlayWin.skipPager = true;
+        apOverlayWin.frameGeometry = {{
+            x: emuG.x + emuG.width - ow - 14,
+            y: emuG.y + 14,
+            width: ow,
+            height: oh
+        }};
+        workspace.raiseWindow(apOverlayWin);
     }}
 }})();
 """
@@ -334,10 +369,10 @@ def install_timer_pin() -> bool:
             if (!w) continue;
             const cls = String(w.resourceClass || "").toLowerCase();
             const cap = String(w.caption || "").toLowerCase();
-            if (cls.indexOf("snes-timer") !== -1 || cap === "snes_rando_timer") {
+            if (cls.indexOf("snes-timer") !== -1 || cap === "snes_rando_timer" ||
+                cls.indexOf("snes-rando-ap-overlay") !== -1 || cap === "snes_rando_ap_overlay") {
                 w.keepAbove = true;
                 workspace.raiseWindow(w);
-                return;
             }
         }
     }

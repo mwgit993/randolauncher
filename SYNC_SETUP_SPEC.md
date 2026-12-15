@@ -1,0 +1,79 @@
+# SNES Randomizer Launcher — Cross-Device ROM & Save Sync Setup (Syncthing)
+
+> **How to use this file on your Steam Deck or Windows PC:**
+> Tell Antigravity on that device:
+> *"Pull the latest changes in my `snes-randomizer-launcher` repo, read `SYNC_SETUP_SPEC.md`, and set up Syncthing + ROM/Save sync to pair with my Bazzite PC."*
+
+---
+
+## 1. Architecture (Zero-Clunk Single Folder)
+Instead of syncing 6 scattered folders in Syncthing, **all devices sync ONE single folder** with Syncthing folder ID **`snes-rando-sync`** (Label: **`SNES Rando Sync`**):
+
+```text
+SNES Rando Sync/
+├── ROMs/
+│   ├── A Link to the Past/   (.sfc / .smc)
+│   ├── Soul Blazer/
+│   ├── Mega Man X/
+│   ├── Super Mario World/
+│   ├── Illusion of Gaia/
+│   └── Base ROMs/            (optional base JP v1.0 ROMs)
+├── Saves/                    (.srm saves matching your SNES rando ROMs)
+├── Launcher Data/            (smart-merged runs.json, timer-state.json, ap-rooms.json)
+└── PopTracker Packs/         (shared .zip tracker packs)
+```
+
+`rando_sync.py` (included in this repo) bridges that single folder with each machine's local emulator saves, ROM folders, PopTracker packs, and launcher JSON files:
+- **Newest-wins** by file mtime (2s tolerance, timestamps preserved via `shutil.copy2`)
+- **Automatic `.bak` backups** in `<SyncDir>/.backups/` before overwriting any older `.srm` save
+- **Smart JSON union/newest merge** for `runs.json`, `timer-state.json`, and `ap-rooms.json`
+- **Auto-syncs** on Launcher open and when a game session closes (plus manual **Sync Now** in the Launcher's **Sync** dialog)
+
+---
+
+## 2. Primary Hub Device (Already Configured on Bazzite PC)
+- **Device Name:** Bazzite PC
+- **Syncthing Device ID:** `5GKNAJ5-GY7BAPR-XQBTF7H-IDZCEJ4-ORXMPK5-KAUEF4Z-XRNTPQX-LUZMGQG`
+- **Syncthing Folder ID:** `snes-rando-sync`
+- **Syncthing Folder Label:** `SNES Rando Sync`
+- **Bazzite Local Path:** `~/Games/SNES Rando Sync`
+
+---
+
+## 3. Setup Instructions for Steam Deck (SteamOS / KDE Plasma 6)
+1. **Pull latest repo updates** into `~/Games/SNES Randomizers` (brings in `rando_sync.py`, `ap-overlay.py`, updated `snes-rando-launcher.py`, `snes-timer.py`, and `kwin_snap.py`).
+2. **Install `websockets`** into the launcher's `.venv` (`pip install websockets`) so `ap-overlay.py` works too.
+3. **Install & enable Syncthing** (via `syncthing` binary, `brew`, or Flatpak `me.kozec.syncthingtk` / user systemd service `syncthing.service` running `syncthing serve --no-browser --no-restart`).
+4. **Create & register the single folder** `~/Games/SNES Rando Sync` with exact folder ID `snes-rando-sync` and label `SNES Rando Sync`:
+   ```bash
+   mkdir -p ~/Games/"SNES Rando Sync"
+   syncthing cli config folders add --id "snes-rando-sync" --label "SNES Rando Sync" --path "$HOME/Games/SNES Rando Sync"
+   ```
+5. **Pair with the Bazzite PC:**
+   ```bash
+   syncthing cli config devices add --device-id "5GKNAJ5-GY7BAPR-XQBTF7H-IDZCEJ4-ORXMPK5-KAUEF4Z-XRNTPQX-LUZMGQG" --name "Bazzite PC"
+   syncthing cli config folders snes-rando-sync devices add --device-id "5GKNAJ5-GY7BAPR-XQBTF7H-IDZCEJ4-ORXMPK5-KAUEF4Z-XRNTPQX-LUZMGQG"
+   ```
+6. **Print this Steam Deck's Device ID** (`syncthing cli show system`) so the user can accept the connection on Bazzite (or in Syncthing Web UI at `http://127.0.0.1:8384` -> Accept Bazzite/Deck prompt).
+7. **Run initial sync:** `python3 ~/Games/"SNES Randomizers"/rando_sync.py` and verify it completes cleanly.
+
+---
+
+## 4. Setup Instructions for Windows PC
+1. **Pull latest repo updates** into `C:\Users\<User>\Documents\SNES Randomizers` (brings in `rando_sync.py` and `ap-overlay.py`).
+2. **Install Syncthing for Windows** (`winget install Syncthing.Syncthing` or SyncTrayzor) and configure it to start automatically on login (silent background service).
+3. **Create & register the single folder** `C:\Users\<User>\Documents\SNES Rando Sync` with exact folder ID `snes-rando-sync` and label `SNES Rando Sync`.
+4. **Pair with the Bazzite PC** using Device ID:
+   `5GKNAJ5-GY7BAPR-XQBTF7H-IDZCEJ4-ORXMPK5-KAUEF4Z-XRNTPQX-LUZMGQG`
+   and share folder `snes-rando-sync` with it.
+5. **Verify `rando_sync.py` on Windows:**
+   - `rando_sync.py` automatically detects Windows `Documents\SNES Rando Sync` and Snes9x-nwa's `Saves` directory (`snes9x-*/Saves`).
+   - Optionally wire a `Sync` button / auto-sync call (`python rando_sync.py`) into `SNES-Rando-Launcher.ps1` on open and on Close All.
+6. **Print the Windows PC's Device ID** so the user can accept the pairing on Bazzite (`http://127.0.0.1:8384`).
+
+---
+
+## 5. Also Included in This Update (Bonus)
+- **`ap-overlay.py`:** Live click-through transparent Archipelago item & hint toast overlay integrated into the launcher's **Archipelago** dialog (with **Preview Toasts** button and filter options).
+- **Global KDE Plasma 6 timer hotkeys (`F6` / `F7` / `F8`)** via `org.kde.kglobalaccel` D-Bus in `snes-timer.py` + HiDPI crisp font rendering.
+- **PopTracker ALttP `user-override`** notes: right-justified horizontal Items + stacked full-size Light World / Dark World maps with Settings in its own tab.

@@ -10,7 +10,17 @@
 launcher-prefs.json
 runs.json
 ap-rooms.json
+timer-state.json
 .msu-active.json
+.taskbar-restore
+alttpr-presets-deck.json
+retroarch-rando.cfg
+launch.sh
+*.desktop
+__pycache__/
+.venv/
+bin/
+tools/
 
 # Emulator & ROM folders
 snes9x-*/
