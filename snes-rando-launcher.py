@@ -764,10 +764,42 @@ class HistoryDialog(QDialog):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self.setWindowTitle("Run History & PB Tracker")
-        self.resize(680, 440)
+        self.resize(700, 480)
         self.runs = load_json_file(RUNS_PATH, [])
+        self.in_progress = load_json_file(STATE_PATH, {})
+        if not isinstance(self.in_progress, dict):
+            self.in_progress = {}
 
         lay = QVBoxLayout(self)
+        lay.setSpacing(10)
+
+        # In-Progress Timers section (synced across devices via timer-state.json)
+        if self.in_progress:
+            ip_card = QFrame()
+            ip_card.setStyleSheet(
+                "QFrame { background-color: #161B26; border: 1px solid #3B3363; border-radius: 8px; }"
+            )
+            ip_lay = QVBoxLayout(ip_card)
+            ip_lay.setContentsMargins(12, 8, 12, 8)
+            ip_lay.setSpacing(4)
+            ip_hdr = QLabel("IN-PROGRESS TIMERS  (synced across devices)")
+            ip_hdr.setStyleSheet("color: #FBBF24; font-size: 10.5px; font-weight: 700; letter-spacing: 0.5px; border: none;")
+            ip_lay.addWidget(ip_hdr)
+            for seed, info in sorted(
+                self.in_progress.items(),
+                key=lambda kv: str(kv[1].get("updated", "")) if isinstance(kv[1], dict) else "",
+                reverse=True,
+            ):
+                if not isinstance(info, dict):
+                    continue
+                t_str = info.get("formatted") or f"{int(info.get('seconds', 0)) // 60:02d}:{int(info.get('seconds', 0)) % 60:02d}"
+                g_str = info.get("game", "SNES")
+                u_str = info.get("updated", "")
+                row_lbl = QLabel(f"<b>{t_str}</b>  ·  [{g_str}]  {seed}  <span style='color:#8895B0;'>(saved {u_str})</span>")
+                row_lbl.setStyleSheet("color: #EAECEF; font-size: 12px; border: none;")
+                ip_lay.addWidget(row_lbl)
+            lay.addWidget(ip_card)
+
         top = QHBoxLayout()
         top.addWidget(QLabel("Filter Game:"))
         self.game_combo = QComboBox()
@@ -1135,19 +1167,20 @@ class SyncDialog(QDialog):
 
 
 class SettingsDialog(QDialog):
-    """Setup & preferences dialog (Emulator, Layout, Split Barrier, Timer/SNI/Borderless toggles)."""
+    """Setup & preferences dialog (Emulator, Layout, Split Barrier, Sync, Timer/SNI/Borderless toggles)."""
 
-    def __init__(self, prefs: dict, on_edit_split, parent=None) -> None:
+    def __init__(self, prefs: dict, on_edit_split, on_open_sync, parent=None) -> None:
         super().__init__(parent)
         self.setWindowTitle("Launcher Settings")
-        self.setMinimumWidth(520)
+        self.setMinimumWidth(540)
         self.prefs = prefs
         self.on_edit_split = on_edit_split
+        self.on_open_sync = on_open_sync
 
         lay = QVBoxLayout(self)
         lay.setSpacing(12)
 
-        info = QLabel("Configure your emulator, screen layout, and auto-tracking once—they stay saved for every launch.")
+        info = QLabel("Configure your emulator, screen layout, sync, and auto-tracking once—they stay saved for every launch.")
         info.setWordWrap(True)
         info.setStyleSheet("color: #9AA7C2; font-size: 12px;")
         lay.addWidget(info)
@@ -1182,6 +1215,17 @@ class SettingsDialog(QDialog):
         split_row.addWidget(btn_split)
         form.addRow("Screen Split:", split_row)
 
+        sync_row = QHBoxLayout()
+        st = get_syncthing_status()
+        sync_txt = f"Syncthing active · {st['peers']} peer(s)" if st["running"] else "Configure folder / Syncthing"
+        lbl_sync = QLabel(sync_txt)
+        lbl_sync.setStyleSheet(f"color: {'#4ADE80' if st['running'] else '#9AA7C2'}; font-weight: 600;")
+        btn_sync = QPushButton("ROM && Save Sync...")
+        btn_sync.clicked.connect(self._launch_sync)
+        sync_row.addWidget(lbl_sync, 1)
+        sync_row.addWidget(btn_sync)
+        form.addRow("Cross-Device Sync:", sync_row)
+
         lay.addLayout(form)
 
         self.chk_timer = QCheckBox("Launch transparent floating timer (Tap/F6 Start·Pause · F7 Reset · F8 Save)")
@@ -1208,6 +1252,9 @@ class SettingsDialog(QDialog):
     def _launch_split_editor(self) -> None:
         self.accept()
         self.on_edit_split()
+
+    def _launch_sync(self) -> None:
+        self.on_open_sync()
 
     def _save(self) -> None:
         self.prefs["emulator"] = self.emu_combo.currentData() or "retroarch_bsnes_mercury"
@@ -1259,8 +1306,8 @@ class SNESRandomizerLauncher(QWidget):
         self.setWindowTitle("SNES Randomizer Launcher")
         if ICON_PATH.is_file():
             self.setWindowIcon(QIcon(str(ICON_PATH)))
-        self.setMinimumSize(680, 420)
-        self.resize(740, 445)
+        self.setMinimumSize(720, 385)
+        self.resize(760, 405)
 
         self._build_ui()
         self._restore_prefs()
@@ -1277,10 +1324,12 @@ class SNESRandomizerLauncher(QWidget):
         root.setContentsMargins(16, 14, 16, 14)
         root.setSpacing(12)
 
-        # Header
+        # Header (only Roll Seed, Archipelago, History — plenty of room so title never clips!)
         hdr = QHBoxLayout()
+        hdr.setSpacing(8)
         if ICON_PATH.is_file():
             ico_lbl = QLabel()
+            ico_lbl.setFixedSize(36, 36)
             ico_lbl.setPixmap(QIcon(str(ICON_PATH)).pixmap(36, 36))
             hdr.addWidget(ico_lbl)
 
@@ -1288,8 +1337,9 @@ class SNESRandomizerLauncher(QWidget):
         title_col.setSpacing(1)
         t_lbl = QLabel("SNES Randomizer Launcher")
         t_lbl.setObjectName("Title")
+        t_lbl.setMinimumWidth(260)
         mode_tag = "Docked" if self.screen_w >= 1600 else "Steam Deck Handheld"
-        self.subtitle_lbl = QLabel(f"{mode_tag} · {self.screen_w}×{self.screen_h} · {len(self.packs)} PopTracker pack variants")
+        self.subtitle_lbl = QLabel(f"{mode_tag} · {self.screen_w}×{self.screen_h}")
         self.subtitle_lbl.setObjectName("Subtitle")
         title_col.addWidget(t_lbl)
         title_col.addWidget(self.subtitle_lbl)
@@ -1304,28 +1354,21 @@ class SNESRandomizerLauncher(QWidget):
         btn_hist = QPushButton("History")
         btn_hist.setObjectName("HeaderBtn")
         btn_hist.clicked.connect(self._open_history)
-        btn_sync = QPushButton("Sync")
-        btn_sync.setObjectName("HeaderBtn")
-        btn_sync.clicked.connect(self._open_sync)
-        btn_settings = QPushButton("Settings")
-        btn_settings.setObjectName("HeaderBtn")
-        btn_settings.clicked.connect(self._open_settings)
         hdr.addWidget(btn_roll)
         hdr.addWidget(btn_ap)
         hdr.addWidget(btn_hist)
-        hdr.addWidget(btn_sync)
-        hdr.addWidget(btn_settings)
         root.addLayout(hdr)
 
-        # Main Card (clean, focused on playing!)
+        # Main Card (clean, compact, zero wasted vertical space)
         card = QFrame()
         card.setObjectName("Card")
         c_lay = QVBoxLayout(card)
         c_lay.setContentsMargins(16, 14, 16, 14)
         c_lay.setSpacing(12)
 
-        # Selected Game Banner (small crisp icon + title + Change Game)
+        # Selected Game Banner (compact fixed height, rich meta subtitle, no empty void)
         game_bar = QFrame()
+        game_bar.setFixedHeight(66)
         game_bar.setStyleSheet(
             "QFrame { background-color: #10141E; border: 1px solid #2B354B; border-radius: 10px; }"
         )
@@ -1334,19 +1377,19 @@ class SNESRandomizerLauncher(QWidget):
         gb_lay.setSpacing(12)
 
         self.game_icon_lbl = QLabel()
-        self.game_icon_lbl.setFixedSize(44, 44)
+        self.game_icon_lbl.setFixedSize(48, 48)
         self.game_icon_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.game_icon_lbl.setStyleSheet("border: none; background: #0B0E16; border-radius: 6px;")
         gb_lay.addWidget(self.game_icon_lbl)
 
         g_text = QVBoxLayout()
-        g_text.setSpacing(1)
-        g_kicker = QLabel("SELECTED GAME")
-        g_kicker.setStyleSheet("color: #8895B0; font-size: 10px; font-weight: 700; letter-spacing: 0.6px; border: none;")
+        g_text.setSpacing(2)
         self.game_title_lbl = QLabel(self.selected_game)
         self.game_title_lbl.setStyleSheet("color: #F4F6FB; font-size: 15px; font-weight: 700; border: none;")
-        g_text.addWidget(g_kicker)
+        self.game_meta_lbl = QLabel("")
+        self.game_meta_lbl.setStyleSheet("color: #8895B0; font-size: 11.5px; border: none;")
         g_text.addWidget(self.game_title_lbl)
+        g_text.addWidget(self.game_meta_lbl)
         gb_lay.addLayout(g_text, 1)
 
         btn_change_game = QPushButton("Change Game...")
@@ -1399,26 +1442,25 @@ class SNESRandomizerLauncher(QWidget):
         form.addRow(self.msu_label, msu_col)
 
         c_lay.addLayout(form)
-        root.addWidget(card, 1)
+        root.addWidget(card)
+        root.addStretch(1)
 
-        # Bottom Action Bar
+        # Bottom Action Bar: Close (closes all apps + launcher) | Settings | Launch
         bot = QHBoxLayout()
-        btn_close_all = QPushButton("Close All")
-        btn_close_all.setObjectName("Danger")
-        btn_close_all.clicked.connect(self._on_close_all)
-        bot.addWidget(btn_close_all)
-
-        btn_edit_split = QPushButton("Edit Split")
-        btn_edit_split.clicked.connect(self._open_split_editor)
-        bot.addWidget(btn_edit_split)
+        bot.setSpacing(8)
+        btn_close = QPushButton("Close")
+        btn_close.setObjectName("Danger")
+        btn_close.setToolTip("Close Emulator, PopTracker, SNI, Overlay, Timer, and Launcher")
+        btn_close.clicked.connect(self._on_close_all)
+        bot.addWidget(btn_close)
 
         bot.addStretch(1)
 
-        btn_cancel = QPushButton("Cancel")
-        btn_cancel.clicked.connect(self.close)
-        bot.addWidget(btn_cancel)
+        btn_settings = QPushButton("Settings")
+        btn_settings.clicked.connect(self._open_settings)
+        bot.addWidget(btn_settings)
 
-        btn_launch = QPushButton("Launch && Snap")
+        btn_launch = QPushButton("Launch")
         btn_launch.setObjectName("Primary")
         btn_launch.clicked.connect(self._on_launch)
         bot.addWidget(btn_launch)
@@ -1477,6 +1519,14 @@ class SNESRandomizerLauncher(QWidget):
             )
 
         self._rebuild_pack_combo()
+        self._update_game_meta()
+
+    def _update_game_meta(self) -> None:
+        rom_cnt = len(self.roms)
+        pk_cnt = len(self.filtered_packs)
+        rom_word = "ROM" if rom_cnt == 1 else "ROMs"
+        pk_word = "tracker variant" if pk_cnt == 1 else "tracker variants"
+        self.game_meta_lbl.setText(f"{rom_cnt} {rom_word} ready  ·  {pk_cnt} {pk_word}")
 
     def _rebuild_pack_combo(self) -> None:
         self.filtered_packs = filter_packs_for_game(self.selected_game, self.packs)
@@ -1519,6 +1569,7 @@ class SNESRandomizerLauncher(QWidget):
         else:
             self.rom_combo.addItem("(No .sfc/.smc ROMs found — click Browse... or Roll Seed)", "")
         self.rom_combo.blockSignals(False)
+        self._update_game_meta()
         self._on_rom_changed()
 
     def _select_game(self, game_name: str) -> None:
@@ -1575,7 +1626,12 @@ class SNESRandomizerLauncher(QWidget):
         HistoryDialog(self).exec()
 
     def _open_settings(self) -> None:
-        dlg = SettingsDialog(self.prefs, on_edit_split=self._open_split_editor, parent=self)
+        dlg = SettingsDialog(
+            self.prefs,
+            on_edit_split=self._open_split_editor,
+            on_open_sync=self._open_sync,
+            parent=self,
+        )
         dlg.exec()
 
     def _open_split_editor(self) -> None:
@@ -1591,6 +1647,7 @@ class SNESRandomizerLauncher(QWidget):
         def _reload_packs() -> list[dict]:
             self.packs = discover_poptracker_packs()
             self._rebuild_pack_combo()
+            self._update_game_meta()
             return self.packs
 
         dlg = GameCatalogDialog(
@@ -1625,7 +1682,7 @@ class SNESRandomizerLauncher(QWidget):
 
     def _on_close_all(self) -> None:
         close_all_apps()
-        QMessageBox.information(self, "Closed", "Closed Emulator, PopTracker, SNI, Archipelago, and Timer.")
+        self.close()
 
     def _on_launch(self) -> None:
         rom_str = self.rom_combo.currentData()
