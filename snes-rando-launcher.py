@@ -24,8 +24,8 @@ import time
 import zipfile
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QIcon, QPalette
+from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QIcon, QPalette
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -40,6 +40,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QPushButton,
+    QSpinBox,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -50,6 +51,14 @@ from emulator_settings import TabbedSettingsDialog, write_retroarch_rando_cfg
 from game_catalog import GameCatalogDialog, SNES_CATALOG, boxart_cache_path, make_fallback_boxart
 from kwin_snap import compute_geometries, detect_screen_size
 from rando_sync import DEFAULT_SYNC_DIR, get_syncthing_status, run_sync
+from seed_roller import (
+    can_roll_game,
+    detect_default_base_rom,
+    get_roller_spec,
+    load_roller_prefs,
+    roll_game_seed,
+    save_roller_prefs,
+)
 
 APP_DIR = Path(__file__).resolve().parent
 BIN_DIR = APP_DIR / "bin"
@@ -255,6 +264,21 @@ QPushButton#HeaderBtn:hover {
     background-color: #262F45;
     border-color: #8B7CF6;
     color: #FFFFFF;
+}
+QPushButton#HeaderBtn:disabled {
+    background-color: #131722;
+    color: #556078;
+    border: 1px solid #202738;
+}
+QSpinBox {
+    background-color: #10141E;
+    color: #EAECEF;
+    border: 1px solid #2D364D;
+    border-radius: 7px;
+    padding: 5px 10px;
+}
+QSpinBox:focus {
+    border-color: #8B7CF6;
 }
 QCheckBox {
     spacing: 9px;
@@ -673,81 +697,157 @@ class RollWorker(QObject):
     finished = Signal(dict)
     failed = Signal(str)
 
-    def __init__(self, preset_key: str, sprite: str) -> None:
+    def __init__(
+        self,
+        game_id: str,
+        base_roms: dict[str, str],
+        settings_values: dict,
+        output_dir: Path,
+        file_tag: str = "",
+    ) -> None:
         super().__init__()
-        self.preset_key = preset_key
-        self.sprite = sprite
+        self.game_id = game_id
+        self.base_roms = base_roms
+        self.settings_values = settings_values
+        self.output_dir = output_dir
+        self.file_tag = file_tag
 
     def run(self) -> None:
         try:
-            cmd = [
-                sys.executable,
-                str(ROLLER_PATH),
-                "--config",
-                str(PRESETS_DECK_PATH),
-                "--preset",
-                self.preset_key,
-            ]
-            if self.sprite:
-                cmd.extend(["--sprite", self.sprite])
-            res = subprocess.run(cmd, capture_output=True, text=True, timeout=90)
-            if res.returncode != 0:
-                err = res.stderr.strip() or res.stdout.strip() or "Seed roll failed."
-                try:
-                    err = json.loads(err).get("error", err)
-                except Exception:
-                    pass
-                self.failed.emit(err)
-                return
-            data = json.loads(res.stdout.strip().splitlines()[-1])
+            data = roll_game_seed(
+                game_id=self.game_id,
+                base_roms=self.base_roms,
+                settings_values=self.settings_values,
+                output_dir=self.output_dir,
+                file_tag=self.file_tag,
+            )
             self.finished.emit(data)
         except Exception as exc:
             self.failed.emit(str(exc))
 
 
 class RollSeedDialog(QDialog):
-    def __init__(self, parent=None) -> None:
+    def __init__(
+        self,
+        game_id: str,
+        game_title: str,
+        web_url: str = "",
+        web_label: str = "",
+        parent=None,
+    ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Roll ALTTPR Seed")
-        self.setMinimumWidth(520)
+        spec = get_roller_spec(game_id)
+        if spec is None:
+            raise ValueError(f"No seed roller spec for {game_id}")
+        self.spec = spec
+        self.game_id = game_id
+        self.game_title = game_title or spec.title
+        self.web_url = web_url
+        self.web_label = web_label or "Open Website"
         self.rolled_rom: str | None = None
-        self.cfg = ensure_deck_presets()
+        self.roller_prefs = load_roller_prefs()
+        self.alttp_cfg = ensure_deck_presets() if game_id == "alttp" else {}
+
+        self.setWindowTitle(f"Roll {self.spec.title} Seed")
+        self.setMinimumWidth(560)
 
         lay = QVBoxLayout(self)
         lay.setSpacing(10)
 
+        sub = QLabel(self.spec.subtitle)
+        sub.setObjectName("Subtitle")
+        sub.setWordWrap(True)
+        lay.addWidget(sub)
+
         form = QFormLayout()
         form.setSpacing(8)
+        form.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 
-        # Base ROM selector
-        rom_row = QHBoxLayout()
-        self.base_rom_edit = QLineEdit(self.cfg.get("base_rom", ""))
-        self.base_rom_edit.setPlaceholderText("Path to Zelda no Densetsu: Kamigami no Triforce (JP v1.0).sfc")
-        btn_browse = QPushButton("Browse...")
-        btn_browse.clicked.connect(self._browse_base_rom)
-        rom_row.addWidget(self.base_rom_edit, 1)
-        rom_row.addWidget(btn_browse)
-        form.addRow("Base JP v1.0 ROM:", rom_row)
+        # Base ROM selector(s)
+        self.rom_edits: dict[str, QLineEdit] = {}
+        for req in self.spec.rom_requirements:
+            rom_row = QHBoxLayout()
+            default_rom = detect_default_base_rom(req, self.roller_prefs)
+            edit = QLineEdit(default_rom)
+            edit.setPlaceholderText(req.placeholder)
+            btn_browse = QPushButton("Browse...")
+            btn_browse.clicked.connect(lambda _=False, r=req, e=edit: self._browse_base_rom(r, e))
+            rom_row.addWidget(edit, 1)
+            rom_row.addWidget(btn_browse)
+            form.addRow(req.label, rom_row)
+            self.rom_edits[req.key] = edit
 
-        # Preset selector
-        self.preset_combo = QComboBox()
+        # For ALTTPR, include a quick Preset picker that populates the game-specific fields below
+        self.preset_combo: QComboBox | None = None
         self.preset_keys: list[str] = []
-        for k, v in self.cfg.get("presets", {}).items():
-            self.preset_keys.append(k)
-            self.preset_combo.addItem(v.get("label", k))
-        form.addRow("Preset:", self.preset_combo)
+        if self.game_id == "alttp":
+            self.preset_combo = QComboBox()
+            for k, v in self.alttp_cfg.get("presets", {}).items():
+                self.preset_keys.append(k)
+                self.preset_combo.addItem(v.get("label", k))
+            self.preset_combo.addItem("Custom Settings")
+            self.preset_combo.currentIndexChanged.connect(self._on_alttp_preset_changed)
+            form.addRow("Preset:", self.preset_combo)
 
-        # Sprite
-        self.sprite_edit = QLineEdit(self.cfg.get("default_sprite", "Celes"))
-        form.addRow("Sprite:", self.sprite_edit)
+        # Game-specific setting controls
+        saved_vals = self.roller_prefs.get("game_settings", {}).get(self.game_id, {})
+        self.field_widgets: dict[str, QWidget] = {}
+        for fld in self.spec.fields:
+            val = saved_vals.get(fld.key, fld.default)
+            if self.game_id == "alttp" and fld.key == "sprite" and fld.key not in saved_vals:
+                val = self.alttp_cfg.get("default_sprite", fld.default)
+            if fld.kind == "choice":
+                cb = QComboBox()
+                for opt_val, opt_lbl in fld.choices:
+                    cb.addItem(opt_lbl, opt_val)
+                idx = cb.findData(str(val))
+                if idx >= 0:
+                    cb.setCurrentIndex(idx)
+                if fld.tooltip:
+                    cb.setToolTip(fld.tooltip)
+                form.addRow(fld.label, cb)
+                self.field_widgets[fld.key] = cb
+            elif fld.kind == "int":
+                sb = QSpinBox()
+                sb.setRange(fld.min_val, fld.max_val)
+                try:
+                    sb.setValue(int(val))
+                except (TypeError, ValueError):
+                    sb.setValue(int(fld.default))
+                if fld.tooltip:
+                    sb.setToolTip(fld.tooltip)
+                form.addRow(fld.label, sb)
+                self.field_widgets[fld.key] = sb
+            elif fld.kind == "bool":
+                chk = QCheckBox(fld.label)
+                chk.setChecked(bool(val))
+                if fld.tooltip:
+                    chk.setToolTip(fld.tooltip)
+                form.addRow("", chk)
+                self.field_widgets[fld.key] = chk
+            else:
+                le = QLineEdit(str(val if val is not None else fld.default))
+                if fld.tooltip:
+                    le.setToolTip(fld.tooltip)
+                form.addRow(fld.label, le)
+                self.field_widgets[fld.key] = le
+
+        if self.game_id == "alttp" and self.preset_combo is not None and not saved_vals and self.preset_keys:
+            self._on_alttp_preset_changed(0)
 
         lay.addLayout(form)
 
-        self.status_lbl = QLabel("Quickswap ON · MSU-1 Resume ON · Saves into ~/Games/SNES Randomizers/A Link to the Past/")
+        self.status_lbl = QLabel(f"Saves into ~/Games/SNES Randomizers/{self.game_title}/")
         self.status_lbl.setObjectName("Subtitle")
+        self.status_lbl.setWordWrap(True)
         lay.addWidget(self.status_lbl)
 
         btns = QHBoxLayout()
+        if self.web_url:
+            btn_web = QPushButton(f"{self.web_label} ↗")
+            btn_web.setToolTip(self.web_url)
+            btn_web.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(self.web_url)))
+            btns.addWidget(btn_web)
         btns.addStretch(1)
         self.btn_cancel = QPushButton("Cancel")
         self.btn_cancel.clicked.connect(self.reject)
@@ -758,42 +858,115 @@ class RollSeedDialog(QDialog):
         btns.addWidget(self.btn_roll)
         lay.addLayout(btns)
 
-    def _browse_base_rom(self) -> None:
+    def _on_alttp_preset_changed(self, idx: int) -> None:
+        if not (0 <= idx < len(self.preset_keys)):
+            return
+        preset = self.alttp_cfg.get("presets", {}).get(self.preset_keys[idx], {})
+        if not preset:
+            return
+        for key in ("mode", "goal", "dungeon_items", "weapons"):
+            w = self.field_widgets.get(key)
+            if isinstance(w, QComboBox) and key in preset:
+                ci = w.findData(str(preset[key]))
+                if ci >= 0:
+                    w.setCurrentIndex(ci)
+        for key in ("tower_open", "ganon_open"):
+            w = self.field_widgets.get(key)
+            if isinstance(w, QSpinBox) and key in preset:
+                try:
+                    w.setValue(int(preset[key]))
+                except (TypeError, ValueError):
+                    pass
+        w_boots = self.field_widgets.get("starting_boots")
+        if isinstance(w_boots, QCheckBox) and "starting_boots" in preset:
+            w_boots.setChecked(bool(preset["starting_boots"]))
+
+    def _browse_base_rom(self, req, edit: QLineEdit) -> None:
+        start_dir = str(Path(edit.text().strip()).parent) if edit.text().strip() else str(Path.home())
         path, _ = QFileDialog.getOpenFileName(
             self,
-            "Select ALttP JP v1.0 Base ROM",
-            str(Path.home()),
+            f"Select {req.label.rstrip(':')}",
+            start_dir,
             "SNES ROMs (*.sfc *.smc);;All Files (*)",
         )
         if path:
-            self.base_rom_edit.setText(path)
+            edit.setText(path)
+
+    def _collect_settings(self) -> dict:
+        out: dict = {}
+        for fld in self.spec.fields:
+            w = self.field_widgets[fld.key]
+            if isinstance(w, QComboBox):
+                out[fld.key] = w.currentData()
+            elif isinstance(w, QSpinBox):
+                out[fld.key] = w.value()
+            elif isinstance(w, QCheckBox):
+                out[fld.key] = w.isChecked()
+            elif isinstance(w, QLineEdit):
+                out[fld.key] = w.text().strip()
+        return out
 
     def _start_roll(self) -> None:
-        base_rom = self.base_rom_edit.text().strip()
-        if not base_rom or not os.path.isfile(base_rom):
-            QMessageBox.warning(self, "Base ROM Required", "Please select your base ALttP JP v1.0 (.sfc/.smc) ROM first.")
-            return
-        self.cfg["base_rom"] = base_rom
-        self.cfg["default_sprite"] = self.sprite_edit.text().strip() or "Celes"
-        self.cfg["output_dir"] = str(APP_DIR / "A Link to the Past")
-        save_json_file(PRESETS_DECK_PATH, self.cfg)
+        base_roms: dict[str, str] = {}
+        for req in self.spec.rom_requirements:
+            rp = self.rom_edits[req.key].text().strip()
+            if not rp or not os.path.isfile(rp):
+                QMessageBox.warning(
+                    self,
+                    "Base ROM Required",
+                    f"Please select a valid {req.label.rstrip(':')} (.sfc/.smc) first.",
+                )
+                return
+            base_roms[req.key] = rp
 
-        preset_key = self.preset_keys[self.preset_combo.currentIndex()]
+        settings_values = self._collect_settings()
+
+        # Persist base ROMs & game settings for next time
+        self.roller_prefs.setdefault("base_roms", {}).update(base_roms)
+        self.roller_prefs.setdefault("game_settings", {})[self.game_id] = settings_values
+        save_roller_prefs(self.roller_prefs)
+
+        file_tag = ""
+        if self.game_id == "alttp":
+            self.alttp_cfg["base_rom"] = base_roms["alttp_jp"]
+            self.alttp_cfg["default_sprite"] = settings_values.get("sprite") or "Celes"
+            self.alttp_cfg["default_quickswap"] = bool(settings_values.get("quickswap", True))
+            self.alttp_cfg["default_msu1_resume"] = bool(settings_values.get("msu1_resume", True))
+            self.alttp_cfg["output_dir"] = str(APP_DIR / self.game_title)
+            save_json_file(PRESETS_DECK_PATH, self.alttp_cfg)
+            if self.preset_combo is not None and 0 <= self.preset_combo.currentIndex() < len(self.preset_keys):
+                pk = self.preset_keys[self.preset_combo.currentIndex()]
+                file_tag = self.alttp_cfg.get("presets", {}).get(pk, {}).get("file_tag", "")
+
         self.btn_roll.setEnabled(False)
-        self.status_lbl.setText("Rolling seed on alttpr.com and patching ROM... (10-20s)")
+        if self.spec.backend == "alttpr":
+            self.status_lbl.setText("Rolling seed on alttpr.com and patching ROM... (10-20s)")
+        elif self.spec.backend == "varia":
+            self.status_lbl.setText("Rolling seed on VARIA Randomizer and applying IPS patch... (5-15s)")
+        else:
+            self.status_lbl.setText(f"Generating solo {self.spec.title} seed via Archipelago and patching ROM...")
 
-        self.worker = RollWorker(preset_key, self.cfg["default_sprite"])
+        self.worker = RollWorker(
+            game_id=self.game_id,
+            base_roms=base_roms,
+            settings_values=settings_values,
+            output_dir=APP_DIR / self.game_title,
+            file_tag=file_tag,
+        )
         self.worker.finished.connect(self._on_done)
         self.worker.failed.connect(self._on_err)
         threading.Thread(target=self.worker.run, daemon=True).start()
 
     def _on_done(self, data: dict) -> None:
         self.rolled_rom = data.get("rom_path")
-        QMessageBox.information(
-            self,
-            "Seed Rolled!",
-            f"Saved: {data.get('filename')}\nHash: {data.get('hash')}\nSprite: {data.get('sprite')}\nPermalink: {data.get('url')}",
-        )
+        lines = [f"Saved: {data.get('filename')}"]
+        if data.get("hash"):
+            lines.append(f"Seed / Hash: {data.get('hash')}")
+        if data.get("summary"):
+            lines.append(data["summary"])
+        if data.get("url"):
+            lines.append(f"Permalink: {data.get('url')}")
+        QMessageBox.information(self, "Seed Rolled!", "\n".join(lines))
         self.accept()
 
     def _on_err(self, msg: str) -> None:
@@ -1380,16 +1553,16 @@ class SNESRandomizerLauncher(QWidget):
         t_lbl.setMinimumWidth(260)
         hdr.addWidget(t_lbl, 1)
 
-        btn_roll = QPushButton("Roll Seed")
-        btn_roll.setObjectName("HeaderBtn")
-        btn_roll.clicked.connect(self._open_roll_seed)
+        self.btn_roll = QPushButton("Roll Seed")
+        self.btn_roll.setObjectName("HeaderBtn")
+        self.btn_roll.clicked.connect(self._open_roll_seed)
         btn_ap = QPushButton("Archipelago")
         btn_ap.setObjectName("HeaderBtn")
         btn_ap.clicked.connect(self._open_archipelago)
         btn_hist = QPushButton("History")
         btn_hist.setObjectName("HeaderBtn")
         btn_hist.clicked.connect(self._open_history)
-        hdr.addWidget(btn_roll)
+        hdr.addWidget(self.btn_roll)
         hdr.addWidget(btn_ap)
         hdr.addWidget(btn_hist)
         root.addLayout(hdr)
@@ -1532,6 +1705,17 @@ class SNESRandomizerLauncher(QWidget):
         if pix is not None:
             self.game_icon_lbl.setPixmap(pix)
 
+        # Enable Roll Seed if game has a built-in roller or a web randomizer; grey out only if neither exists
+        can_roll = bool(entry and can_roll_game(entry.id))
+        has_web = bool(entry and entry.web_url)
+        self.btn_roll.setEnabled(can_roll or has_web)
+        if can_roll:
+            self.btn_roll.setToolTip(f"Roll a new {self.selected_game} seed with game-specific settings")
+        elif has_web:
+            self.btn_roll.setToolTip(f"Open {self.selected_game} web randomizer ({entry.web_url})")
+        else:
+            self.btn_roll.setToolTip(f"Seed rolling is not available for {self.selected_game}")
+
         # Grey out MSU-1 selector when the selected game doesn't support MSU-1
         supports_msu = bool(entry.supports_msu1) if entry else True
         self.msu_combo.setEnabled(supports_msu)
@@ -1652,10 +1836,32 @@ class SNESRandomizerLauncher(QWidget):
             self._on_rom_changed()
 
     def _open_roll_seed(self) -> None:
-        dlg = RollSeedDialog(self)
-        if dlg.exec() == QDialog.DialogCode.Accepted and dlg.rolled_rom:
-            self._select_game("A Link to the Past")
-            self._refresh_roms(select_path=dlg.rolled_rom)
+        entry = self._find_catalog_entry(self.selected_game)
+        if not entry:
+            return
+        if can_roll_game(entry.id):
+            dlg = RollSeedDialog(
+                entry.id,
+                entry.title,
+                web_url=entry.web_url,
+                web_label=entry.web_label,
+                parent=self,
+            )
+            if dlg.exec() == QDialog.DialogCode.Accepted and dlg.rolled_rom:
+                self._select_game(entry.title)
+                self._refresh_roms(select_path=dlg.rolled_rom)
+        elif entry.web_url:
+            box = QMessageBox(self)
+            box.setWindowTitle(f"Roll {entry.title} Seed")
+            box.setText(
+                f"Built-in seed rolling isn't available for {entry.title}.\n\n"
+                f"Would you like to open its web randomizer instead?\n\n{entry.web_url}"
+            )
+            b_web = box.addButton(f"{entry.web_label} ↗", QMessageBox.ButtonRole.AcceptRole)
+            box.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
+            box.exec()
+            if box.clickedButton() == b_web:
+                QDesktopServices.openUrl(QUrl(entry.web_url))
 
     def _open_history(self) -> None:
         HistoryDialog(self).exec()

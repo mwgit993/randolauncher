@@ -3,9 +3,11 @@
 
 import json
 import os
+import re
 import subprocess
 import urllib.parse
 import urllib.request
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -23,6 +25,8 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+
+from seed_roller import can_roll_game
 
 APP_DIR = Path(__file__).resolve().parent
 BOXART_DIR = APP_DIR / "assets" / "boxart"
@@ -91,8 +95,7 @@ SNES_CATALOG: list[SnesRandoGame] = [
         boxart_name="Super Metroid (USA, Europe)",
         accent="#A78BFA",
         pack_keywords=("smz3", "combo"),
-        github_pack_repo="Cyb3RGER/smz3_ap_tracker",
-        pack_browse_url="https://github.com/Cyb3RGER/smz3_ap_tracker/releases",
+        pack_browse_url="https://github.com/search?q=smz3+poptracker&type=repositories",
     ),
     SnesRandoGame(
         id="smw",
@@ -105,7 +108,6 @@ SNES_CATALOG: list[SnesRandoGame] = [
         accent="#FACC15",
         pack_keywords=("mario world", "smw"),
         poptracker_uid="super_mario_world_randomizer_porygone",
-        github_pack_repo="PoryGone/SMW-PopTracker",
     ),
     SnesRandoGame(
         id="smrpg",
@@ -117,7 +119,7 @@ SNES_CATALOG: list[SnesRandoGame] = [
         boxart_name="Super Mario RPG - Legend of the Seven Stars (USA)",
         accent="#38BDF8",
         pack_keywords=("mario rpg", "smrpg"),
-        pack_browse_url="https://github.com/topics/poptracker-pack?q=smrpg",
+        github_pack_repo="seto10987/SMRPG-AP-Tracker",
     ),
     SnesRandoGame(
         id="chrono_trigger",
@@ -141,7 +143,7 @@ SNES_CATALOG: list[SnesRandoGame] = [
         boxart_name="Final Fantasy III (USA)",
         accent="#C084FC",
         pack_keywords=("ff6", "worlds collide", "final fantasy"),
-        pack_browse_url="https://github.com/topics/poptracker-pack?q=ff6wc",
+        github_pack_repo="Llisandur/FF6-Worlds-Collide-PopTracker-pack",
     ),
     SnesRandoGame(
         id="soul_blazer",
@@ -155,7 +157,6 @@ SNES_CATALOG: list[SnesRandoGame] = [
         supports_msu1=False,
         pack_keywords=("soul blazer", "soulblazer"),
         poptracker_uid="soulblazer-wolfman",
-        github_pack_repo="wolfman2000/SoulBlazerPopTracker",
     ),
     SnesRandoGame(
         id="iogr",
@@ -191,8 +192,8 @@ SNES_CATALOG: list[SnesRandoGame] = [
         web_label="Open EarthBound AP",
         boxart_name="EarthBound (USA)",
         accent="#FB7185",
-        pack_keywords=("earthbound",),
-        pack_browse_url="https://github.com/topics/poptracker-pack?q=earthbound",
+        pack_keywords=("earthbound", "ebpoptracker"),
+        github_pack_repo="PinkSwitch/earthbound_poptracker",
     ),
     SnesRandoGame(
         id="mmx",
@@ -203,8 +204,8 @@ SNES_CATALOG: list[SnesRandoGame] = [
         web_label="Open Mega Man X AP",
         boxart_name="Mega Man X (USA)",
         accent="#3B82F6",
-        pack_keywords=("mega man x", "mmx1", "mmx_"),
-        pack_browse_url="https://github.com/topics/poptracker-pack?q=mega+man+x",
+        pack_keywords=("mega man x", "megamanx-", "mmx1", "mmx_"),
+        github_pack_repo="BrianCumminger/megamanx-ap-poptracker",
     ),
     SnesRandoGame(
         id="mmx2",
@@ -215,8 +216,8 @@ SNES_CATALOG: list[SnesRandoGame] = [
         web_label="Open Mega Man X2 AP",
         boxart_name="Mega Man X2 (USA)",
         accent="#2563EB",
-        pack_keywords=("mega man x2", "mmx2"),
-        pack_browse_url="https://github.com/topics/poptracker-pack?q=mega+man+x2",
+        pack_keywords=("mega man x2", "megamanx2", "mmx2"),
+        github_pack_repo="BrianCumminger/megamanx2-ap-poptracker",
     ),
     SnesRandoGame(
         id="mmx3",
@@ -227,8 +228,8 @@ SNES_CATALOG: list[SnesRandoGame] = [
         web_label="Open Mega Man X3 AP",
         boxart_name="Mega Man X3 (USA)",
         accent="#60A5FA",
-        pack_keywords=("mega man x3", "mmx3"),
-        pack_browse_url="https://github.com/topics/poptracker-pack?q=mega+man+x3",
+        pack_keywords=("mega man x3", "megamanx3", "mmx3"),
+        github_pack_repo="BrianCumminger/megamanx3-ap-poptracker",
     ),
     SnesRandoGame(
         id="ff4fe",
@@ -253,7 +254,7 @@ SNES_CATALOG: list[SnesRandoGame] = [
         accent="#A3E635",
         supports_msu1=False,
         pack_keywords=("mystic quest", "ffmq"),
-        pack_browse_url="https://github.com/topics/poptracker-pack?q=ffmq",
+        github_pack_repo="D-Skye/ffmq-ap-poptracker",
     ),
     SnesRandoGame(
         id="dkc1",
@@ -288,8 +289,8 @@ SNES_CATALOG: list[SnesRandoGame] = [
         web_label="Open DKC3 Archipelago",
         boxart_name="Donkey Kong Country 3 - Dixie Kong's Double Trouble! (USA) (En,Fr)",
         accent="#F59E0B",
-        pack_keywords=("donkey kong", "dkc3"),
-        pack_browse_url="https://github.com/topics/poptracker-pack?q=dkc3",
+        pack_keywords=("donkey kong country 3", "dkc3"),
+        github_pack_repo="PoryGone/DKC3_AP_Tracker",
     ),
     SnesRandoGame(
         id="yoshis_island",
@@ -301,7 +302,7 @@ SNES_CATALOG: list[SnesRandoGame] = [
         boxart_name="Super Mario World 2 - Yoshi's Island (USA)",
         accent="#4ADE80",
         pack_keywords=("yoshi",),
-        pack_browse_url="https://github.com/topics/poptracker-pack?q=yoshi+island",
+        github_pack_repo="Radagast81/yoshis-island-tracker",
     ),
     SnesRandoGame(
         id="lufia2",
@@ -327,7 +328,7 @@ SNES_CATALOG: list[SnesRandoGame] = [
         accent="#FB923C",
         supports_msu1=False,
         pack_keywords=("evermore", "evermizer"),
-        pack_browse_url="https://github.com/topics/poptracker-pack?q=evermore",
+        poptracker_uid="evermizer",
     ),
     SnesRandoGame(
         id="kss",
@@ -351,8 +352,8 @@ SNES_CATALOG: list[SnesRandoGame] = [
         boxart_name="Kirby's Dream Land 3 (USA)",
         accent="#EC4899",
         supports_msu1=False,
-        pack_keywords=("dream land 3", "kdl3"),
-        pack_browse_url="https://github.com/topics/poptracker-pack?q=kirby+dream+land+3",
+        pack_keywords=("dream land 3", "kirbydl3", "kdl3"),
+        github_pack_repo="ZobeePlays/KirbyDL3-Archipelago-Tracker",
     ),
 ]
 
@@ -452,7 +453,7 @@ class BoxartFetcher(QThread):
 
 
 class PackInstallerWorker(QThread):
-    """Installs a game's PopTracker pack via PopTracker --install-pack or GitHub Releases."""
+    """Installs a game's PopTracker pack via PopTracker CLI or verified GitHub releases/branches."""
 
     finished_ok = Signal(str)
     failed = Signal(str)
@@ -460,6 +461,77 @@ class PackInstallerWorker(QThread):
     def __init__(self, game: SnesRandoGame) -> None:
         super().__init__()
         self.game = game
+
+    @staticmethod
+    def _download_valid_pack_zip(url: str, dest: Path) -> bool:
+        req = urllib.request.Request(url, headers={"User-Agent": "SNES-Randomizer-Launcher"})
+        tmp = dest.with_suffix(".zip.tmp")
+        try:
+            with urllib.request.urlopen(req, timeout=45) as resp:
+                data = resp.read()
+            if len(data) < 2000:
+                return False
+            tmp.write_bytes(data)
+            if not zipfile.is_zipfile(tmp):
+                return False
+            with zipfile.ZipFile(tmp, "r") as zf:
+                names = [n.lower() for n in zf.namelist()]
+                has_manifest = any(n == "manifest.json" or n.endswith("/manifest.json") for n in names)
+                if not has_manifest:
+                    return False
+            os.replace(tmp, dest)
+            return True
+        except Exception:
+            return False
+        finally:
+            if tmp.exists():
+                try:
+                    tmp.unlink()
+                except OSError:
+                    pass
+
+    def _find_github_release_zips(self, repo: str) -> list[tuple[str, str]]:
+        """Find release .zip URLs without hitting GitHub API rate limits (falls back to API)."""
+        results: list[tuple[str, str]] = []
+        # 1. HTML redirect from /releases/latest -> /releases/tag/<tag> -> /releases/expanded_assets/<tag>
+        try:
+            req = urllib.request.Request(
+                f"https://github.com/{repo}/releases/latest",
+                headers={"User-Agent": "SNES-Randomizer-Launcher"},
+            )
+            with urllib.request.urlopen(req, timeout=12) as resp:
+                final_url = resp.geturl()
+            if "/releases/tag/" in final_url:
+                tag = final_url.split("/releases/tag/", 1)[1].split("?", 1)[0].strip("/")
+                assets_url = f"https://github.com/{repo}/releases/expanded_assets/{tag}"
+                req2 = urllib.request.Request(assets_url, headers={"User-Agent": "SNES-Randomizer-Launcher"})
+                with urllib.request.urlopen(req2, timeout=12) as resp2:
+                    html = resp2.read().decode("utf-8", "replace")
+                matches = re.findall(r'href="(/[^"]+/releases/download/[^"]+\.zip)"', html, flags=re.IGNORECASE)
+                for m in matches:
+                    full = "https://github.com" + m
+                    fname = urllib.parse.unquote(m.rsplit("/", 1)[-1])
+                    results.append((full, fname))
+        except Exception:
+            pass
+
+        if results:
+            return results
+
+        # 2. GitHub API fallback
+        try:
+            api_url = f"https://api.github.com/repos/{repo}/releases/latest"
+            req = urllib.request.Request(api_url, headers={"User-Agent": "SNES-Randomizer-Launcher"})
+            with urllib.request.urlopen(req, timeout=12) as resp:
+                rel = json.loads(resp.read().decode("utf-8"))
+            for a in rel.get("assets", []):
+                name = str(a.get("name", ""))
+                if name.lower().endswith(".zip") and a.get("browser_download_url"):
+                    results.append((a["browser_download_url"], name))
+        except Exception:
+            pass
+
+        return results
 
     def run(self) -> None:
         # 1. Try PopTracker's official built-in --install-pack CLI first
@@ -481,30 +553,32 @@ class PackInstallerWorker(QThread):
             except Exception:
                 pass
 
-        # 2. Fallback: download latest .zip release from GitHub into ~/PopTracker/packs/
+        # 2. Download from verified GitHub repo (latest release asset, then main/master branch archive)
         if self.game.github_pack_repo:
-            try:
-                api_url = f"https://api.github.com/repos/{self.game.github_pack_repo}/releases/latest"
-                req = urllib.request.Request(api_url, headers={"User-Agent": "SNES-Randomizer-Launcher"})
-                with urllib.request.urlopen(req, timeout=15) as resp:
-                    rel = json.loads(resp.read().decode("utf-8"))
-                assets = [a for a in rel.get("assets", []) if str(a.get("name", "")).lower().endswith(".zip")]
-                dl_url = assets[0]["browser_download_url"] if assets else rel.get("zipball_url")
-                fname = assets[0]["name"] if assets else f"{self.game.id}-poptracker.zip"
-                if not dl_url:
-                    raise RuntimeError("No downloadable .zip asset found in latest release.")
-                POPTRACKER_PACKS_DIR.mkdir(parents=True, exist_ok=True)
-                dest = POPTRACKER_PACKS_DIR / fname
-                req2 = urllib.request.Request(dl_url, headers={"User-Agent": "SNES-Randomizer-Launcher"})
-                with urllib.request.urlopen(req2, timeout=45) as resp2:
-                    dest.write_bytes(resp2.read())
-                self.finished_ok.emit(f"Downloaded {fname} into ~/PopTracker/packs/!")
-                return
-            except Exception as exc:
-                self.failed.emit(f"Auto-download failed: {exc}")
-                return
+            repo = self.game.github_pack_repo
+            POPTRACKER_PACKS_DIR.mkdir(parents=True, exist_ok=True)
+            candidates = self._find_github_release_zips(repo)
+            candidates.extend(
+                [
+                    (f"https://github.com/{repo}/archive/refs/heads/main.zip", f"{self.game.id}-poptracker.zip"),
+                    (f"https://github.com/{repo}/archive/refs/heads/master.zip", f"{self.game.id}-poptracker.zip"),
+                ]
+            )
+            for dl_url, fname in candidates:
+                safe_name = re.sub(r'[<>:"/\\|?*]', "_", fname)
+                if not safe_name.lower().endswith(".zip"):
+                    safe_name += ".zip"
+                dest = POPTRACKER_PACKS_DIR / safe_name
+                if self._download_valid_pack_zip(dl_url, dest):
+                    self.finished_ok.emit(f"Installed {safe_name} into ~/PopTracker/packs/!")
+                    return
+            self.failed.emit(
+                f"Could not download a valid PopTracker pack from github.com/{repo}.\n"
+                "Check your internet connection or try again later."
+            )
+            return
 
-        self.failed.emit("No automatic pack source configured for this game.")
+        self.failed.emit(f"No automatic PopTracker pack is available for {self.game.title}.")
 
 
 class GameCard(QFrame):
@@ -560,7 +634,7 @@ class GameCard(QFrame):
         self.set_tracker_installed(tracker_installed)
         badge_row.addWidget(self.badge_lbl)
 
-        if game.has_builtin_roller:
+        if can_roll_game(game.id):
             b_roll = QLabel("Built-in Roller")
             b_roll.setStyleSheet(
                 "background-color: #2A244A; color: #C4BBFF; font-size: 10px; font-weight: 700; "
@@ -605,10 +679,16 @@ class GameCard(QFrame):
                 "background-color: #133126; color: #4ADE80; font-size: 9.5px; font-weight: 700; "
                 "padding: 2px 6px; border-radius: 4px;"
             )
-        else:
-            self.badge_lbl.setText("+ Get Tracker")
+        elif self.game.poptracker_uid or self.game.github_pack_repo:
+            self.badge_lbl.setText("+ Install Tracker")
             self.badge_lbl.setStyleSheet(
                 "background-color: #1F293B; color: #94A3B8; font-size: 9.5px; font-weight: 700; "
+                "padding: 2px 6px; border-radius: 4px;"
+            )
+        else:
+            self.badge_lbl.setText("No Auto-Pack")
+            self.badge_lbl.setStyleSheet(
+                "background-color: #161C29; color: #556078; font-size: 9.5px; font-weight: 600; "
                 "padding: 2px 6px; border-radius: 4px;"
             )
 
@@ -641,7 +721,7 @@ class GameCatalogDialog(QDialog):
         hdr.setSpacing(2)
         t = QLabel("Pick a SNES Randomizer")
         t.setStyleSheet("color: #F4F6FB; font-size: 18px; font-weight: 800;")
-        s = QLabel("Click any game to download its PopTracker pack (if missing) and roll a new seed!")
+        s = QLabel("Click any game to select it (and install its PopTracker pack if missing).")
         s.setStyleSheet("color: #94A3B8; font-size: 12px;")
         hdr.addWidget(t)
         hdr.addWidget(s)
@@ -731,33 +811,21 @@ class GameCatalogDialog(QDialog):
             card.set_boxart(path)
 
     def _on_game_clicked(self, game: SnesRandoGame) -> None:
-        # 1. If PopTracker pack is not installed yet, prompt to download it!
-        if not has_pack_for_game(game, self.installed_packs):
-            if game.poptracker_uid or game.github_pack_repo:
-                ans = QMessageBox.question(
-                    self,
-                    f"Download {game.title} Tracker?",
-                    f"You don't have a PopTracker pack installed for {game.title} yet.\n\n"
-                    f"Would you like to automatically download and install the recommended PopTracker pack now?",
-                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                    QMessageBox.StandardButton.Yes,
-                )
-                if ans == QMessageBox.StandardButton.Yes:
-                    self._install_pack(game)
-                    return
-            elif game.pack_browse_url:
-                ans = QMessageBox.question(
-                    self,
-                    f"{game.title} PopTracker Pack",
-                    f"No PopTracker pack is installed for {game.title} yet.\n\n"
-                    f"Open GitHub in your browser to grab a PopTracker pack?",
-                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                    QMessageBox.StandardButton.Yes,
-                )
-                if ans == QMessageBox.StandardButton.Yes:
-                    QDesktopServices.openUrl(QUrl(game.pack_browse_url))
+        # 1. If a verified auto-installable PopTracker pack is available and not installed yet, offer to install it
+        if not has_pack_for_game(game, self.installed_packs) and (game.poptracker_uid or game.github_pack_repo):
+            ans = QMessageBox.question(
+                self,
+                f"Download {game.title} Tracker?",
+                f"You don't have a PopTracker pack installed for {game.title} yet.\n\n"
+                f"Would you like to automatically download and install the recommended PopTracker pack now?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.Yes,
+            )
+            if ans == QMessageBox.StandardButton.Yes:
+                self._install_pack(game)
+                return
 
-        # 2. Proceed to built-in seed roller OR web generator
+        # 2. Select the game and return to the launcher
         self._open_game_action(game)
 
     def _install_pack(self, game: SnesRandoGame) -> None:
@@ -788,34 +856,5 @@ class GameCatalogDialog(QDialog):
         self.installer.start()
 
     def _open_game_action(self, game: SnesRandoGame) -> None:
-        if game.has_builtin_roller:
-            box = QMessageBox(self)
-            box.setWindowTitle(game.title)
-            box.setText(f"How would you like to roll a {game.title} seed?")
-            b_builtin = box.addButton("Built-in Seed Roller (Recommended)", QMessageBox.ButtonRole.AcceptRole)
-            b_web = box.addButton(game.web_label, QMessageBox.ButtonRole.ActionRole)
-            box.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
-            box.exec()
-            if box.clickedButton() == b_builtin:
-                self.on_select_category(game.category)
-                self.accept()
-                self.on_roll_alttp()
-            elif box.clickedButton() == b_web:
-                self.on_select_category(game.category)
-                QDesktopServices.openUrl(QUrl(game.web_url))
-                self.accept()
-        else:
-            box = QMessageBox(self)
-            box.setWindowTitle(game.title)
-            box.setText(f"{game.title}\n\n{game.tagline}")
-            b_web = box.addButton(game.web_label, QMessageBox.ButtonRole.AcceptRole)
-            b_sel = box.addButton("Filter Launcher to This Game", QMessageBox.ButtonRole.ActionRole)
-            box.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
-            box.exec()
-            if box.clickedButton() == b_web:
-                self.on_select_category(game.title)
-                QDesktopServices.openUrl(QUrl(game.web_url))
-                self.accept()
-            elif box.clickedButton() == b_sel:
-                self.on_select_category(game.title)
-                self.accept()
+        self.on_select_category(game.title)
+        self.accept()
