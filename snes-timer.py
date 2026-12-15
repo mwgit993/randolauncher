@@ -67,14 +67,56 @@ def any_emulator_running() -> bool:
     return False
 
 
+def _graceful_close_poptracker() -> None:
+    """Ask KWin to close PopTracker's window cleanly (triggers SDL_QUIT, avoids crash dialog)."""
+    import tempfile
+    js = """
+(function() {
+    const wins = workspace.windowList();
+    for (let i = 0; i < wins.length; i++) {
+        const w = wins[i];
+        if (!w) continue;
+        const cls = String(w.resourceClass || "").toLowerCase();
+        const cap = String(w.caption || "").toLowerCase();
+        if (cls.indexOf("poptracker") !== -1 || cap.indexOf("poptracker") !== -1) {
+            w.closeWindow();
+        }
+    }
+})();
+"""
+    tmp = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".js", prefix="kwin_close_pt_", delete=False) as f:
+            f.write(js)
+            tmp = f.name
+        subprocess.run(["qdbus6", "org.kde.KWin", "/Scripting", "unloadScript", "snes_close_pt"],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
+        subprocess.run(["qdbus6", "org.kde.KWin", "/Scripting", "loadScript", tmp, "snes_close_pt"],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
+        subprocess.run(["qdbus6", "org.kde.KWin", "/Scripting", "start"],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
+        time.sleep(0.45)
+        subprocess.run(["qdbus6", "org.kde.KWin", "/Scripting", "unloadScript", "snes_close_pt"],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
+    except Exception:
+        pass
+    finally:
+        if tmp and os.path.exists(tmp):
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+
+
 def close_all_stack() -> None:
+    # Close PopTracker gracefully via KWin first so SDL2/OpenGL exits cleanly without a crash report
+    _graceful_close_poptracker()
     patterns = [
         "[k]win_snap.py",
         "[a]p-overlay.py",
         "[r]etroarch",
         "[E]muHawk.exe",
         "[s]nes9x",
-        "[p]optracker",
         "[A]rchipelago",
         "[s]ni",
     ]
@@ -84,6 +126,10 @@ def close_all_stack() -> None:
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
+    # Only fallback-kill PopTracker if it somehow didn't exit cleanly after closeWindow()
+    if subprocess.run(["pgrep", "-fi", "[p]optracker"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
+        time.sleep(0.3)
+        subprocess.run(["pkill", "-fi", "[p]optracker"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     # Unload KWin timer-pin hook and restore KDE taskbar panel cleanly
     subprocess.run(
         ["qdbus6", "org.kde.KWin", "/Scripting", "unloadScript", "snes_rando_timer_pin"],
@@ -122,6 +168,7 @@ class DeckGripListener(QObject):
     r4_pressed = Signal()
     r5_pressed = Signal()
     l4_pressed = Signal()
+    any_input = Signal()
 
     def __init__(self) -> None:
         super().__init__()
@@ -129,16 +176,6 @@ class DeckGripListener(QObject):
         self._thread: threading.Thread | None = None
 
     def start(self) -> None:
-        # Ensure KDE Plasma 6's built-in hidecursor effect is loaded with HideOnTyping enabled
-        for cmd in (
-            ["kwriteconfig6", "--file", "kwinrc", "--group", "Plugins", "--key", "hidecursorEnabled", "true"],
-            ["kwriteconfig6", "--file", "kwinrc", "--group", "Effect-hidecursor", "--key", "HideOnTyping", "true"],
-            ["qdbus6", "org.kde.KWin", "/Effects", "org.kde.kwin.Effects.loadEffect", "hidecursor"],
-        ):
-            try:
-                subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
-            except Exception:
-                pass
         self._thread = threading.Thread(target=self._loop, daemon=True)
         self._thread.start()
 
@@ -184,6 +221,10 @@ class DeckGripListener(QObject):
                 r5 = bool(data[10] & (1 << 0))
                 l4 = bool(data[13] & (1 << 1))
 
+                # Detect any physical Steam Deck face/dpad/shoulder button press for instant cursor hide
+                if data[8] != 0 or (data[9] & 0x7F) != 0 or r4 or r5 or l4:
+                    self.any_input.emit()
+
                 if r4 and not prev_r4:
                     self.r4_pressed.emit()
                 if r5 and not prev_r5:
@@ -226,7 +267,9 @@ class ControllerCursorHider:
         for cmd in (
             ["kwriteconfig6", "--file", "kwinrc", "--group", "Plugins", "--key", "hidecursorEnabled", "true"],
             ["kwriteconfig6", "--file", "kwinrc", "--group", "Effect-hidecursor", "--key", "HideOnTyping", "true"],
+            ["kwriteconfig6", "--file", "kwinrc", "--group", "Effect-hidecursor", "--key", "InactivityDuration", "2"],
             ["qdbus6", "org.kde.KWin", "/Effects", "org.kde.kwin.Effects.loadEffect", "hidecursor"],
+            ["qdbus6", "org.kde.KWin", "/Effects", "org.kde.kwin.Effects.reconfigureEffect", "hidecursor"],
         ):
             try:
                 subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
@@ -241,7 +284,12 @@ class ControllerCursorHider:
     def _open_uinput(self) -> int | None:
         try:
             fd = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK)
+            fcntl.ioctl(fd, self.UI_SET_EVBIT, self.EV_SYN)
             fcntl.ioctl(fd, self.UI_SET_EVBIT, self.EV_KEY)
+            # Register standard keyboard keys (KEY_ESC..KEY_Z + KEY_F24) so libinput
+            # classifies this virtual uinput device as a real keyboard for KWin HideOnTyping!
+            for kc in range(1, 58):
+                fcntl.ioctl(fd, self.UI_SET_KEYBIT, kc)
             fcntl.ioctl(fd, self.UI_SET_KEYBIT, self.KEY_F24)
             # struct uinput_user_dev: 80-byte name + 4*uint16 id + ff_effects_max + 4*64*int32 abs
             name = b"snes-rando-cursor-hider".ljust(80, b"\x00")
@@ -251,6 +299,9 @@ class ControllerCursorHider:
             return fd
         except OSError:
             return None
+
+    def pulse_hide(self) -> None:
+        self._pulse_hide()
 
     def _pulse_hide(self) -> None:
         now = time.monotonic()
@@ -494,6 +545,7 @@ class FloatingTimerWindow(QWidget):
 
         # Instantly hide mouse cursor on any controller button/stick input
         self.cursor_hider = ControllerCursorHider()
+        self.grip_listener.any_input.connect(self.cursor_hider.pulse_hide)
         self.cursor_hider.start()
 
         self.tick_timer = QTimer(self)

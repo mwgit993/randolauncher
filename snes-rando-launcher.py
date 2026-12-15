@@ -588,6 +588,45 @@ def update_poptracker_config(pack: dict | None, at_uri: str | None = None, at_sl
 
 
 def close_all_apps() -> None:
+    # Close PopTracker gracefully via KWin first so SDL2/OpenGL exits cleanly without a crash dialog
+    import tempfile
+    js = """
+(function() {
+    const wins = workspace.windowList();
+    for (let i = 0; i < wins.length; i++) {
+        const w = wins[i];
+        if (!w) continue;
+        const cls = String(w.resourceClass || "").toLowerCase();
+        const cap = String(w.caption || "").toLowerCase();
+        if (cls.indexOf("poptracker") !== -1 || cap.indexOf("poptracker") !== -1) {
+            w.closeWindow();
+        }
+    }
+})();
+"""
+    tmp = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".js", prefix="kwin_close_pt_", delete=False) as f:
+            f.write(js)
+            tmp = f.name
+        subprocess.run(["qdbus6", "org.kde.KWin", "/Scripting", "unloadScript", "snes_close_pt"],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
+        subprocess.run(["qdbus6", "org.kde.KWin", "/Scripting", "loadScript", tmp, "snes_close_pt"],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
+        subprocess.run(["qdbus6", "org.kde.KWin", "/Scripting", "start"],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
+        time.sleep(0.45)
+        subprocess.run(["qdbus6", "org.kde.KWin", "/Scripting", "unloadScript", "snes_close_pt"],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
+    except Exception:
+        pass
+    finally:
+        if tmp and os.path.exists(tmp):
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+
     for pat in (
         "[k]win_snap.py",
         "[s]nes-timer.py",
@@ -595,11 +634,13 @@ def close_all_apps() -> None:
         "[r]etroarch",
         "[E]muHawk.exe",
         "[s]nes9x",
-        "[p]optracker",
         "[A]rchipelago",
         "[s]ni",
     ):
         subprocess.run(["pkill", "-fi", pat], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if subprocess.run(["pgrep", "-fi", "[p]optracker"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
+        time.sleep(0.3)
+        subprocess.run(["pkill", "-fi", "[p]optracker"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     subprocess.run(["flatpak", "kill", "org.libretro.RetroArch"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     subprocess.run(["qdbus6", "org.kde.KWin", "/Scripting", "unloadScript", "snes_rando_timer_pin"],
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
