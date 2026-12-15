@@ -660,11 +660,11 @@ def install_tool_sync(key: str, on_progress=None) -> str:
             return f"Installed Snes9x-nwa to {SNES9X_BIN}"
 
         if key == "celeste_everest":
-        import webbrowser
-        webbrowser.open("https://everestapi.github.io")
-        return "Opened everestapi.github.io — install Olympus, then install Everest + 'Celeste Open World' mod!"
+            import webbrowser
+            webbrowser.open("https://everestapi.github.io")
+            return "Opened everestapi.github.io — install Olympus, then install Everest + 'Celeste Open World' mod!"
 
-    raise ValueError(f"Unknown tool key: {key}")
+        raise ValueError(f"Unknown tool key: {key}")
 
     if key == "poptracker":
         tmp = _download_github_release_asset(
