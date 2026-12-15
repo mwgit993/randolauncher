@@ -13,10 +13,12 @@ Features:
 
 import argparse
 import datetime
+import fcntl
 import glob
 import json
 import os
 import select
+import struct
 import subprocess
 import sys
 import threading
@@ -127,6 +129,16 @@ class DeckGripListener(QObject):
         self._thread: threading.Thread | None = None
 
     def start(self) -> None:
+        # Ensure KDE Plasma 6's built-in hidecursor effect is loaded with HideOnTyping enabled
+        for cmd in (
+            ["kwriteconfig6", "--file", "kwinrc", "--group", "Plugins", "--key", "hidecursorEnabled", "true"],
+            ["kwriteconfig6", "--file", "kwinrc", "--group", "Effect-hidecursor", "--key", "HideOnTyping", "true"],
+            ["qdbus6", "org.kde.KWin", "/Effects", "org.kde.kwin.Effects.loadEffect", "hidecursor"],
+        ):
+            try:
+                subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
+            except Exception:
+                pass
         self._thread = threading.Thread(target=self._loop, daemon=True)
         self._thread.start()
 
@@ -185,6 +197,130 @@ class DeckGripListener(QObject):
                 os.close(fd)
             except OSError:
                 pass
+
+
+class ControllerCursorHider:
+    """Instantly hides the KDE Plasma 6 Wayland cursor on any gamepad/controller input.
+
+    Watches /dev/input/js* for any button press or stick movement beyond deadzone and emits
+    a silent unassigned KEY_F24 tap via /dev/uinput, triggering KWin's built-in hidecursor
+    effect (HideOnTyping=true) immediately without affecting any app.
+    """
+
+    UI_SET_EVBIT = 0x40045564
+    UI_SET_KEYBIT = 0x40045565
+    UI_DEV_CREATE = 0x5501
+    UI_DEV_DESTROY = 0x5502
+    EV_SYN = 0x00
+    EV_KEY = 0x01
+    KEY_F24 = 194
+
+    def __init__(self) -> None:
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._ufd: int | None = None
+        self._last_pulse = 0.0
+
+    def start(self) -> None:
+        # Ensure KDE Plasma 6's built-in hidecursor effect is loaded with HideOnTyping enabled
+        for cmd in (
+            ["kwriteconfig6", "--file", "kwinrc", "--group", "Plugins", "--key", "hidecursorEnabled", "true"],
+            ["kwriteconfig6", "--file", "kwinrc", "--group", "Effect-hidecursor", "--key", "HideOnTyping", "true"],
+            ["qdbus6", "org.kde.KWin", "/Effects", "org.kde.kwin.Effects.loadEffect", "hidecursor"],
+        ):
+            try:
+                subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
+            except Exception:
+                pass
+        self._thread = threading.Thread(target=self._loop, daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    def _open_uinput(self) -> int | None:
+        try:
+            fd = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK)
+            fcntl.ioctl(fd, self.UI_SET_EVBIT, self.EV_KEY)
+            fcntl.ioctl(fd, self.UI_SET_KEYBIT, self.KEY_F24)
+            # struct uinput_user_dev: 80-byte name + 4*uint16 id + ff_effects_max + 4*64*int32 abs
+            name = b"snes-rando-cursor-hider".ljust(80, b"\x00")
+            uinput_dev = name + struct.pack("<HHHHi", 0x03, 0x1234, 0x5678, 1, 0) + b"\x00" * (4 * 64 * 4)
+            os.write(fd, uinput_dev)
+            fcntl.ioctl(fd, self.UI_DEV_CREATE)
+            return fd
+        except OSError:
+            return None
+
+    def _pulse_hide(self) -> None:
+        now = time.monotonic()
+        if now - self._last_pulse < 0.45 or self._ufd is None:
+            return
+        self._last_pulse = now
+        try:
+            # struct input_event on 64-bit Linux: (tv_sec: q, tv_usec: q, type: H, code: H, value: i)
+            ev_down = struct.pack("qqHHi", 0, 0, self.EV_KEY, self.KEY_F24, 1)
+            ev_syn = struct.pack("qqHHi", 0, 0, self.EV_SYN, 0, 0)
+            ev_up = struct.pack("qqHHi", 0, 0, self.EV_KEY, self.KEY_F24, 0)
+            os.write(self._ufd, ev_down + ev_syn + ev_up + ev_syn)
+        except OSError:
+            pass
+
+    def _loop(self) -> None:
+        self._ufd = self._open_uinput()
+        if self._ufd is None:
+            return
+        js_fd = None
+        try:
+            while not self._stop.is_set():
+                if js_fd is None:
+                    js_paths = sorted(glob.glob("/dev/input/js*"))
+                    if js_paths:
+                        try:
+                            js_fd = os.open(js_paths[0], os.O_RDONLY | os.O_NONBLOCK)
+                        except OSError:
+                            js_fd = None
+                    if js_fd is None:
+                        time.sleep(0.5)
+                        continue
+                rlist, _, _ = select.select([js_fd], [], [], 0.25)
+                if not rlist:
+                    continue
+                try:
+                    raw = os.read(js_fd, 64)
+                except BlockingIOError:
+                    continue
+                except OSError:
+                    try:
+                        os.close(js_fd)
+                    except OSError:
+                        pass
+                    js_fd = None
+                    continue
+                # Linux joystick event: 8 bytes (uint32 time, int16 value, uint8 type, uint8 number)
+                for off in range(0, len(raw) - 7, 8):
+                    _, val, ev_type, _ = struct.unpack_from("<IhBB", raw, off)
+                    # Ignore synthetic initial-state events (bit 0x80)
+                    if ev_type & 0x80:
+                        continue
+                    if (ev_type == 1 and val != 0) or (ev_type == 2 and abs(val) > 9000):
+                        self._pulse_hide()
+        finally:
+            if js_fd is not None:
+                try:
+                    os.close(js_fd)
+                except OSError:
+                    pass
+            if self._ufd is not None:
+                try:
+                    fcntl.ioctl(self._ufd, self.UI_DEV_DESTROY)
+                except OSError:
+                    pass
+                try:
+                    os.close(self._ufd)
+                except OSError:
+                    pass
+                self._ufd = None
 
 
 class KGlobalAccelBridge(QObject):
@@ -356,6 +492,10 @@ class FloatingTimerWindow(QWidget):
         self.grip_listener.l4_pressed.connect(self.save_run)
         self.grip_listener.start()
 
+        # Instantly hide mouse cursor on any controller button/stick input
+        self.cursor_hider = ControllerCursorHider()
+        self.cursor_hider.start()
+
         self.tick_timer = QTimer(self)
         self.tick_timer.setInterval(200)
         self.tick_timer.timeout.connect(self._on_tick)
@@ -475,6 +615,7 @@ class FloatingTimerWindow(QWidget):
     def closeEvent(self, event) -> None:
         self.global_hotkeys.cleanup()
         self.grip_listener.stop()
+        self.cursor_hider.stop()
         if not self.run_completed and self.get_total_seconds() >= 1.0:
             self.base_seconds = self.get_total_seconds()
             self.running = False
