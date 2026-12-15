@@ -48,6 +48,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from archipelago_hub import ArchipelagoHubDialog
+from base_rom_vault import BaseRomVaultDialog
 from emulator_settings import TabbedSettingsDialog, write_retroarch_rando_cfg
 from game_catalog import (
     GameCatalogDialog,
@@ -326,6 +328,28 @@ QHeaderView::section {
 }
 QDialog {
     background-color: #0E1118;
+}
+QTabWidget::pane {
+    border: 1px solid #263044;
+    border-radius: 8px;
+    background-color: #121622;
+    padding: 4px;
+}
+QTabBar::tab {
+    background-color: #10141E;
+    color: #9AA7C2;
+    border: 1px solid #263044;
+    border-bottom: none;
+    border-top-left-radius: 7px;
+    border-top-right-radius: 7px;
+    padding: 8px 16px;
+    margin-right: 4px;
+    font-weight: 600;
+}
+QTabBar::tab:selected {
+    background-color: #161B26;
+    color: #F4F6FB;
+    border-color: #8B7CF6;
 }
 """
 
@@ -807,23 +831,27 @@ class RollSeedDialog(QDialog):
         sub.setWordWrap(True)
         lay.addWidget(sub)
 
+        # Base ROM Vault status strip (replaces manual base ROM input rows)
+        vault_bar = QFrame()
+        vault_bar.setStyleSheet(
+            "QFrame { background-color: #10141E; border: 1px solid #263044; border-radius: 8px; }"
+        )
+        vb_lay = QHBoxLayout(vault_bar)
+        vb_lay.setContentsMargins(10, 7, 10, 7)
+        vb_lay.setSpacing(8)
+        self.vault_status_lbl = QLabel("")
+        self.vault_status_lbl.setWordWrap(True)
+        self.vault_status_lbl.setStyleSheet("border: none; font-size: 12px;")
+        vb_lay.addWidget(self.vault_status_lbl, 1)
+        btn_vault = QPushButton("Base ROM Vault...")
+        btn_vault.clicked.connect(self._open_vault)
+        vb_lay.addWidget(btn_vault)
+        lay.addWidget(vault_bar)
+
         form = QFormLayout()
         form.setSpacing(8)
         form.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-
-        # Base ROM selector(s)
-        self.rom_edits: dict[str, QLineEdit] = {}
-        for req in self.spec.rom_requirements:
-            rom_row = QHBoxLayout()
-            default_rom = detect_default_base_rom(req, self.roller_prefs)
-            edit = QLineEdit(default_rom)
-            edit.setPlaceholderText(req.placeholder)
-            btn_browse = QPushButton("Browse...")
-            btn_browse.clicked.connect(lambda _=False, r=req, e=edit: self._browse_base_rom(r, e))
-            rom_row.addWidget(edit, 1)
-            rom_row.addWidget(btn_browse)
-            form.addRow(req.label, rom_row)
-            self.rom_edits[req.key] = edit
+        self._refresh_vault_status()
 
         # For ALTTPR, include a quick Preset picker that populates the game-specific fields below
         self.preset_combo: QComboBox | None = None
@@ -929,17 +957,34 @@ class RollSeedDialog(QDialog):
         if isinstance(w_boots, QCheckBox) and "starting_boots" in preset:
             w_boots.setChecked(bool(preset["starting_boots"]))
 
-    def _browse_base_rom(self, req, edit: QLineEdit) -> None:
-        start_dir = str(Path(edit.text().strip()).parent) if edit.text().strip() else str(Path.home())
-        path = pick_file_native(
-            self,
-            f"Select {req.label.rstrip(':')}",
-            start_dir,
-            "SNES ROMs (*.sfc *.smc);;All Files (*)",
-            "SNES ROMs (*.sfc *.smc)|All Files (*)",
-        )
-        if path:
-            edit.setText(path)
+    def _resolve_base_roms(self) -> tuple[dict[str, str], list]:
+        self.roller_prefs = load_roller_prefs()
+        found: dict[str, str] = {}
+        missing = []
+        for req in self.spec.rom_requirements:
+            rp = detect_default_base_rom(req, self.roller_prefs).strip()
+            if rp and os.path.isfile(rp):
+                found[req.key] = rp
+            else:
+                missing.append(req)
+        return found, missing
+
+    def _refresh_vault_status(self) -> None:
+        found, missing = self._resolve_base_roms()
+        if not missing:
+            names = ", ".join(Path(p).name for p in found.values())
+            self.vault_status_lbl.setStyleSheet("color: #4ADE80; font-weight: 600; font-size: 12px; border: none;")
+            self.vault_status_lbl.setText(f"✓ Base ROM ready: {names}")
+        else:
+            need = ", ".join(r.label.rstrip(":") for r in missing)
+            self.vault_status_lbl.setStyleSheet("color: #FBBF24; font-weight: 600; font-size: 12px; border: none;")
+            self.vault_status_lbl.setText(f"⚠ Base ROM not linked yet: {need}")
+
+    def _open_vault(self) -> None:
+        _found, missing = self._resolve_base_roms()
+        focus_key = missing[0].key if missing else (self.spec.rom_requirements[0].key if self.spec.rom_requirements else "")
+        BaseRomVaultDialog(focus_key=focus_key, parent=self).exec()
+        self._refresh_vault_status()
 
     def _collect_settings(self) -> dict:
         out: dict = {}
@@ -956,17 +1001,20 @@ class RollSeedDialog(QDialog):
         return out
 
     def _start_roll(self) -> None:
-        base_roms: dict[str, str] = {}
-        for req in self.spec.rom_requirements:
-            rp = self.rom_edits[req.key].text().strip()
-            if not rp or not os.path.isfile(rp):
-                QMessageBox.warning(
-                    self,
-                    "Base ROM Required",
-                    f"Please select a valid {req.label.rstrip(':')} (.sfc/.smc) first.",
-                )
+        base_roms, missing = self._resolve_base_roms()
+        if missing:
+            ans = QMessageBox.question(
+                self,
+                "Base ROM Required",
+                f"To roll {self.spec.title}, link your clean {missing[0].label.rstrip(':')} in the Base ROM Vault once.\n\n"
+                "Open Base ROM Vault now?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            )
+            if ans == QMessageBox.StandardButton.Yes:
+                self._open_vault()
+                base_roms, missing = self._resolve_base_roms()
+            if missing:
                 return
-            base_roms[req.key] = rp
 
         settings_values = self._collect_settings()
 
@@ -1717,6 +1765,11 @@ class SNESRandomizerLauncher(QWidget):
 
         bot.addStretch(1)
 
+        btn_vault = QPushButton("Base ROM Vault")
+        btn_vault.setToolTip("Manage your clean base ROMs for seed rolling and Archipelago patching")
+        btn_vault.clicked.connect(self._open_base_rom_vault)
+        bot.addWidget(btn_vault)
+
         btn_settings = QPushButton("Settings")
         btn_settings.clicked.connect(self._open_settings)
         bot.addWidget(btn_settings)
@@ -1970,8 +2023,16 @@ class SNESRandomizerLauncher(QWidget):
             self._rebuild_pack_combo()
             self._refresh_roms()
 
+    def _open_base_rom_vault(self) -> None:
+        BaseRomVaultDialog(parent=self).exec()
+
     def _open_archipelago(self) -> None:
-        dlg = ArchipelagoDialog(self.packs, self)
+        dlg = ArchipelagoHubDialog(
+            self.packs,
+            list_msu_packs(),
+            selected_game=self.selected_game,
+            parent=self,
+        )
         if dlg.exec() == QDialog.DialogCode.Accepted and dlg.selected_room:
             room = dlg.selected_room
             pack = next((p for p in self.packs if p["label"] == room.get("pack_label")), None)

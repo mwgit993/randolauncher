@@ -303,6 +303,13 @@ class TabbedSettingsDialog(QDialog):
 
         g_lay.addLayout(g_form)
 
+        try:
+            from base_rom_vault import ToolStatusStrip
+            self.tool_strip = ToolStatusStrip(self)
+            g_lay.addWidget(self.tool_strip)
+        except Exception:
+            pass
+
         self.chk_timer = QCheckBox("Launch transparent floating timer (F6 Start/Pause · F7 Reset · F8 Save)")
         self.chk_timer.setChecked(bool(prefs.get("launch_timer", True)))
         self.chk_sni = QCheckBox("Enable SNES Auto-Tracking (SNI)")

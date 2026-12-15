@@ -1,0 +1,892 @@
+#!/usr/bin/env python3
+"""Base ROM Vault & Tool Readiness Checker for Rando Launcher.
+
+Provides:
+- Shared native KDE Dolphin file/folder pickers (kdialog with Qt fallback)
+- Persistent Base ROM Vault (stored in roller-prefs.json under "base_roms")
+  with folder auto-scanner, custom entries, and automatic Archipelago host.yaml sync
+- Tool Readiness Checker (RetroArch, PopTracker, SNI, Archipelago) with
+  one-click download/install helpers for new users
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import tarfile
+import tempfile
+import threading
+import urllib.request
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable
+
+from PySide6.QtCore import QObject, Qt, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices
+from PySide6.QtWidgets import (
+    QDialog,
+    QFileDialog,
+    QFrame,
+    QHBoxLayout,
+    QHeaderView,
+    QInputDialog,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QProgressBar,
+    QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from seed_roller import (
+    ROLLER_SPECS,
+    _update_ap_host_yaml_rom,
+    find_archipelago_appimage,
+    load_roller_prefs,
+    save_roller_prefs,
+)
+
+APP_DIR = Path(__file__).resolve().parent
+BIN_DIR = APP_DIR / "bin"
+POPTRACKER_BIN = BIN_DIR / "PopTracker.AppImage"
+SNI_BIN = BIN_DIR / "sni"
+
+
+# ---------------------------------------------------------------------------
+# Native KDE Dolphin File & Folder Pickers (shared across dialogs)
+# ---------------------------------------------------------------------------
+
+def pick_file_native(
+    parent,
+    title: str,
+    start_dir: str,
+    qt_filter: str,
+    kdialog_filter: str | None = None,
+) -> str:
+    """Open native KDE Dolphin file picker via kdialog when available, else QFileDialog."""
+    if shutil.which("kdialog"):
+        cmd = ["kdialog", "--title", title, "--getopenfilename", start_dir]
+        if kdialog_filter:
+            cmd.append(kdialog_filter)
+        try:
+            res = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+            if res.returncode == 0:
+                return res.stdout.strip()
+            return ""
+        except Exception:
+            pass
+    path, _ = QFileDialog.getOpenFileName(parent, title, start_dir, qt_filter)
+    return path
+
+
+def pick_files_native(
+    parent,
+    title: str,
+    start_dir: str,
+    qt_filter: str,
+    kdialog_filter: str | None = None,
+) -> list[str]:
+    """Open native KDE Dolphin multi-file picker via kdialog when available, else QFileDialog."""
+    if shutil.which("kdialog"):
+        cmd = ["kdialog", "--title", title, "--multiple", "--separate-output", "--getopenfilename", start_dir]
+        if kdialog_filter:
+            cmd.append(kdialog_filter)
+        try:
+            res = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+            if res.returncode == 0:
+                return [ln.strip() for ln in res.stdout.splitlines() if ln.strip()]
+            return []
+        except Exception:
+            pass
+    paths, _ = QFileDialog.getOpenFileNames(parent, title, start_dir, qt_filter)
+    return list(paths)
+
+
+def pick_dir_native(parent, title: str, start_dir: str) -> str:
+    """Open native KDE Dolphin folder picker via kdialog when available, else QFileDialog."""
+    if shutil.which("kdialog"):
+        try:
+            res = subprocess.run(
+                ["kdialog", "--title", title, "--getexistingdirectory", start_dir],
+                capture_output=True,
+                text=True,
+                timeout=600,
+            )
+            if res.returncode == 0:
+                return res.stdout.strip()
+            return ""
+        except Exception:
+            pass
+    return QFileDialog.getExistingDirectory(parent, title, start_dir)
+
+
+# ---------------------------------------------------------------------------
+# Base ROM Vault Catalog & Helpers
+# ---------------------------------------------------------------------------
+
+@dataclass
+class VaultSlot:
+    key: str
+    label: str
+    console: str
+    ap_game: str = ""
+    host_yaml_section: str = ""
+    exts: tuple[str, ...] = (".sfc", ".smc")
+    match_tokens: tuple[str, ...] = ()
+    hint: str = ""
+
+
+def _build_default_vault_slots() -> list[VaultSlot]:
+    slots: list[VaultSlot] = []
+    seen: set[str] = set()
+
+    # 1. Include every RomRequirement from seed_roller.ROLLER_SPECS first
+    for spec in ROLLER_SPECS.values():
+        for req in spec.rom_requirements:
+            if req.key in seen:
+                continue
+            seen.add(req.key)
+            # Clean label
+            clean_lbl = req.label.rstrip(":").replace("Base ", "").strip()
+            if spec.title.lower() not in clean_lbl.lower():
+                clean_lbl = f"{spec.title} ({clean_lbl})"
+            tokens = tuple(
+                w.lower()
+                for w in re.split(r"[^a-zA-Z0-9]+", f"{spec.title} {req.default_filename}")
+                if len(w) >= 3 and w.lower() not in ("usa", "sfc", "smc", "rom", "the", "and")
+            )
+            slots.append(
+                VaultSlot(
+                    key=req.key,
+                    label=clean_lbl,
+                    console="SNES",
+                    ap_game=spec.ap_game_name or spec.title,
+                    host_yaml_section=req.host_yaml_section,
+                    exts=(".sfc", ".smc"),
+                    match_tokens=tokens,
+                    hint=req.placeholder,
+                )
+            )
+
+    # 2. Additional popular multi-console Archipelago / randomizer base ROMs
+    extras = [
+        VaultSlot("alttp_ap", "The Legend of Zelda: A Link to the Past (AP JP 1.0)", "SNES", "A Link to the Past", "lttp_options", (".sfc", ".smc"), ("kamigami", "triforce", "alttp"), "Zelda no Densetsu - Kamigami no Triforce (Japan).sfc"),
+        VaultSlot("dkc2_us", "Donkey Kong Country 2 (USA)", "SNES", "Donkey Kong Country 2", "dkc2_options", (".sfc", ".smc"), ("donkey", "kong", "country", "2"), "Donkey Kong Country 2 (USA).sfc"),
+        VaultSlot("smrpg_us", "Super Mario RPG (USA)", "SNES", "Super Mario RPG", "", (".sfc", ".smc"), ("mario", "rpg"), "Super Mario RPG (USA).sfc"),
+        VaultSlot("chrono_trigger_us", "Chrono Trigger (USA)", "SNES", "Chrono Trigger", "", (".sfc", ".smc"), ("chrono", "trigger"), "Chrono Trigger (USA).sfc"),
+        VaultSlot("ff6_us", "Final Fantasy VI / III (USA)", "SNES", "Final Fantasy 6 Worlds Collide", "", (".sfc", ".smc"), ("final", "fantasy", "iii"), "Final Fantasy III (USA).sfc"),
+        VaultSlot("earthbound_us", "EarthBound (USA)", "SNES", "EarthBound", "earthbound_options", (".sfc", ".smc"), ("earthbound",), "EarthBound (USA).sfc"),
+        VaultSlot("terranigma_eu", "Terranigma (Europe)", "SNES", "Terranigma", "terranigma_options", (".sfc", ".smc"), ("terranigma",), "Terranigma (Europe).sfc"),
+        VaultSlot("mmx_us", "Mega Man X (USA)", "SNES", "Mega Man X", "mmx_options", (".sfc", ".smc"), ("mega", "man", "x"), "Mega Man X (USA).sfc"),
+        VaultSlot("mmx2_us", "Mega Man X2 (USA)", "SNES", "Mega Man X2", "mmx2_options", (".sfc", ".smc"), ("mega", "man", "x2"), "Mega Man X2 (USA).sfc"),
+        VaultSlot("mmx3_us", "Mega Man X3 (USA)", "SNES", "Mega Man X3", "mmx3_options", (".sfc", ".smc"), ("mega", "man", "x3"), "Mega Man X3 (USA).sfc"),
+        VaultSlot("sm64_us", "Super Mario 64 (USA)", "N64", "Super Mario 64", "sm64_options", (".z64", ".n64", ".v64"), ("mario", "64"), "Super Mario 64 (USA).z64"),
+        VaultSlot("bk_us", "Banjo-Kazooie (USA)", "N64", "Banjo-Kazooie", "", (".z64", ".n64", ".v64"), ("banjo", "kazooie"), "Banjo-Kazooie (USA).z64"),
+        VaultSlot("paper_mario_us", "Paper Mario (USA)", "N64", "Paper Mario", "paper_mario_options", (".z64", ".n64", ".v64"), ("paper", "mario"), "Paper Mario (USA).z64"),
+        VaultSlot("pokemon_emerald_us", "Pokémon Emerald (USA)", "GBA", "Pokemon Emerald", "pokemon_emerald_options", (".gba",), ("pokemon", "emerald"), "Pokemon - Emerald Version (USA, Europe).gba"),
+        VaultSlot("pokemon_firered_us", "Pokémon FireRed (USA)", "GBA", "Pokemon FireRed", "pokemon_firered_options", (".gba",), ("pokemon", "firered"), "Pokemon - FireRed Version (USA).gba"),
+        VaultSlot("minish_cap_eu", "The Legend of Zelda: The Minish Cap (Europe)", "GBA", "The Minish Cap", "tmc_options", (".gba",), ("minish", "cap"), "Legend of Zelda, The - The Minish Cap (Europe).gba"),
+        VaultSlot("metroid_zm_us", "Metroid: Zero Mission (USA)", "GBA", "Metroid Zero Mission", "mzm_options", (".gba",), ("zero", "mission"), "Metroid - Zero Mission (USA).gba"),
+        VaultSlot("metroid_fusion_us", "Metroid Fusion (USA)", "GBA", "Metroid Fusion", "metroid_fusion_options", (".gba",), ("metroid", "fusion"), "Metroid Fusion (USA).gba"),
+        VaultSlot("mlss_us", "Mario & Luigi: Superstar Saga (USA)", "GBA", "Mario & Luigi Superstar Saga", "mlss_options", (".gba",), ("superstar", "saga"), "Mario & Luigi - Superstar Saga (USA).gba"),
+        VaultSlot("castlevania_aos_us", "Castlevania: Aria of Sorrow (USA)", "GBA", "Castlevania - Aria of Sorrow", "", (".gba",), ("aria", "sorrow"), "Castlevania - Aria of Sorrow (USA).gba"),
+        VaultSlot("pokemon_red_us", "Pokémon Red (USA)", "GB/GBC", "Pokemon Red and Blue", "pokemon_rb_options", (".gb", ".gbc"), ("pokemon", "red"), "Pokemon - Red Version (USA, Europe).gb"),
+        VaultSlot("pokemon_crystal_us", "Pokémon Crystal (USA)", "GB/GBC", "Pokemon Crystal", "pokemon_crystal_options", (".gbc", ".gb"), ("pokemon", "crystal"), "Pokemon - Crystal Version (USA).gbc"),
+        VaultSlot("ladx_us", "The Legend of Zelda: Link's Awakening DX (USA)", "GB/GBC", "Links Awakening DX", "ladx_options", (".gbc", ".gb"), ("awakening",), "Legend of Zelda, The - Link's Awakening DX (USA).gbc"),
+        VaultSlot("zelda1_us", "The Legend of Zelda (NES)", "NES", "The Legend of Zelda", "tloz_options", (".nes",), ("legend", "zelda"), "Legend of Zelda, The (USA).nes"),
+        VaultSlot("smb3_us", "Super Mario Bros. 3 (NES)", "NES", "Super Mario Bros. 3", "", (".nes",), ("mario", "bros", "3"), "Super Mario Bros. 3 (USA).nes"),
+        VaultSlot("ff1_us", "Final Fantasy (NES)", "NES", "Final Fantasy", "ff1_options", (".nes",), ("final", "fantasy"), "Final Fantasy (USA).nes"),
+        VaultSlot("sotn_us", "Castlevania: Symphony of the Night (PS1)", "PS1", "Castlevania - Symphony of the Night", "", (".bin", ".cue", ".chd"), ("symphony", "night"), "Castlevania - Symphony of the Night (USA).bin"),
+    ]
+    for ex in extras:
+        if ex.key not in seen and ex.key != "alttp_ap":
+            seen.add(ex.key)
+            slots.append(ex)
+
+    slots.sort(key=lambda s: (s.console != "SNES", s.label.lower()))
+    return slots
+
+
+VAULT_SLOTS: list[VaultSlot] = _build_default_vault_slots()
+
+
+def get_all_vault_slots(prefs: dict | None = None) -> list[VaultSlot]:
+    """Return built-in vault slots plus any custom slots added by the user."""
+    if prefs is None:
+        prefs = load_roller_prefs()
+    slots = list(VAULT_SLOTS)
+    known_keys = {s.key for s in slots}
+    custom_meta = prefs.get("custom_vault_labels", {})
+    for k, path in prefs.get("base_roms", {}).items():
+        if k not in known_keys:
+            lbl = custom_meta.get(k) or k.replace("_", " ").title()
+            slots.append(VaultSlot(key=k, label=lbl, console="Custom", exts=()))
+    return slots
+
+
+def find_vault_slot_for_ap_game(ap_game: str) -> VaultSlot | None:
+    """Find the best matching VaultSlot for an Archipelago game name."""
+    g = (ap_game or "").strip().lower()
+    if not g:
+        return None
+    for s in VAULT_SLOTS:
+        if s.ap_game.lower() == g:
+            return s
+    for s in VAULT_SLOTS:
+        if g in s.ap_game.lower() or g in s.label.lower():
+            return s
+    return None
+
+
+def sync_vault_to_ap_host_yaml(prefs: dict | None = None) -> None:
+    """Push any configured base ROMs with host_yaml_section into Archipelago's host.yaml."""
+    if prefs is None:
+        prefs = load_roller_prefs()
+    base_roms = prefs.get("base_roms", {})
+    for slot in VAULT_SLOTS:
+        if slot.host_yaml_section:
+            rp = str(base_roms.get(slot.key, "")).strip()
+            if rp and os.path.isfile(rp):
+                try:
+                    _update_ap_host_yaml_rom(slot.host_yaml_section, rp)
+                except Exception:
+                    pass
+
+
+def save_vault_rom(key: str, rom_path: str, custom_label: str = "") -> dict:
+    """Persist a base ROM path into roller-prefs.json and sync to AP host.yaml."""
+    prefs = load_roller_prefs()
+    base_roms = prefs.setdefault("base_roms", {})
+    if rom_path:
+        base_roms[key] = rom_path
+    else:
+        base_roms.pop(key, None)
+    if custom_label:
+        prefs.setdefault("custom_vault_labels", {})[key] = custom_label
+    save_roller_prefs(prefs)
+    sync_vault_to_ap_host_yaml(prefs)
+    return prefs
+
+
+# ---------------------------------------------------------------------------
+# Tool Readiness Checker
+# ---------------------------------------------------------------------------
+
+@dataclass
+class ToolStatus:
+    key: str
+    name: str
+    ok: bool
+    detail: str
+    action_label: str = ""
+    download_url: str = ""
+
+
+def check_tools_status() -> list[ToolStatus]:
+    """Check whether RetroArch, PopTracker, SNI, and Archipelago are installed and ready."""
+    results: list[ToolStatus] = []
+
+    # 1. RetroArch
+    ra_ok = False
+    ra_detail = "Not installed"
+    try:
+        if shutil.which("flatpak"):
+            r = subprocess.run(
+                ["flatpak", "info", "org.libretro.RetroArch"],
+                capture_output=True,
+                text=True,
+                timeout=4,
+            )
+            if r.returncode == 0:
+                ra_ok = True
+                ra_detail = "Installed (Flatpak)"
+    except Exception:
+        pass
+    if not ra_ok and shutil.which("retroarch"):
+        ra_ok = True
+        ra_detail = f"Installed ({shutil.which('retroarch')})"
+    results.append(
+        ToolStatus(
+            key="retroarch",
+            name="RetroArch",
+            ok=ra_ok,
+            detail=ra_detail,
+            action_label="Install Flatpak" if not ra_ok else "",
+            download_url="https://flathub.org/apps/org.libretro.RetroArch",
+        )
+    )
+
+    # 2. PopTracker
+    pt_ok = POPTRACKER_BIN.is_file()
+    results.append(
+        ToolStatus(
+            key="poptracker",
+            name="PopTracker",
+            ok=pt_ok,
+            detail=f"Ready ({POPTRACKER_BIN.name})" if pt_ok else "Missing (needed for map & item tracking)",
+            action_label="Download" if not pt_ok else "",
+            download_url="https://github.com/black-sliver/PopTracker/releases/latest",
+        )
+    )
+
+    # 3. SNI
+    sni_ok = SNI_BIN.is_file() or bool(shutil.which("sni"))
+    results.append(
+        ToolStatus(
+            key="sni",
+            name="SNI Auto-Tracker",
+            ok=sni_ok,
+            detail="Ready (SNES auto-tracking)" if sni_ok else "Missing (needed for SNES auto-tracking & AP)",
+            action_label="Download" if not sni_ok else "",
+            download_url="https://github.com/alttpo/sni/releases/latest",
+        )
+    )
+
+    # 4. Archipelago
+    ap_bin = find_archipelago_appimage()
+    ap_ok = ap_bin is not None
+    results.append(
+        ToolStatus(
+            key="archipelago",
+            name="Archipelago",
+            ok=ap_ok,
+            detail=f"Ready ({ap_bin.name})" if ap_bin else "Missing (needed for AP multiworld & solo AP seeds)",
+            action_label="Download" if not ap_ok else "",
+            download_url="https://github.com/ArchipelagoMW/Archipelago/releases/latest",
+        )
+    )
+
+    return results
+
+
+def _download_github_release_asset(repo: str, name_matcher: Callable[[str], bool], dest_path: Path, on_progress=None) -> Path:
+    """Download the latest matching GitHub release asset to dest_path."""
+    api_url = f"https://api.github.com/repos/{repo}/releases/latest"
+    req = urllib.request.Request(api_url, headers={"User-Agent": "Rando-Launcher"})
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        rel = json.loads(resp.read().decode("utf-8"))
+    asset_url = ""
+    asset_name = ""
+    for a in rel.get("assets", []):
+        nm = str(a.get("name", ""))
+        if name_matcher(nm):
+            asset_url = str(a.get("browser_download_url", ""))
+            asset_name = nm
+            break
+    if not asset_url:
+        raise RuntimeError(f"Could not find a Linux release asset in {repo}.")
+
+    dest_path.parent.mkdir(parents=True, exist_ok=True)
+    req2 = urllib.request.Request(asset_url, headers={"User-Agent": "Rando-Launcher"})
+    with urllib.request.urlopen(req2, timeout=180) as resp:
+        total = int(resp.headers.get("Content-Length") or 0)
+        done = 0
+        tmp_dl = dest_path.parent / f".dl_{asset_name}"
+        with open(tmp_dl, "wb") as fh:
+            while True:
+                chunk = resp.read(65536)
+                if not chunk:
+                    break
+                fh.write(chunk)
+                done += len(chunk)
+                if on_progress and total > 0:
+                    on_progress(int(done * 100 / total))
+    return tmp_dl
+
+
+def install_tool_sync(key: str, on_progress=None) -> str:
+    """Download/install a missing tool and return a status message."""
+    if key == "poptracker":
+        tmp = _download_github_release_asset(
+            "black-sliver/PopTracker",
+            lambda n: n.lower().endswith(".appimage") and "x86_64" in n.lower(),
+            POPTRACKER_BIN,
+            on_progress=on_progress,
+        )
+        shutil.move(str(tmp), str(POPTRACKER_BIN))
+        os.chmod(POPTRACKER_BIN, 0o755)
+        return f"Installed PopTracker to {POPTRACKER_BIN}"
+
+    if key == "sni":
+        tmp = _download_github_release_asset(
+            "alttpo/sni",
+            lambda n: "linux-amd64" in n.lower() and "notray" in n.lower() and n.lower().endswith(".tar.xz"),
+            BIN_DIR / "sni.tar.xz",
+            on_progress=on_progress,
+        )
+        sni_dir = APP_DIR / "tools" / "sni"
+        sni_dir.mkdir(parents=True, exist_ok=True)
+        with tarfile.open(tmp, "r:xz") as tf:
+            tf.extractall(sni_dir)
+        tmp.unlink(missing_ok=True)
+        found = next((p for p in sni_dir.rglob("sni") if p.is_file()), None)
+        if not found:
+            raise RuntimeError("Downloaded SNI archive did not contain 'sni' binary.")
+        os.chmod(found, 0o755)
+        BIN_DIR.mkdir(parents=True, exist_ok=True)
+        if SNI_BIN.exists() or SNI_BIN.is_symlink():
+            SNI_BIN.unlink()
+        SNI_BIN.symlink_to(found)
+        return f"Installed SNI to {SNI_BIN}"
+
+    if key == "archipelago":
+        apps_dir = Path.home() / "Applications"
+        apps_dir.mkdir(parents=True, exist_ok=True)
+        dest = apps_dir / "Archipelago.AppImage"
+        tmp = _download_github_release_asset(
+            "ArchipelagoMW/Archipelago",
+            lambda n: n.lower().endswith(".appimage") and "linux" in n.lower(),
+            dest,
+            on_progress=on_progress,
+        )
+        shutil.move(str(tmp), str(dest))
+        os.chmod(dest, 0o755)
+        return f"Installed Archipelago to {dest}"
+
+    if key == "retroarch":
+        if shutil.which("flatpak"):
+            r = subprocess.run(
+                ["flatpak", "install", "-y", "flathub", "org.libretro.RetroArch"],
+                capture_output=True,
+                text=True,
+                timeout=300,
+            )
+            if r.returncode == 0:
+                return "Installed RetroArch via Flatpak!"
+            raise RuntimeError((r.stderr or r.stdout or "Flatpak install failed.").strip()[-400:])
+        raise RuntimeError("Flatpak is not available — please install RetroArch from your package manager.")
+
+    raise ValueError(f"Unknown tool key: {key}")
+
+
+class _ToolInstallWorker(QObject):
+    progress = Signal(int)
+    finished = Signal(str)
+    failed = Signal(str)
+
+    def __init__(self, key: str) -> None:
+        super().__init__()
+        self.key = key
+
+    def run(self) -> None:
+        try:
+            msg = install_tool_sync(self.key, on_progress=self.progress.emit)
+            self.finished.emit(msg)
+        except Exception as exc:
+            self.failed.emit(str(exc))
+
+
+class ToolStatusStrip(QFrame):
+    """Compact horizontal green-checkmark strip showing RetroArch / PopTracker / SNI / Archipelago."""
+
+    clicked = Signal()
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setStyleSheet(
+            "QFrame { background-color: #10141E; border: 1px solid #263044; border-radius: 8px; }"
+        )
+        self.lay = QHBoxLayout(self)
+        self.lay.setContentsMargins(10, 6, 10, 6)
+        self.lay.setSpacing(12)
+        self.refresh()
+
+    def refresh(self) -> bool:
+        while self.lay.count():
+            item = self.lay.takeAt(0)
+            w = item.widget()
+            if w:
+                w.deleteLater()
+
+        statuses = check_tools_status()
+        all_ok = all(s.ok for s in statuses)
+        for st in statuses:
+            icon = "✓" if st.ok else "✗"
+            color = "#4ADE80" if st.ok else "#FBBF24"
+            lbl = QLabel(f"{icon} {st.name}")
+            lbl.setToolTip(st.detail)
+            lbl.setStyleSheet(f"color: {color}; font-size: 11.5px; font-weight: 600; border: none;")
+            self.lay.addWidget(lbl)
+
+        self.lay.addStretch(1)
+        btn = QPushButton("Setup Check" if all_ok else "Install Missing...")
+        btn.setStyleSheet(
+            "QPushButton { padding: 3px 10px; font-size: 11px; border-radius: 6px; "
+            + ("background-color: #2A2315; border: 1px solid #F59E0B; color: #FDE68A; }" if not all_ok else "}")
+        )
+        btn.clicked.connect(self._open_checker)
+        self.lay.addWidget(btn)
+        return all_ok
+
+    def _open_checker(self) -> None:
+        dlg = SetupChecklistDialog(self.window())
+        dlg.exec()
+        self.refresh()
+        self.clicked.emit()
+
+
+class SetupChecklistDialog(QDialog):
+    """Friendly First-Run / Setup Checklist with green checkmarks and 1-click installers."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Setup Check — Required Tools")
+        self.setMinimumWidth(560)
+
+        self.lay = QVBoxLayout(self)
+        self.lay.setSpacing(10)
+
+        intro = QLabel(
+            "Rando Launcher needs these tools to play, auto-track, and join Archipelago multiworlds. "
+            "Green checkmarks mean you're ready to go!"
+        )
+        intro.setWordWrap(True)
+        intro.setStyleSheet("color: #9AA7C2; font-size: 12px;")
+        self.lay.addWidget(intro)
+
+        self.rows_box = QVBoxLayout()
+        self.rows_box.setSpacing(8)
+        self.lay.addLayout(self.rows_box)
+
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 100)
+        self.progress.setVisible(False)
+        self.lay.addWidget(self.progress)
+
+        self.status_lbl = QLabel("")
+        self.status_lbl.setStyleSheet("color: #9AA7C2; font-size: 12px;")
+        self.status_lbl.setWordWrap(True)
+        self.lay.addWidget(self.status_lbl)
+
+        btns = QHBoxLayout()
+        btn_refresh = QPushButton("Re-Check")
+        btn_refresh.clicked.connect(self._rebuild)
+        btns.addWidget(btn_refresh)
+        btns.addStretch(1)
+        btn_close = QPushButton("Done")
+        btn_close.setObjectName("Primary")
+        btn_close.clicked.connect(self.accept)
+        btns.addWidget(btn_close)
+        self.lay.addLayout(btns)
+
+        self._rebuild()
+
+    def _rebuild(self) -> None:
+        while self.rows_box.count():
+            item = self.rows_box.takeAt(0)
+            w = item.widget()
+            if w:
+                w.deleteLater()
+
+        statuses = check_tools_status()
+        for st in statuses:
+            card = QFrame()
+            card.setStyleSheet(
+                "QFrame { background-color: #161B26; border: 1px solid #263044; border-radius: 8px; }"
+            )
+            hl = QHBoxLayout(card)
+            hl.setContentsMargins(12, 10, 12, 10)
+            hl.setSpacing(10)
+
+            badge = QLabel("✓" if st.ok else "✗")
+            badge.setFixedWidth(22)
+            badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            badge.setStyleSheet(
+                f"color: {'#4ADE80' if st.ok else '#FBBF24'}; font-size: 16px; font-weight: 700; border: none;"
+            )
+            hl.addWidget(badge)
+
+            txt = QVBoxLayout()
+            txt.setSpacing(2)
+            t1 = QLabel(st.name)
+            t1.setStyleSheet("color: #F4F6FB; font-weight: 700; font-size: 13px; border: none;")
+            t2 = QLabel(st.detail)
+            t2.setStyleSheet(f"color: {'#86EFAC' if st.ok else '#9AA7C2'}; font-size: 11.5px; border: none;")
+            txt.addWidget(t1)
+            txt.addWidget(t2)
+            hl.addLayout(txt, 1)
+
+            if not st.ok:
+                btn_dl = QPushButton(st.action_label or "Install")
+                btn_dl.setObjectName("Primary")
+                btn_dl.clicked.connect(lambda _=False, k=st.key, n=st.name: self._install(k, n))
+                hl.addWidget(btn_dl)
+                if st.download_url:
+                    btn_web = QPushButton("Releases ↗")
+                    btn_web.clicked.connect(lambda _=False, u=st.download_url: QDesktopServices.openUrl(QUrl(u)))
+                    hl.addWidget(btn_web)
+            else:
+                ok_lbl = QLabel("Ready")
+                ok_lbl.setStyleSheet("color: #4ADE80; font-weight: 600; font-size: 12px; border: none;")
+                hl.addWidget(ok_lbl)
+
+            self.rows_box.addWidget(card)
+
+    def _install(self, key: str, name: str) -> None:
+        self.progress.setValue(0)
+        self.progress.setVisible(True)
+        self.status_lbl.setStyleSheet("color: #C4BBFF; font-size: 12px;")
+        self.status_lbl.setText(f"Downloading & installing {name}...")
+        self._worker = _ToolInstallWorker(key)
+        self._worker.progress.connect(self.progress.setValue)
+        self._worker.finished.connect(self._on_done)
+        self._worker.failed.connect(self._on_err)
+        threading.Thread(target=self._worker.run, daemon=True).start()
+
+    def _on_done(self, msg: str) -> None:
+        self.progress.setVisible(False)
+        self.status_lbl.setStyleSheet("color: #4ADE80; font-size: 12px;")
+        self.status_lbl.setText(msg)
+        self._rebuild()
+
+    def _on_err(self, msg: str) -> None:
+        self.progress.setVisible(False)
+        self.status_lbl.setStyleSheet("color: #F87171; font-size: 12px;")
+        self.status_lbl.setText(f"Install failed: {msg}")
+
+
+# ---------------------------------------------------------------------------
+# Base ROM Vault Dialog
+# ---------------------------------------------------------------------------
+
+class BaseRomVaultDialog(QDialog):
+    """Manage clean base ROMs for seed rolling and Archipelago patching."""
+
+    def __init__(self, focus_key: str = "", parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Base ROM Vault")
+        self.resize(780, 520)
+        self.focus_key = focus_key
+        self.prefs = load_roller_prefs()
+        self.slots: list[VaultSlot] = []
+
+        lay = QVBoxLayout(self)
+        lay.setSpacing(10)
+
+        info = QLabel(
+            "Link your clean base ROMs once here. Both Roll Seed and Archipelago Join will automatically "
+            "grab the right base ROM whenever they patch a seed — no browsing every time."
+        )
+        info.setWordWrap(True)
+        info.setStyleSheet("color: #9AA7C2; font-size: 12px;")
+        lay.addWidget(info)
+
+        top = QHBoxLayout()
+        top.setSpacing(8)
+        self.search_edit = QLineEdit()
+        self.search_edit.setPlaceholderText("Filter games (e.g. Soul Blazer, Link to the Past, Emerald)...")
+        self.search_edit.textChanged.connect(self._rebuild_table)
+        top.addWidget(self.search_edit, 1)
+
+        btn_scan = QPushButton("Scan ROM Folder...")
+        btn_scan.setToolTip("Scan a folder of clean ROMs and auto-match them to games in the vault")
+        btn_scan.clicked.connect(self._scan_folder)
+        top.addWidget(btn_scan)
+
+        btn_add = QPushButton("+ Add Custom...")
+        btn_add.setToolTip("Add a base ROM for any other game not listed below")
+        btn_add.clicked.connect(self._add_custom)
+        top.addWidget(btn_add)
+        lay.addLayout(top)
+
+        self.table = QTableWidget(0, 4)
+        self.table.setHorizontalHeaderLabels(["Status", "Game / Base ROM", "Linked File", "Action"])
+        self.table.verticalHeader().setVisible(False)
+        self.table.setAlternatingRowColors(True)
+        self.table.setSelectionMode(QTableWidget.SelectionMode.NoSelection)
+        hdr = self.table.horizontalHeader()
+        hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)
+        hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        self.table.setColumnWidth(1, 240)
+        lay.addWidget(self.table, 1)
+
+        bot = QHBoxLayout()
+        self.summary_lbl = QLabel("")
+        self.summary_lbl.setStyleSheet("color: #9AA7C2; font-size: 12px;")
+        bot.addWidget(self.summary_lbl, 1)
+
+        btn_done = QPushButton("Done")
+        btn_done.setObjectName("Primary")
+        btn_done.clicked.connect(self.accept)
+        bot.addWidget(btn_done)
+        lay.addLayout(bot)
+
+        self._rebuild_table()
+
+    def _rebuild_table(self) -> None:
+        self.prefs = load_roller_prefs()
+        base_roms = self.prefs.get("base_roms", {})
+        query = self.search_edit.text().strip().lower()
+        all_slots = get_all_vault_slots(self.prefs)
+
+        # Put focus_key first if provided, then linked ROMs, then remaining alphabetically
+        def _sort_key(s: VaultSlot):
+            is_focus = 0 if (self.focus_key and s.key == self.focus_key) else 1
+            rp = str(base_roms.get(s.key, "")).strip()
+            has_rom = 0 if (rp and os.path.isfile(rp)) else 1
+            return (is_focus, has_rom, s.console != "SNES", s.label.lower())
+
+        filtered = [
+            s
+            for s in sorted(all_slots, key=_sort_key)
+            if not query or query in s.label.lower() or query in s.console.lower() or query in s.ap_game.lower()
+        ]
+        self.slots = filtered
+        self.table.setRowCount(len(filtered))
+
+        ready_count = sum(1 for s in all_slots if os.path.isfile(str(base_roms.get(s.key, ""))))
+        self.summary_lbl.setText(f"{ready_count} of {len(all_slots)} base ROMs linked  ·  Saved automatically")
+
+        for row, slot in enumerate(filtered):
+            rp = str(base_roms.get(slot.key, "")).strip()
+            exists = bool(rp and os.path.isfile(rp))
+
+            if exists:
+                st_item = QTableWidgetItem("✓ Ready")
+                st_item.setForeground(QColor("#4ADE80"))
+            elif rp:
+                st_item = QTableWidgetItem("⚠ Missing")
+                st_item.setForeground(QColor("#FBBF24"))
+            else:
+                st_item = QTableWidgetItem("○ Not Set")
+                st_item.setForeground(QColor("#6E7B96"))
+            st_item.setFlags(Qt.ItemFlag.ItemIsEnabled)
+            self.table.setItem(row, 0, st_item)
+
+            g_item = QTableWidgetItem(f"{slot.label}  [{slot.console}]")
+            g_item.setFlags(Qt.ItemFlag.ItemIsEnabled)
+            if self.focus_key and slot.key == self.focus_key:
+                g_item.setForeground(QColor("#C4BBFF"))
+            self.table.setItem(row, 1, g_item)
+
+            f_text = Path(rp).name if rp else (slot.hint or "—")
+            f_item = QTableWidgetItem(f_text)
+            f_item.setToolTip(rp or f"Click Set... to link your {slot.label} base ROM")
+            f_item.setForeground(QColor("#EAECEF") if exists else QColor("#6E7B96"))
+            f_item.setFlags(Qt.ItemFlag.ItemIsEnabled)
+            self.table.setItem(row, 2, f_item)
+
+            act_w = QWidget()
+            act_l = QHBoxLayout(act_w)
+            act_l.setContentsMargins(4, 2, 4, 2)
+            act_l.setSpacing(6)
+            btn_set = QPushButton("Change..." if exists else "Set...")
+            btn_set.setStyleSheet("padding: 3px 10px; font-size: 11.5px;")
+            btn_set.clicked.connect(lambda _=False, s=slot: self._set_slot(s))
+            act_l.addWidget(btn_set)
+            if rp:
+                btn_clr = QPushButton("Clear")
+                btn_clr.setStyleSheet("padding: 3px 8px; font-size: 11.5px; color: #FCA5A5;")
+                btn_clr.clicked.connect(lambda _=False, s=slot: self._clear_slot(s))
+                act_l.addWidget(btn_clr)
+            self.table.setCellWidget(row, 3, act_w)
+            self.table.setRowHeight(row, 38)
+
+    def _set_slot(self, slot: VaultSlot) -> None:
+        cur = str(self.prefs.get("base_roms", {}).get(slot.key, "")).strip()
+        start_dir = str(Path(cur).parent) if cur and Path(cur).parent.is_dir() else str(Path.home())
+        if slot.exts:
+            ext_globs = " ".join(f"*{e}" for e in slot.exts)
+            qt_flt = f"{slot.console} ROMs ({ext_globs});;All Files (*)"
+            kd_flt = f"{slot.console} ROMs ({ext_globs})|All Files (*)"
+        else:
+            qt_flt = "All Retro ROMs (*.sfc *.smc *.nes *.gb *.gbc *.gba *.z64 *.n64 *.v64 *.md *.gen *.bin *.cue *.chd);;All Files (*)"
+            kd_flt = "Retro ROMs (*.sfc *.smc *.nes *.gb *.gbc *.gba *.z64 *.n64 *.v64 *.md *.gen *.bin *.cue *.chd)|All Files (*)"
+        path = pick_file_native(self, f"Select Base ROM — {slot.label}", start_dir, qt_flt, kd_flt)
+        if path:
+            save_vault_rom(slot.key, path)
+            self._rebuild_table()
+
+    def _clear_slot(self, slot: VaultSlot) -> None:
+        save_vault_rom(slot.key, "")
+        self._rebuild_table()
+
+    def _add_custom(self) -> None:
+        name, ok = QInputDialog.getText(
+            self,
+            "Add Custom Base ROM",
+            "Game name (e.g. Castlevania: Circle of the Moon):",
+        )
+        if not ok or not name.strip():
+            return
+        clean = name.strip()
+        key = "custom_" + re.sub(r"[^a-z0-9]+", "_", clean.lower()).strip("_")
+        path = pick_file_native(
+            self,
+            f"Select Base ROM — {clean}",
+            str(Path.home()),
+            "All Retro ROMs (*.sfc *.smc *.nes *.gb *.gbc *.gba *.z64 *.n64 *.v64 *.md *.gen *.bin *.cue *.chd *.iso);;All Files (*)",
+            "Retro ROMs (*.sfc *.smc *.nes *.gb *.gbc *.gba *.z64 *.n64 *.v64 *.md *.gen *.bin *.cue *.chd *.iso)|All Files (*)",
+        )
+        if path:
+            save_vault_rom(key, path, custom_label=clean)
+            self._rebuild_table()
+
+    def _scan_folder(self) -> None:
+        folder = pick_dir_native(self, "Choose Folder of Clean Base ROMs to Scan", str(Path.home()))
+        if not folder:
+            return
+        root = Path(folder)
+        if not root.is_dir():
+            return
+
+        # Collect candidate ROM files (max depth 3 so huge drives stay fast)
+        all_exts = {e for s in VAULT_SLOTS for e in s.exts}
+        candidates: list[Path] = []
+        base_depth = len(root.parts)
+        for dirpath, dirnames, filenames in os.walk(root):
+            depth = len(Path(dirpath).parts) - base_depth
+            if depth >= 3:
+                dirnames[:] = []
+            for fn in filenames:
+                p = Path(dirpath) / fn
+                if p.suffix.lower() in all_exts:
+                    candidates.append(p)
+
+        base_roms = self.prefs.setdefault("base_roms", {})
+        matched = 0
+        for slot in VAULT_SLOTS:
+            if os.path.isfile(str(base_roms.get(slot.key, ""))):
+                continue  # Don't overwrite already-linked ROMs
+            if not slot.match_tokens:
+                continue
+            for cand in candidates:
+                if slot.exts and cand.suffix.lower() not in slot.exts:
+                    continue
+                nm = cand.stem.lower()
+                # Special guard: ALttP requires JP 1.0 (Kamigami / Japan)
+                if slot.key == "alttp_jp" and not ("kamigami" in nm or "japan" in nm or "(j)" in nm):
+                    continue
+                # Require at least 2 matching tokens (or all tokens if <= 2)
+                needed = min(2, len(slot.match_tokens))
+                hits = sum(1 for tok in slot.match_tokens if tok in nm)
+                if hits >= needed:
+                    base_roms[slot.key] = str(cand)
+                    matched += 1
+                    break
+
+        if matched > 0:
+            save_roller_prefs(self.prefs)
+            sync_vault_to_ap_host_yaml(self.prefs)
+            self._rebuild_table()
+            QMessageBox.information(
+                self,
+                "Scan Complete",
+                f"Auto-matched {matched} base ROM(s) from:\n{folder}\n\n"
+                "You can review or change any entry in the table.",
+            )
+        else:
+            QMessageBox.information(
+                self,
+                "Scan Complete",
+                "No additional unlinked base ROMs were auto-matched in that folder.\n"
+                "You can still link any game manually with Set... or + Add Custom...",
+            )
