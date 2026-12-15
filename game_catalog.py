@@ -11,7 +11,19 @@ import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QRectF, Qt, QThread, QUrl, Signal
+from PySide6.QtCore import (
+    QEasingCurve,
+    QObject,
+    QParallelAnimationGroup,
+    QPropertyAnimation,
+    QRectF,
+    Qt,
+    QThread,
+    QTimer,
+    QUrl,
+    QVariantAnimation,
+    Signal,
+)
 from PySide6.QtGui import QColor, QCursor, QDesktopServices, QFont, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (
     QDialog,
@@ -956,21 +968,63 @@ class PackInstallerWorker(QThread):
 
 
 class FavoriteStarButton(QPushButton):
-    """Crisp antialiased vector 5-point star button for favoriting games."""
+    """Crisp antialiased vector 5-point star button with pop-in/pop-out animation."""
 
     def __init__(self, is_fav: bool = False, parent=None) -> None:
         super().__init__(parent)
         self._is_fav = is_fav
         self._hovered = False
+        self._star_scale = 1.0
+        self._ring_progress = 0.0  # 0.0 -> 1.0 expanding golden burst on favorite
+        self._pop_anim: QVariantAnimation | None = None
         self.setFixedSize(28, 28)
         self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.setToolTip("Favorite (pin to top)")
         self.setFlat(True)
         self.setStyleSheet("QPushButton { background: transparent; border: none; }")
 
-    def set_favorite(self, is_fav: bool) -> None:
+    def set_favorite(self, is_fav: bool, animate: bool = False) -> None:
         self._is_fav = is_fav
-        self.update()
+        if animate:
+            if self._pop_anim is not None:
+                self._pop_anim.stop()
+            anim = QVariantAnimation(self)
+            if is_fav:
+                anim.setDuration(260)
+                anim.setKeyValueAt(0.0, 0.55)
+                anim.setKeyValueAt(0.45, 1.38)
+                anim.setKeyValueAt(0.75, 0.92)
+                anim.setKeyValueAt(1.0, 1.0)
+                anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+            else:
+                anim.setDuration(200)
+                anim.setKeyValueAt(0.0, 1.0)
+                anim.setKeyValueAt(0.4, 0.65)
+                anim.setKeyValueAt(0.8, 1.12)
+                anim.setKeyValueAt(1.0, 1.0)
+                anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+
+            def _on_val(val) -> None:
+                self._star_scale = float(val)
+                if is_fav:
+                    self._ring_progress = min(1.0, anim.currentTime() / max(1, anim.duration()))
+                else:
+                    self._ring_progress = 0.0
+                self.update()
+
+            def _on_done() -> None:
+                self._star_scale = 1.0
+                self._ring_progress = 0.0
+                self.update()
+
+            anim.valueChanged.connect(_on_val)
+            anim.finished.connect(_on_done)
+            self._pop_anim = anim
+            anim.start()
+        else:
+            self._star_scale = 1.0
+            self._ring_progress = 0.0
+            self.update()
 
     def enterEvent(self, event) -> None:
         self._hovered = True
@@ -994,8 +1048,22 @@ class FavoriteStarButton(QPushButton):
         p.setPen(QPen(border, 1.25))
         p.drawEllipse(QRectF(1.5, 1.5, self.width() - 3.0, self.height() - 3.0))
 
-        # Vector 5-point star
         cx, cy = self.width() / 2.0, self.height() / 2.0 + 0.4
+
+        # Subtle expanding golden ring when popping in
+        if 0.0 < self._ring_progress < 1.0:
+            ring_r = 4.5 + self._ring_progress * 8.5
+            ring_alpha = int((1.0 - self._ring_progress) * 210)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(QColor(251, 191, 36, ring_alpha), 1.6))
+            p.drawEllipse(QRectF(cx - ring_r, cy - ring_r, ring_r * 2.0, ring_r * 2.0))
+
+        # Vector 5-point star with pop scale transform
+        p.save()
+        p.translate(cx, cy)
+        p.scale(self._star_scale, self._star_scale)
+        p.translate(-cx, -cy)
+
         r_outer = 7.4
         r_inner = 3.2
         star = QPainterPath()
@@ -1018,6 +1086,7 @@ class FavoriteStarButton(QPushButton):
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.setPen(QPen(stroke, 1.45, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
         p.drawPath(star)
+        p.restore()
         p.end()
 
 
@@ -1097,9 +1166,9 @@ class GameCard(QFrame):
         badge_row.addStretch()
         lay.addLayout(badge_row)
 
-    def set_favorite(self, is_fav: bool) -> None:
+    def set_favorite(self, is_fav: bool, animate: bool = False) -> None:
         self._is_fav = is_fav
-        self.star_btn.set_favorite(is_fav)
+        self.star_btn.set_favorite(is_fav, animate=animate)
 
     def apply_card_size(self, card_w: int) -> None:
         art_w = max(180, card_w - 20)
@@ -1168,6 +1237,7 @@ class GameCatalogDialog(QDialog):
         self.on_packs_changed = on_packs_changed
         self.cards: dict[str, GameCard] = {}
         self.installer: PackInstallerWorker | None = None
+        self._zip_group: QParallelAnimationGroup | None = None
 
         self.setWindowTitle("Rando Launcher — Game Library")
         self.setWindowFlags(
@@ -1372,15 +1442,57 @@ class GameCatalogDialog(QDialog):
         )
 
     def _on_fav_toggled(self, game_id: str) -> None:
-        if game_id in self._favorites:
-            self._favorites.remove(game_id)
-        else:
+        is_now_fav = game_id not in self._favorites
+        if is_now_fav:
             self._favorites.add(game_id)
+        else:
+            self._favorites.discard(game_id)
         save_favorite_ids(self._favorites)
         if game_id in self.cards:
-            self.cards[game_id].set_favorite(game_id in self._favorites)
+            self.cards[game_id].set_favorite(is_now_fav, animate=True)
+        # Brief 140ms beat so the star pop registers, then smoothly zip cards into their new slots
+        QTimer.singleShot(140, lambda gid=game_id: self._animate_resort(gid))
+
+    def _animate_resort(self, focus_game_id: str) -> None:
+        if self._zip_group is not None:
+            self._zip_group.stop()
+            self._zip_group = None
+
+        # FIRST: capture current positions of visible cards
+        old_pos: dict[str, object] = {}
+        for card in self._ordered_cards:
+            if card.isVisible():
+                old_pos[card.game.id] = card.pos()
+
+        # LAST: re-sort and compute new target positions
         self._sort_cards()
         self._reflow_grid(self.width(), force=True)
+        self.grid.activate()
+
+        # INVERT & PLAY: animate every moved card from old_pos -> new_pos
+        group = QParallelAnimationGroup(self)
+        focus_card = self.cards.get(focus_game_id)
+        if focus_card is not None:
+            focus_card.raise_()
+
+        for card in self._ordered_cards:
+            if not card.isVisible():
+                continue
+            start_pt = old_pos.get(card.game.id)
+            end_pt = card.pos()
+            if start_pt is None or start_pt == end_pt:
+                continue
+            card.move(start_pt)
+            anim = QPropertyAnimation(card, b"pos", group)
+            anim.setStartValue(start_pt)
+            anim.setEndValue(end_pt)
+            anim.setDuration(340 if card.game.id == focus_game_id else 290)
+            anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+            group.addAnimation(anim)
+
+        if group.animationCount() > 0:
+            self._zip_group = group
+            group.start()
 
     def _reflow_grid(self, total_w: int, force: bool = False) -> None:
         avail_w = max(680, total_w - 64)
