@@ -28,11 +28,20 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-APP_DIR = Path(__file__).resolve().parent
+SCRIPT_DIR = Path(__file__).resolve().parent
+APP_DIR = (
+    SCRIPT_DIR.parent
+    if SCRIPT_DIR.name == "snes-randomizer-launcher" and (SCRIPT_DIR.parent / "A Link to the Past").is_dir()
+    else SCRIPT_DIR
+)
 ROLLER_PREFS_PATH = APP_DIR / "roller-prefs.json"
-PRESETS_TRACKED_PATH = APP_DIR / "alttpr-presets.json"
+PRESETS_TRACKED_PATH = SCRIPT_DIR / "alttpr-presets.json"
 PRESETS_DECK_PATH = APP_DIR / "alttpr-presets-deck.json"
-AP_DATA_DIR = Path.home() / ".local" / "share" / "Archipelago"
+AP_DATA_DIR = (
+    Path(r"C:\ProgramData\Archipelago")
+    if os.name == "nt"
+    else Path.home() / ".local" / "share" / "Archipelago"
+)
 AP_HOST_YAML = AP_DATA_DIR / "host.yaml"
 AP_TEMPLATES_DIR = AP_DATA_DIR / "Players" / "Templates"
 AP_WORLDS_DIR = AP_DATA_DIR / "worlds"
@@ -72,6 +81,18 @@ class GameRollerSpec:
 
 
 def find_archipelago_appimage() -> Path | None:
+    if os.name == "nt":
+        candidates = [
+            Path(r"C:\ProgramData\Archipelago\ArchipelagoLauncher.exe"),
+            Path(r"C:\ProgramData\Archipelago\ArchipelagoSNIClient.exe"),
+            Path(r"C:\ProgramData\Archipelago\ArchipelagoGenerate.exe"),
+            Path(r"C:\Program Files\Archipelago\ArchipelagoLauncher.exe"),
+            APP_DIR / "tools" / "Archipelago" / "ArchipelagoLauncher.exe",
+        ]
+        for c in candidates:
+            if c.is_file():
+                return c
+        return None
     candidates = [
         Path.home() / "Applications" / "Archipelago.AppImage",
         Path.home() / "Games" / "Archipelago.AppImage",

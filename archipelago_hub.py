@@ -66,12 +66,24 @@ from seed_roller import (
     load_roller_prefs,
 )
 
-APP_DIR = Path(__file__).resolve().parent
+SCRIPT_DIR = Path(__file__).resolve().parent
+APP_DIR = (
+    SCRIPT_DIR.parent
+    if SCRIPT_DIR.name == "snes-randomizer-launcher" and (SCRIPT_DIR.parent / "A Link to the Past").is_dir()
+    else SCRIPT_DIR
+)
 AP_ROOMS_PATH = APP_DIR / "ap-rooms.json"
 AP_ROOMS_DIR = APP_DIR / "AP Rooms"
 AP_YAMLS_DIR = APP_DIR / "Archipelago YAMLs"
-AP_OVERLAY_PATH = APP_DIR / "ap-overlay.py"
+AP_OVERLAY_PATH = SCRIPT_DIR / "ap-overlay.py"
 PREFS_PATH = APP_DIR / "launcher-prefs.json"
+
+
+def _open_folder_native(path: Path) -> None:
+    if os.name == "nt":
+        os.startfile(str(path))
+    else:
+        subprocess.Popen(["xdg-open", str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 # ---------------------------------------------------------------------------
@@ -261,7 +273,7 @@ def patch_ap_file_sync(
     """Patch a downloaded/local .ap* file using Archipelago SNI Client (with no-op xdg-open shim)."""
     ap_bin = find_archipelago_appimage()
     if ap_bin is None:
-        raise FileNotFoundError("Archipelago AppImage not found. Click 'Setup Check' above to download it.")
+        raise FileNotFoundError("Archipelago not found. Click 'Setup Check' above to download it.")
 
     # Make sure Base ROM Vault paths are synced into Archipelago's host.yaml
     sync_vault_to_ap_host_yaml()
@@ -424,7 +436,7 @@ class _LocalGenerateWorker(QObject):
         try:
             ap_bin = find_archipelago_appimage()
             if ap_bin is None:
-                raise FileNotFoundError("Archipelago AppImage not found. Use 'Setup Check' above to download it.")
+                raise FileNotFoundError("Archipelago not found. Use 'Setup Check' above to download it.")
             sync_vault_to_ap_host_yaml()
             self.output_dir.mkdir(parents=True, exist_ok=True)
             with tempfile.TemporaryDirectory(prefix="rando_ap_gen_") as tmp_str:
@@ -633,7 +645,7 @@ class ArchipelagoHubDialog(QDialog):
         self.yaml_scroll.setWidget(self.yaml_opts_host)
         lay.addWidget(self.yaml_scroll, 1)
 
-        self.yaml_status = QLabel("Saves into ~/Games/SNES Randomizers/Archipelago YAMLs/")
+        self.yaml_status = QLabel(f"Saves into {AP_YAMLS_DIR}")
         self.yaml_status.setStyleSheet("color: #8895B0; font-size: 11.5px;")
         lay.addWidget(self.yaml_status)
 
@@ -806,7 +818,7 @@ class ArchipelagoHubDialog(QDialog):
 
     def _open_yamls_folder(self) -> None:
         AP_YAMLS_DIR.mkdir(parents=True, exist_ok=True)
-        subprocess.Popen(["xdg-open", str(AP_YAMLS_DIR)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        _open_folder_native(AP_YAMLS_DIR)
 
     # =======================================================================
     # TAB 2: HOST MULTIWORLD
@@ -854,7 +866,7 @@ class ArchipelagoHubDialog(QDialog):
 
         actions = QHBoxLayout()
         actions.setSpacing(8)
-        self.btn_gen_local = QPushButton("Generate Locally (AppImage)")
+        self.btn_gen_local = QPushButton("Generate Locally (Archipelago)")
         self.btn_gen_local.clicked.connect(self._host_generate_local)
         actions.addWidget(self.btn_gen_local)
         actions.addStretch(1)
@@ -955,7 +967,7 @@ class ArchipelagoHubDialog(QDialog):
         self.host_status.setText(
             f"✓ Created {zip_path.name}! Upload it on archipelago.gg → Generate → Create New Room → send the room link to your friends."
         )
-        subprocess.Popen(["xdg-open", str(AP_YAMLS_DIR)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        _open_folder_native(AP_YAMLS_DIR)
         QDesktopServices.openUrl(QUrl("https://archipelago.gg/uploads"))
 
     def _host_generate_local(self) -> None:
@@ -987,7 +999,7 @@ class ArchipelagoHubDialog(QDialog):
         box.addButton("OK", QMessageBox.ButtonRole.AcceptRole)
         box.exec()
         if box.clickedButton() == b_open:
-            subprocess.Popen(["xdg-open", str(AP_ROOMS_DIR)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            _open_folder_native(AP_ROOMS_DIR)
         elif box.clickedButton() == b_web:
             QDesktopServices.openUrl(QUrl("https://archipelago.gg/uploads"))
 

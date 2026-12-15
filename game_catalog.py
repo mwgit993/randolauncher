@@ -29,9 +29,14 @@ from PySide6.QtWidgets import (
 
 from seed_roller import can_roll_game
 
-APP_DIR = Path(__file__).resolve().parent
+SCRIPT_DIR = Path(__file__).resolve().parent
+APP_DIR = (
+    SCRIPT_DIR.parent
+    if SCRIPT_DIR.name == "snes-randomizer-launcher" and (SCRIPT_DIR.parent / "A Link to the Past").is_dir()
+    else SCRIPT_DIR
+)
 PREFS_PATH = APP_DIR / "launcher-prefs.json"
-BOXART_DIR = APP_DIR / "assets" / "boxart"
+BOXART_DIR = SCRIPT_DIR / "assets" / "boxart"
 
 
 def load_favorite_ids() -> set[str]:
@@ -57,8 +62,12 @@ def save_favorite_ids(favs: set[str]) -> None:
         data = {}
     data["favorite_games"] = sorted(favs)
     PREFS_PATH.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-POPTRACKER_BIN = APP_DIR / "bin" / "PopTracker.AppImage"
-POPTRACKER_PACKS_DIR = Path.home() / "PopTracker" / "packs"
+if os.name == "nt":
+    POPTRACKER_BIN = APP_DIR / "tools" / "poptracker" / "poptracker.exe"
+    POPTRACKER_PACKS_DIR = APP_DIR / "tools" / "poptracker" / "packs"
+else:
+    POPTRACKER_BIN = APP_DIR / "bin" / "PopTracker.AppImage"
+    POPTRACKER_PACKS_DIR = Path.home() / "PopTracker" / "packs"
 
 LIBRETRO_BOXART_BASE = (
     "https://raw.githubusercontent.com/libretro-thumbnails/"

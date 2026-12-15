@@ -18,8 +18,136 @@ import time
 
 PLUGIN_NAME = "snes_rando_deck_snapper"
 PIN_PLUGIN_NAME = "snes_rando_timer_pin"
-TASKBAR_MARKER = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".taskbar-restore")
-PREFS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "launcher-prefs.json")
+_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+_BASE_DIR = (
+    os.path.dirname(_SCRIPT_DIR)
+    if os.path.basename(_SCRIPT_DIR) == "snes-randomizer-launcher"
+    and os.path.isdir(os.path.join(os.path.dirname(_SCRIPT_DIR), "A Link to the Past"))
+    else _SCRIPT_DIR
+)
+TASKBAR_MARKER = os.path.join(_BASE_DIR, ".taskbar-restore")
+PREFS_FILE = os.path.join(_BASE_DIR, "launcher-prefs.json")
+
+
+def _win32_get_taskbar_autohide() -> bool:
+    import ctypes
+    from ctypes import wintypes
+
+    class APPBARDATA(ctypes.Structure):
+        _fields_ = [
+            ("cbSize", wintypes.DWORD),
+            ("hWnd", wintypes.HWND),
+            ("uCallbackMessage", wintypes.UINT),
+            ("uEdge", wintypes.UINT),
+            ("rc", wintypes.RECT),
+            ("lParam", ctypes.c_ssize_t),
+        ]
+
+    abd = APPBARDATA()
+    abd.cbSize = ctypes.sizeof(APPBARDATA)
+    state = ctypes.windll.shell32.SHAppBarMessage(0x00000004, ctypes.byref(abd))
+    return bool(state & 0x01)
+
+
+def _win32_set_taskbar_autohide(auto_hide: bool) -> None:
+    import ctypes
+    from ctypes import wintypes
+
+    class APPBARDATA(ctypes.Structure):
+        _fields_ = [
+            ("cbSize", wintypes.DWORD),
+            ("hWnd", wintypes.HWND),
+            ("uCallbackMessage", wintypes.UINT),
+            ("uEdge", wintypes.UINT),
+            ("rc", wintypes.RECT),
+            ("lParam", ctypes.c_ssize_t),
+        ]
+
+    tray = ctypes.windll.user32.FindWindowW("Shell_TrayWnd", None)
+    abd = APPBARDATA()
+    abd.cbSize = ctypes.sizeof(APPBARDATA)
+    abd.hWnd = tray
+    abd.lParam = 1 if auto_hide else 0
+    ctypes.windll.shell32.SHAppBarMessage(0x0000000A, ctypes.byref(abd))
+
+
+def _win32_snap_window(hwnd: int, x: int, y: int, width: int, height: int) -> None:
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    dwmapi = ctypes.windll.dwmapi
+    user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+    win_rect = wintypes.RECT()
+    ext_rect = wintypes.RECT()
+    pad_l = pad_t = pad_r = pad_b = 0
+    if user32.GetWindowRect(hwnd, ctypes.byref(win_rect)) and dwmapi.DwmGetWindowAttribute(
+        hwnd, 9, ctypes.byref(ext_rect), ctypes.sizeof(ext_rect)
+    ) == 0:
+        pad_l = max(0, ext_rect.left - win_rect.left)
+        pad_t = max(0, ext_rect.top - win_rect.top)
+        pad_r = max(0, win_rect.right - ext_rect.right)
+        pad_b = max(0, win_rect.bottom - ext_rect.bottom)
+    user32.SetWindowPos(
+        hwnd, 0, x - pad_l, y - pad_t, width + pad_l + pad_r, height + pad_t + pad_b, 0x0044
+    )
+
+
+def _win32_find_windows() -> tuple[int | None, int | None]:
+    """Return (emu_hwnd, poptracker_hwnd) on Windows."""
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    kernel32 = ctypes.windll.kernel32
+    psapi = ctypes.windll.psapi
+
+    emu_hwnd = None
+    trk_hwnd = None
+
+    WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def _cb(hwnd, _lparam):
+        nonlocal emu_hwnd, trk_hwnd
+        if not user32.IsWindowVisible(hwnd):
+            return True
+        length = user32.GetWindowTextLengthW(hwnd)
+        if length <= 0:
+            return True
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        proc_name = ""
+        hproc = kernel32.OpenProcess(0x0410, False, pid.value)
+        if hproc:
+            try:
+                buf = ctypes.create_unicode_buffer(260)
+                if psapi.GetModuleBaseNameW(hproc, None, buf, 260):
+                    proc_name = buf.value.lower()
+            finally:
+                kernel32.CloseHandle(hproc)
+        if not proc_name:
+            return True
+        if emu_hwnd is None and proc_name in ("snes9x-x64.exe", "snes9x.exe", "retroarch.exe", "emuhawk.exe"):
+            emu_hwnd = hwnd
+        elif trk_hwnd is None and proc_name == "poptracker.exe":
+            trk_hwnd = hwnd
+        return True
+
+    user32.EnumWindows(WNDENUMPROC(_cb), 0)
+    return emu_hwnd, trk_hwnd
+
+
+def _win32_screen_rect(cover_taskbar: bool) -> tuple[int, int, int, int]:
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    if cover_taskbar:
+        return 0, 0, user32.GetSystemMetrics(0), user32.GetSystemMetrics(1)
+    wa = wintypes.RECT()
+    if user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(wa), 0):  # SPI_GETWORKAREA
+        return wa.left, wa.top, wa.right - wa.left, wa.bottom - wa.top
+    return 0, 0, user32.GetSystemMetrics(0), user32.GetSystemMetrics(1)
 
 
 def get_saved_emu_ratio() -> float:
@@ -37,7 +165,17 @@ def get_saved_emu_ratio() -> float:
 
 
 def hide_plasma_panel() -> None:
-    """Switch KDE Plasma panel to autohide during fullscreen borderless sessions (like Windows SetTaskbarAutoHide)."""
+    """Switch KDE Plasma panel (or Windows taskbar) to autohide during fullscreen borderless sessions."""
+    if os.name == "nt":
+        try:
+            if not _win32_get_taskbar_autohide():
+                with open(TASKBAR_MARKER, "w", encoding="utf-8") as f:
+                    f.write("restore\n")
+                _win32_set_taskbar_autohide(True)
+                time.sleep(0.3)
+        except Exception:
+            pass
+        return
     try:
         cur = subprocess.check_output(
             ["qdbus6", "org.kde.plasmashell", "/PlasmaShell", "evaluateScript",
@@ -57,8 +195,18 @@ def hide_plasma_panel() -> None:
 
 
 def restore_plasma_panel() -> None:
-    """Restore KDE Plasma panel hiding to 'none' if we hid it."""
+    """Restore KDE Plasma panel (or Windows taskbar) hiding if we hid it."""
     if not os.path.isfile(TASKBAR_MARKER):
+        return
+    if os.name == "nt":
+        try:
+            _win32_set_taskbar_autohide(False)
+        except Exception:
+            pass
+        try:
+            os.remove(TASKBAR_MARKER)
+        except OSError:
+            pass
         return
     try:
         subprocess.run(
@@ -75,7 +223,14 @@ def restore_plasma_panel() -> None:
 
 
 def detect_screen_size() -> tuple[int, int]:
-    """Detect primary screen width and height on KDE Plasma 6 Wayland."""
+    """Detect primary screen width and height."""
+    if os.name == "nt":
+        try:
+            import ctypes
+            user32 = ctypes.windll.user32
+            return int(user32.GetSystemMetrics(0)), int(user32.GetSystemMetrics(1))
+        except Exception:
+            return 1920, 1080
     try:
         out = subprocess.check_output(["kscreen-doctor", "-o"], text=True, stderr=subprocess.DEVNULL, timeout=3)
         for line in out.splitlines():
@@ -348,6 +503,17 @@ def _build_kwin_js(layout: str, cover_taskbar: bool = True) -> str:
 
 
 def snap_once(layout: str = "auto", cover_taskbar: bool = True) -> bool:
+    if os.name == "nt":
+        sx, sy, sw, sh = _win32_screen_rect(cover_taskbar)
+        geo = compute_geometries(sw, sh, layout)
+        emu_hwnd, trk_hwnd = _win32_find_windows()
+        if emu_hwnd:
+            ex, ey, ew, eh = geo["emu"]
+            _win32_snap_window(emu_hwnd, sx + ex, sy + ey, ew, eh)
+        if trk_hwnd:
+            tx, ty, tw, th = geo["trk"]
+            _win32_snap_window(trk_hwnd, sx + tx, sy + ty, tw, th)
+        return bool(emu_hwnd or trk_hwnd)
     script = _build_kwin_js(layout, cover_taskbar=cover_taskbar)
     tmp_path = None
     try:
@@ -378,6 +544,8 @@ def snap_once(layout: str = "auto", cover_taskbar: bool = True) -> bool:
 
 def install_timer_pin() -> bool:
     """Keep a tiny KWin hook loaded so clicking RetroArch/PopTracker immediately re-raises the Timer."""
+    if os.name == "nt":
+        return True
     pin_js = """
 (function() {
     function raiseTimer() {
@@ -416,6 +584,8 @@ def install_timer_pin() -> bool:
 
 
 def unload_timer_pin() -> None:
+    if os.name == "nt":
+        return
     subprocess.run(["qdbus6", "org.kde.KWin", "/Scripting", "unloadScript", PIN_PLUGIN_NAME],
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
 

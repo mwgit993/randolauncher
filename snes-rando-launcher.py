@@ -70,7 +70,12 @@ from seed_roller import (
     save_roller_prefs,
 )
 
-APP_DIR = Path(__file__).resolve().parent
+SCRIPT_DIR = Path(__file__).resolve().parent
+APP_DIR = (
+    SCRIPT_DIR.parent
+    if SCRIPT_DIR.name == "snes-randomizer-launcher" and (SCRIPT_DIR.parent / "A Link to the Past").is_dir()
+    else SCRIPT_DIR
+)
 BIN_DIR = APP_DIR / "bin"
 PREFS_PATH = APP_DIR / "launcher-prefs.json"
 RUNS_PATH = APP_DIR / "runs.json"
@@ -78,33 +83,72 @@ STATE_PATH = APP_DIR / "timer-state.json"
 AP_ROOMS_PATH = APP_DIR / "ap-rooms.json"
 MSU_DIR = APP_DIR / "MSU-1 Packs"
 MSU_ACTIVE_PATH = APP_DIR / ".msu-active.json"
-PRESETS_TRACKED_PATH = APP_DIR / "alttpr-presets.json"
+PRESETS_TRACKED_PATH = SCRIPT_DIR / "alttpr-presets.json"
 PRESETS_DECK_PATH = APP_DIR / "alttpr-presets-deck.json"
 RA_APPEND_CFG = APP_DIR / "retroarch-rando.cfg"
-ICON_PATH = APP_DIR / "snes-rando.png"
-TIMER_PATH = APP_DIR / "snes-timer.py"
-AP_OVERLAY_PATH = APP_DIR / "ap-overlay.py"
-SPLIT_EDITOR_PATH = APP_DIR / "split_editor.py"
-SNAPPER_PATH = APP_DIR / "kwin_snap.py"
-ROLLER_PATH = APP_DIR / "roll_alttpr.py"
+ICON_PATH = SCRIPT_DIR / ("snes-rando.ico" if os.name == "nt" else "snes-rando.png")
+TIMER_PATH = SCRIPT_DIR / "snes-timer.py"
+AP_OVERLAY_PATH = SCRIPT_DIR / "ap-overlay.py"
+SPLIT_EDITOR_PATH = SCRIPT_DIR / "split_editor.py"
+SNAPPER_PATH = SCRIPT_DIR / "kwin_snap.py"
+ROLLER_PATH = SCRIPT_DIR / "roll_alttpr.py"
 
-POPTRACKER_CFG = Path.home() / ".config" / "PopTracker" / "PopTracker.json"
-POPTRACKER_BIN = BIN_DIR / "PopTracker.AppImage"
-SNI_BIN = BIN_DIR / "sni"
-_AP_CANDIDATES = [
-    Path.home() / "Games" / "Archipelago.AppImage",
-    Path.home() / "Applications" / "Archipelago_0.6.6_linux-x86_64.AppImage",
-    *sorted((Path.home() / "Applications").glob("Archipelago*.AppImage")),
-    *sorted((Path.home() / "Games").glob("Archipelago*.AppImage")),
-]
-ARCHIPELAGO_BIN = next((p for p in _AP_CANDIDATES if p.is_file()), _AP_CANDIDATES[0])
-RA_CORES_DIR = Path.home() / ".var" / "app" / "org.libretro.RetroArch" / "config" / "retroarch" / "cores"
+if os.name == "nt":
+    POPTRACKER_CFG = Path(os.environ.get("APPDATA", str(Path.home() / "AppData" / "Roaming"))) / "PopTracker" / "PopTracker.json"
+    POPTRACKER_BIN = APP_DIR / "tools" / "poptracker" / "poptracker.exe"
+    SNI_BIN = APP_DIR / "tools" / "sni" / "sni.exe"
+    SNES9X_BIN = APP_DIR / "tools" / "snes9x-1.63-nwa-win32-x64" / "snes9x-x64.exe"
+    _AP_CANDIDATES = [
+        Path(r"C:\ProgramData\Archipelago\ArchipelagoSNIClient.exe"),
+        Path(r"C:\ProgramData\Archipelago\ArchipelagoLauncher.exe"),
+    ]
+    ARCHIPELAGO_BIN = next((p for p in _AP_CANDIDATES if p.is_file()), _AP_CANDIDATES[0])
+    RA_CORES_DIR = Path(r"C:\RetroArch-Win64\cores")
+else:
+    POPTRACKER_CFG = Path.home() / ".config" / "PopTracker" / "PopTracker.json"
+    POPTRACKER_BIN = BIN_DIR / "PopTracker.AppImage"
+    SNI_BIN = BIN_DIR / "sni"
+    SNES9X_BIN = BIN_DIR / "snes9x"
+    _AP_CANDIDATES = [
+        Path.home() / "Games" / "Archipelago.AppImage",
+        Path.home() / "Applications" / "Archipelago_0.6.6_linux-x86_64.AppImage",
+        *sorted((Path.home() / "Applications").glob("Archipelago*.AppImage")),
+        *sorted((Path.home() / "Games").glob("Archipelago*.AppImage")),
+    ]
+    ARCHIPELAGO_BIN = next((p for p in _AP_CANDIDATES if p.is_file()), _AP_CANDIDATES[0])
+    RA_CORES_DIR = Path.home() / ".var" / "app" / "org.libretro.RetroArch" / "config" / "retroarch" / "cores"
+
 BIZHAWK_CMD = [
     str(Path.home() / ".local" / "bin" / "distrobox-enter"),
     "BizHawkDistro",
     "--",
     str(Path.home() / "Games" / "BizHawk" / "EmuHawkMono.sh"),
 ]
+
+
+def _win_pythonw() -> str:
+    if os.name == "nt":
+        pw = Path(sys.executable).with_name("pythonw.exe")
+        if pw.is_file():
+            return str(pw)
+    return sys.executable
+
+
+def _popen_detached(cmd: list[str], **extra) -> subprocess.Popen:
+    kwargs = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+    kwargs.update(extra)
+    if os.name == "nt":
+        kwargs.setdefault("creationflags", getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    else:
+        kwargs.setdefault("start_new_session", True)
+    return subprocess.Popen(cmd, **kwargs)
+
+
+def open_path_native(target: str) -> None:
+    if os.name == "nt":
+        os.startfile(target)
+    else:
+        subprocess.Popen(["xdg-open", target], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 GAME_FILTERS = [
     "All SNES Games",
@@ -130,12 +174,20 @@ LAYOUT_OPTIONS = [
     ("split_50_emu_left", "50 / 50 Split — Emulator Left | PopTracker Right"),
 ]
 
-EMULATOR_OPTIONS = [
-    ("retroarch_bsnes_mercury", "RetroArch — bsnes-mercury (SNI Auto-Tracking, Recommended)"),
-    ("retroarch_bsnes", "RetroArch — bsnes"),
-    ("retroarch_snes9x", "RetroArch — snes9x"),
-    ("bizhawk", "BizHawk (Distrobox)"),
-]
+EMULATOR_OPTIONS = (
+    [
+        ("snes9x_nwa", "Snes9x-nwa (SNI Auto-Tracking, Recommended)"),
+        ("retroarch_bsnes_mercury", "RetroArch — bsnes-mercury"),
+        ("retroarch_snes9x", "RetroArch — snes9x"),
+    ]
+    if os.name == "nt"
+    else [
+        ("retroarch_bsnes_mercury", "RetroArch — bsnes-mercury (SNI Auto-Tracking, Recommended)"),
+        ("retroarch_bsnes", "RetroArch — bsnes"),
+        ("retroarch_snes9x", "RetroArch — snes9x"),
+        ("bizhawk", "BizHawk (Distrobox)"),
+    ]
+)
 
 DARK_QSS = """
 * {
@@ -402,8 +454,10 @@ def save_json_file(path: Path, data) -> None:
 
 
 def discover_poptracker_packs() -> list[dict]:
-    """Auto-discover PopTracker packs (.zip and directories) across standard Linux locations."""
+    """Auto-discover PopTracker packs (.zip and directories) across standard locations."""
     search_dirs = [
+        APP_DIR / "tools" / "poptracker" / "packs",
+        Path.home() / "Documents" / "My Games" / "emu" / "poptracker" / "packs",
         Path.home() / "PopTracker" / "packs",
         Path.home() / ".local" / "share" / "PopTracker" / "packs",
         BIN_DIR / "packs",
@@ -684,6 +738,23 @@ def update_poptracker_config(pack: dict | None, at_uri: str | None = None, at_sl
 
 
 def close_all_apps() -> None:
+    if os.name == "nt":
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        for img in ("snes9x-x64.exe", "snes9x.exe", "retroarch.exe", "EmuHawk.exe", "poptracker.exe", "ArchipelagoSNIClient.exe"):
+            subprocess.run(["taskkill", "/IM", img], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
+        time.sleep(0.35)
+        for img in ("snes9x-x64.exe", "snes9x.exe", "retroarch.exe", "poptracker.exe", "sni.exe"):
+            subprocess.run(["taskkill", "/F", "/IM", img], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
+        try:
+            from kwin_snap import restore_plasma_panel
+            restore_plasma_panel()
+        except Exception:
+            pass
+        try:
+            run_sync()
+        except Exception:
+            pass
+        return
     # Close PopTracker gracefully via KWin first so SDL2/OpenGL exits cleanly without a crash dialog
     import tempfile
     js = """
@@ -1319,19 +1390,16 @@ class ArchipelagoDialog(QDialog):
         if AP_OVERLAY_PATH.is_file():
             sw, sh = detect_screen_size()
             geo = compute_geometries(sw, sh, "auto")
-            subprocess.Popen(
+            _popen_detached(
                 [
-                    sys.executable,
+                    _win_pythonw(),
                     str(AP_OVERLAY_PATH),
                     "--test",
                     "--anchor-right",
                     str(geo["emu"][0] + geo["emu"][2]),
                     "--anchor-top",
                     str(geo["emu"][1]),
-                ],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                start_new_session=True,
+                ]
             )
 
     def _collect_room(self) -> dict:
@@ -1397,7 +1465,7 @@ class SyncDialog(QDialog):
         btn_browse = QPushButton("Browse...")
         btn_browse.clicked.connect(self._browse_dir)
         btn_open = QPushButton("Open")
-        btn_open.clicked.connect(lambda: subprocess.Popen(["xdg-open", self.dir_edit.text().strip() or str(DEFAULT_SYNC_DIR)]))
+        btn_open.clicked.connect(lambda: open_path_native(self.dir_edit.text().strip() or str(DEFAULT_SYNC_DIR)))
         dir_row.addWidget(self.dir_edit, 1)
         dir_row.addWidget(btn_browse)
         dir_row.addWidget(btn_open)
@@ -1430,7 +1498,7 @@ class SyncDialog(QDialog):
             btn_copy = QPushButton("Copy ID")
             btn_copy.clicked.connect(lambda: QApplication.clipboard().setText(st["device_id"]))
             btn_ui = QPushButton("Web UI")
-            btn_ui.clicked.connect(lambda: subprocess.Popen(["xdg-open", st["gui_url"]]))
+            btn_ui.clicked.connect(lambda: open_path_native(st["gui_url"]))
             id_row.addWidget(self.id_edit, 1)
             id_row.addWidget(btn_copy)
             id_row.addWidget(btn_ui)
@@ -1922,7 +1990,7 @@ class SNESRandomizerLauncher(QWidget):
 
     def _open_rom_folder(self) -> None:
         target = APP_DIR / self.selected_game if (APP_DIR / self.selected_game).is_dir() else APP_DIR
-        subprocess.Popen(["xdg-open", str(target)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        open_path_native(str(target))
 
     def _browse_rom(self) -> None:
         path = pick_file_native(
@@ -1992,12 +2060,7 @@ class SNESRandomizerLauncher(QWidget):
 
     def _open_split_editor(self) -> None:
         if SPLIT_EDITOR_PATH.is_file():
-            subprocess.Popen(
-                [sys.executable, str(SPLIT_EDITOR_PATH)],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                start_new_session=True,
-            )
+            _popen_detached([_win_pythonw(), str(SPLIT_EDITOR_PATH)])
 
     def _open_game_catalog(self) -> None:
         def _reload_packs() -> list[dict]:
@@ -2071,13 +2134,16 @@ class SNESRandomizerLauncher(QWidget):
         self._save_prefs()
         # Reload prefs in case Edit Split updated layout/emu_split_ratio while launcher was open
         self.prefs = load_json_file(PREFS_PATH, self.prefs)
-        emu_key = self.prefs.get("emulator", "retroarch_bsnes_mercury")
+        default_emu = "snes9x_nwa" if os.name == "nt" else "retroarch_bsnes_mercury"
+        emu_key = self.prefs.get("emulator", default_emu)
+        if os.name == "nt" and emu_key == "retroarch_bsnes_mercury" and SNES9X_BIN.is_file():
+            emu_key = "snes9x_nwa"
         layout_key = self.prefs.get("layout", "auto")
         cover_taskbar = bool(self.prefs.get("borderless", True))
         use_sni = bool(self.prefs.get("enable_sni", True))
         use_timer = bool(self.prefs.get("launch_timer", True))
 
-        # 1. Apply MSU-1 symlinks if requested
+        # 1. Apply MSU-1 symlinks/hardlinks if requested
         if rom_path and rom_path.is_file():
             apply_msu_pack(rom_path, msu_choice)
 
@@ -2088,8 +2154,16 @@ class SNESRandomizerLauncher(QWidget):
             at_slot=ap_room["slot"] if ap_room else None,
         )
 
-        # 3. Launch Emulator FIRST (critical for SNI UDP 55355!)
-        if emu_key.startswith("retroarch"):
+        # 3. Launch Emulator FIRST (critical for EmuNWA / SNI!)
+        if os.name == "nt" and emu_key == "snes9x_nwa":
+            if not SNES9X_BIN.is_file():
+                QMessageBox.warning(self, "Snes9x-nwa Not Found", f"Snes9x-nwa not found at:\n{SNES9X_BIN}")
+                return
+            emu_cmd = [str(SNES9X_BIN)]
+            if rom_path and rom_path.is_file():
+                emu_cmd.append(str(rom_path))
+            subprocess.Popen(emu_cmd, cwd=str(SNES9X_BIN.parent))
+        elif emu_key.startswith("retroarch"):
             write_retroarch_rando_cfg(RA_APPEND_CFG, self.prefs)
             core_map = {
                 "retroarch_bsnes_mercury": "bsnes_mercury_balanced_libretro.so",
@@ -2141,30 +2215,38 @@ class SNESRandomizerLauncher(QWidget):
         self.hide()
 
         def _finish_launch() -> None:
+            import tempfile
+            win_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
             if use_sni and SNI_BIN.is_file():
-                subprocess.run(["pkill", "-fi", "[s]ni"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                if os.name == "nt":
+                    subprocess.run(["taskkill", "/F", "/IM", "sni.exe"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=win_flags)
+                else:
+                    subprocess.run(["pkill", "-fi", "[s]ni"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 time.sleep(0.2)
-                subprocess.Popen([str(SNI_BIN)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                _popen_detached([str(SNI_BIN)], cwd=str(SNI_BIN.parent))
                 time.sleep(0.4)
 
             if ap_room and ARCHIPELAGO_BIN.is_file():
-                ap_cmd = [
-                    str(ARCHIPELAGO_BIN),
-                    "SNI Client",
-                    "--",
-                    "--connect",
-                    ap_room["host"],
-                ]
+                if os.name == "nt":
+                    ap_cmd = [str(ARCHIPELAGO_BIN), "--connect", ap_room["host"]]
+                else:
+                    ap_cmd = [
+                        str(ARCHIPELAGO_BIN),
+                        "SNI Client",
+                        "--",
+                        "--connect",
+                        ap_room["host"],
+                    ]
                 if ap_room.get("password"):
                     ap_cmd.extend(["--password", ap_room["password"]])
-                subprocess.Popen(ap_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                _popen_detached(ap_cmd, cwd=str(ARCHIPELAGO_BIN.parent))
                 if ap_room.get("url"):
-                    subprocess.Popen(["xdg-open", ap_room["url"]], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    open_path_native(ap_room["url"])
 
             if ap_room and ap_room.get("overlay", True) and AP_OVERLAY_PATH.is_file():
                 geo_ov = compute_geometries(self.screen_w, self.screen_h, layout_key)
                 ov_cmd = [
-                    sys.executable,
+                    _win_pythonw(),
                     str(AP_OVERLAY_PATH),
                     "--host",
                     ap_room["host"],
@@ -2179,27 +2261,26 @@ class SNESRandomizerLauncher(QWidget):
                 ]
                 if ap_room.get("password"):
                     ov_cmd.extend(["--password", ap_room["password"]])
-                subprocess.Popen(ov_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                _popen_detached(ov_cmd)
 
             if POPTRACKER_BIN.is_file():
-                subprocess.run(["pkill", "-fi", "[p]optracker"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                time.sleep(0.15)
+                if os.name == "nt":
+                    subprocess.run(["taskkill", "/IM", "poptracker.exe"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=win_flags)
+                    time.sleep(0.25)
+                else:
+                    subprocess.run(["pkill", "-fi", "[p]optracker"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    time.sleep(0.15)
                 pop_cmd = [str(POPTRACKER_BIN)]
-                if pack and pack.get("variant"):
-                    pop_cmd.extend(["--pack-variant", pack["variant"]])
-                if pack and pack.get("path"):
-                    pop_cmd.append(pack["path"])
+                if os.name != "nt":
+                    if pack and pack.get("variant"):
+                        pop_cmd.extend(["--pack-variant", pack["variant"]])
+                    if pack and pack.get("path"):
+                        pop_cmd.append(pack["path"])
                 pop_env = os.environ.copy()
                 pop_env.pop("VIRTUAL_ENV", None)
-                pop_log = open("/tmp/snes-rando-poptracker.log", "wb")
-                subprocess.Popen(
-                    pop_cmd,
-                    cwd=str(Path.home()),
-                    env=pop_env,
-                    stdout=pop_log,
-                    stderr=subprocess.STDOUT,
-                    start_new_session=True,
-                )
+                pop_log = open(os.path.join(tempfile.gettempdir(), "snes-rando-poptracker.log"), "wb")
+                pop_cwd = str(POPTRACKER_BIN.parent) if os.name == "nt" else str(Path.home())
+                _popen_detached(pop_cmd, cwd=pop_cwd, env=pop_env, stdout=pop_log, stderr=subprocess.STDOUT)
 
             if use_timer and TIMER_PATH.is_file():
                 geo = compute_geometries(self.screen_w, self.screen_h, layout_key)
@@ -2210,7 +2291,7 @@ class SNESRandomizerLauncher(QWidget):
                 saved_states = load_json_file(STATE_PATH, {})
                 start_sec = float(saved_states.get(seed_name, {}).get("seconds", 0.0))
                 timer_cmd = [
-                    sys.executable,
+                    _win_pythonw(),
                     str(TIMER_PATH),
                     "--anchor-right",
                     str(geo["timer_anchor_right"]),
@@ -2229,13 +2310,13 @@ class SNESRandomizerLauncher(QWidget):
                     "--layout",
                     layout_key,
                 ]
-                subprocess.Popen(timer_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                _popen_detached(timer_cmd)
 
             if SNAPPER_PATH.is_file():
-                snap_cmd = [sys.executable, str(SNAPPER_PATH), layout_key, "--watch", "16"]
+                snap_cmd = [_win_pythonw(), str(SNAPPER_PATH), layout_key, "--watch", "16"]
                 if not cover_taskbar:
                     snap_cmd.append("--windowed")
-                subprocess.Popen(snap_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                _popen_detached(snap_cmd)
 
             QApplication.instance().quit()
 
@@ -2243,6 +2324,12 @@ class SNESRandomizerLauncher(QWidget):
 
 
 def main() -> None:
+    if os.name == "nt":
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("SNES.Randomizer.Launcher")
+        except Exception:
+            pass
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
     pal = QPalette()

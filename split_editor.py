@@ -17,9 +17,14 @@ from PySide6.QtWidgets import QApplication, QHBoxLayout, QPushButton, QWidget
 
 from kwin_snap import detect_screen_size
 
-APP_DIR = Path(__file__).resolve().parent
+SCRIPT_DIR = Path(__file__).resolve().parent
+APP_DIR = (
+    SCRIPT_DIR.parent
+    if SCRIPT_DIR.name == "snes-randomizer-launcher" and (SCRIPT_DIR.parent / "A Link to the Past").is_dir()
+    else SCRIPT_DIR
+)
 PREFS_PATH = APP_DIR / "launcher-prefs.json"
-SNAPPER_PATH = APP_DIR / "kwin_snap.py"
+SNAPPER_PATH = SCRIPT_DIR / "kwin_snap.py"
 
 
 def load_prefs() -> dict:
@@ -140,12 +145,12 @@ class SplitEditorOverlay(QWidget):
         prefs["layout"] = "docked_tracker_left" if self.tracker_on_left else "docked_emu_left"
         save_prefs(prefs)
         if SNAPPER_PATH.is_file():
-            subprocess.Popen(
-                [sys.executable, str(SNAPPER_PATH), prefs["layout"]],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                start_new_session=True,
-            )
+            kwargs = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+            if os.name == "nt":
+                kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            else:
+                kwargs["start_new_session"] = True
+            subprocess.Popen([sys.executable, str(SNAPPER_PATH), prefs["layout"]], **kwargs)
         self.close()
 
     def keyPressEvent(self, event) -> None:

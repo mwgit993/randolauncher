@@ -20,6 +20,7 @@ import tarfile
 import tempfile
 import threading
 import urllib.request
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -52,10 +53,21 @@ from seed_roller import (
     save_roller_prefs,
 )
 
-APP_DIR = Path(__file__).resolve().parent
+SCRIPT_DIR = Path(__file__).resolve().parent
+APP_DIR = (
+    SCRIPT_DIR.parent
+    if SCRIPT_DIR.name == "snes-randomizer-launcher" and (SCRIPT_DIR.parent / "A Link to the Past").is_dir()
+    else SCRIPT_DIR
+)
 BIN_DIR = APP_DIR / "bin"
-POPTRACKER_BIN = BIN_DIR / "PopTracker.AppImage"
-SNI_BIN = BIN_DIR / "sni"
+if os.name == "nt":
+    POPTRACKER_BIN = APP_DIR / "tools" / "poptracker" / "poptracker.exe"
+    SNI_BIN = APP_DIR / "tools" / "sni" / "sni.exe"
+    SNES9X_BIN = APP_DIR / "tools" / "snes9x-1.63-nwa-win32-x64" / "snes9x-x64.exe"
+else:
+    POPTRACKER_BIN = BIN_DIR / "PopTracker.AppImage"
+    SNI_BIN = BIN_DIR / "sni"
+    SNES9X_BIN = BIN_DIR / "snes9x"
 
 
 # ---------------------------------------------------------------------------
@@ -395,35 +407,50 @@ def check_tools_status() -> list[ToolStatus]:
     """Check whether RetroArch, PopTracker, SNI, and Archipelago are installed and ready."""
     results: list[ToolStatus] = []
 
-    # 1. RetroArch
+    # 1. Emulator (Snes9x-nwa on Windows / RetroArch on Linux)
     ra_ok = False
     ra_detail = "Not installed"
-    try:
-        if shutil.which("flatpak"):
-            r = subprocess.run(
-                ["flatpak", "info", "org.libretro.RetroArch"],
-                capture_output=True,
-                text=True,
-                timeout=4,
+    if os.name == "nt":
+        if SNES9X_BIN.is_file():
+            ra_ok = True
+            ra_detail = f"Ready ({SNES9X_BIN.name})"
+        results.append(
+            ToolStatus(
+                key="retroarch",
+                name="Snes9x-nwa",
+                ok=ra_ok,
+                detail=ra_detail,
+                action_label="Download" if not ra_ok else "",
+                download_url="https://github.com/Skarsnik/snes9x-emunwa/releases/latest",
             )
-            if r.returncode == 0:
-                ra_ok = True
-                ra_detail = "Installed (Flatpak)"
-    except Exception:
-        pass
-    if not ra_ok and shutil.which("retroarch"):
-        ra_ok = True
-        ra_detail = f"Installed ({shutil.which('retroarch')})"
-    results.append(
-        ToolStatus(
-            key="retroarch",
-            name="RetroArch",
-            ok=ra_ok,
-            detail=ra_detail,
-            action_label="Install Flatpak" if not ra_ok else "",
-            download_url="https://flathub.org/apps/org.libretro.RetroArch",
         )
-    )
+    else:
+        try:
+            if shutil.which("flatpak"):
+                r = subprocess.run(
+                    ["flatpak", "info", "org.libretro.RetroArch"],
+                    capture_output=True,
+                    text=True,
+                    timeout=4,
+                )
+                if r.returncode == 0:
+                    ra_ok = True
+                    ra_detail = "Installed (Flatpak)"
+        except Exception:
+            pass
+        if not ra_ok and shutil.which("retroarch"):
+            ra_ok = True
+            ra_detail = f"Installed ({shutil.which('retroarch')})"
+        results.append(
+            ToolStatus(
+                key="retroarch",
+                name="RetroArch",
+                ok=ra_ok,
+                detail=ra_detail,
+                action_label="Install Flatpak" if not ra_ok else "",
+                download_url="https://flathub.org/apps/org.libretro.RetroArch",
+            )
+        )
 
     # 2. PopTracker
     pt_ok = POPTRACKER_BIN.is_file()
@@ -483,7 +510,7 @@ def _download_github_release_asset(repo: str, name_matcher: Callable[[str], bool
             asset_name = nm
             break
     if not asset_url:
-        raise RuntimeError(f"Could not find a Linux release asset in {repo}.")
+        raise RuntimeError(f"Could not find a matching release asset in {repo}.")
 
     dest_path.parent.mkdir(parents=True, exist_ok=True)
     req2 = urllib.request.Request(asset_url, headers={"User-Agent": "Rando-Launcher"})
@@ -504,7 +531,85 @@ def _download_github_release_asset(repo: str, name_matcher: Callable[[str], bool
 
 
 def install_tool_sync(key: str, on_progress=None) -> str:
-    """Download/install a missing tool and return a status message."""
+    """Download/install a missing tool for the current OS and return a status message."""
+    if os.name == "nt":
+        if key == "poptracker":
+            pt_dir = APP_DIR / "tools" / "poptracker"
+            tmp = _download_github_release_asset(
+                "black-sliver/PopTracker",
+                lambda n: "win64" in n.lower() and n.lower().endswith(".zip"),
+                pt_dir / "poptracker.zip",
+                on_progress=on_progress,
+            )
+            pt_dir.mkdir(parents=True, exist_ok=True)
+            with zipfile.ZipFile(tmp, "r") as zf:
+                zf.extractall(pt_dir)
+            tmp.unlink(missing_ok=True)
+            # Flatten if extracted into a single nested folder
+            children = [p for p in pt_dir.iterdir() if p.is_dir() and (p / "poptracker.exe").is_file()]
+            if children:
+                for item in children[0].iterdir():
+                    shutil.move(str(item), str(pt_dir / item.name))
+                children[0].rmdir()
+            return f"Installed PopTracker to {POPTRACKER_BIN}"
+
+        if key == "sni":
+            sni_dir = APP_DIR / "tools" / "sni"
+            tmp = _download_github_release_asset(
+                "alttpo/sni",
+                lambda n: "windows-amd64" in n.lower() and n.lower().endswith(".zip"),
+                sni_dir / "sni.zip",
+                on_progress=on_progress,
+            )
+            sni_dir.mkdir(parents=True, exist_ok=True)
+            with zipfile.ZipFile(tmp, "r") as zf:
+                zf.extractall(sni_dir)
+            tmp.unlink(missing_ok=True)
+            children = [p for p in sni_dir.iterdir() if p.is_dir() and (p / "sni.exe").is_file()]
+            if children:
+                for item in children[0].iterdir():
+                    shutil.move(str(item), str(sni_dir / item.name))
+                children[0].rmdir()
+            return f"Installed SNI to {SNI_BIN}"
+
+        if key == "archipelago":
+            dl_dir = Path.home() / "Downloads"
+            dl_dir.mkdir(parents=True, exist_ok=True)
+            tmp = _download_github_release_asset(
+                "ArchipelagoMW/Archipelago",
+                lambda n: n.lower().endswith(".exe") and ("setup" in n.lower() or "win" in n.lower()),
+                dl_dir / "Setup-Archipelago.exe",
+                on_progress=on_progress,
+            )
+            dest = dl_dir / tmp.name.removeprefix(".dl_")
+            shutil.move(str(tmp), str(dest))
+            os.startfile(str(dest))
+            return f"Downloaded Windows installer to {dest} and launched it — finish setup, then click Re-Check."
+
+        if key == "retroarch":
+            snes_dir = APP_DIR / "tools" / "snes9x-1.63-nwa-win32-x64"
+            tmp = _download_github_release_asset(
+                "Skarsnik/snes9x-emunwa",
+                lambda n: "win32-x64" in n.lower() and (n.lower().endswith(".7z") or n.lower().endswith(".zip")),
+                snes_dir / "snes9x.7z",
+                on_progress=on_progress,
+            )
+            snes_dir.mkdir(parents=True, exist_ok=True)
+            if tmp.suffix.lower() == ".zip":
+                with zipfile.ZipFile(tmp, "r") as zf:
+                    zf.extractall(snes_dir)
+            else:
+                subprocess.run(["tar", "-xf", str(tmp), "-C", str(snes_dir)], check=True)
+            tmp.unlink(missing_ok=True)
+            children = [p for p in snes_dir.iterdir() if p.is_dir() and (p / "snes9x-x64.exe").is_file()]
+            if children:
+                for item in children[0].iterdir():
+                    shutil.move(str(item), str(snes_dir / item.name))
+                children[0].rmdir()
+            return f"Installed Snes9x-nwa to {SNES9X_BIN}"
+
+        raise ValueError(f"Unknown tool key: {key}")
+
     if key == "poptracker":
         tmp = _download_github_release_asset(
             "black-sliver/PopTracker",

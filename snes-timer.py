@@ -13,7 +13,10 @@ Features:
 
 import argparse
 import datetime
-import fcntl
+if os.name != "nt":
+    import fcntl
+else:
+    fcntl = None
 import glob
 import json
 import os
@@ -26,7 +29,11 @@ import time
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QPoint, QRect, QRectF, SLOT, Qt, QTimer, Signal, Slot
-from PySide6.QtDBus import QDBusConnection, QDBusInterface
+if os.name != "nt":
+    from PySide6.QtDBus import QDBusConnection, QDBusInterface
+else:
+    QDBusConnection = None
+    QDBusInterface = None
 from PySide6.QtGui import (
     QAction,
     QColor,
@@ -56,6 +63,44 @@ def format_elapsed(total_seconds: float) -> str:
 
 
 def any_emulator_running() -> bool:
+    if os.name == "nt":
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            class PROCESSENTRY32W(ctypes.Structure):
+                _fields_ = [
+                    ("dwSize", wintypes.DWORD),
+                    ("cntUsage", wintypes.DWORD),
+                    ("th32ProcessID", wintypes.DWORD),
+                    ("th32DefaultHeapID", ctypes.POINTER(ctypes.c_ulong)),
+                    ("th32ModuleID", wintypes.DWORD),
+                    ("cntThreads", wintypes.DWORD),
+                    ("th32ParentProcessID", wintypes.DWORD),
+                    ("pcPriClassBase", wintypes.LONG),
+                    ("dwFlags", wintypes.DWORD),
+                    ("szExeFile", wintypes.WCHAR * 260),
+                ]
+
+            k32 = ctypes.windll.kernel32
+            snap = k32.CreateToolhelp32Snapshot(0x00000002, 0)
+            if snap == wintypes.HANDLE(-1).value:
+                return False
+            try:
+                pe = PROCESSENTRY32W()
+                pe.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+                targets = {"snes9x-x64.exe", "snes9x.exe", "retroarch.exe", "emuhawk.exe"}
+                if k32.Process32FirstW(snap, ctypes.byref(pe)):
+                    while True:
+                        if pe.szExeFile.lower() in targets:
+                            return True
+                        if not k32.Process32NextW(snap, ctypes.byref(pe)):
+                            break
+            finally:
+                k32.CloseHandle(snap)
+            return False
+        except Exception:
+            return False
     for pat in ("[r]etroarch", "[E]muHawk.exe", "[s]nes9x"):
         res = subprocess.run(
             ["pgrep", "-fi", pat],
@@ -109,6 +154,25 @@ def _graceful_close_poptracker() -> None:
 
 
 def close_all_stack() -> None:
+    if os.name == "nt":
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        for img in ("snes9x-x64.exe", "snes9x.exe", "retroarch.exe", "EmuHawk.exe", "poptracker.exe", "ArchipelagoSNIClient.exe"):
+            subprocess.run(["taskkill", "/IM", img], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
+        time.sleep(0.35)
+        for img in ("snes9x-x64.exe", "snes9x.exe", "retroarch.exe", "poptracker.exe", "sni.exe"):
+            subprocess.run(["taskkill", "/F", "/IM", img], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
+        try:
+            from kwin_snap import restore_plasma_panel
+            restore_plasma_panel()
+        except Exception:
+            pass
+        sync_py = APP_DIR / "rando_sync.py"
+        if sync_py.is_file():
+            try:
+                subprocess.Popen([sys.executable, str(sync_py)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
+            except Exception:
+                pass
+        return
     # Close PopTracker gracefully via KWin first so SDL2/OpenGL exits cleanly without a crash report
     _graceful_close_poptracker()
     patterns = [
@@ -525,28 +589,44 @@ class FloatingTimerWindow(QWidget):
         # Position initially at anchor bottom-right
         self.move(max(0, anchor_right - self.width() - 12), max(0, anchor_bottom - self.height() - 14))
 
-        # Global KDE Plasma 6 Wayland shortcuts (work anytime without clicking the timer!)
-        self.global_hotkeys = KGlobalAccelBridge(self)
-        self.global_hotkeys.toggle_pressed.connect(self.toggle_start_pause)
-        self.global_hotkeys.reset_pressed.connect(self.reset_timer)
-        self.global_hotkeys.save_pressed.connect(self.save_run)
+        # Global shortcuts: Win32 RegisterHotKey on Windows, KDE KGlobalAccel on Linux
+        self.global_hotkeys = None
+        self.grip_listener = None
+        self.cursor_hider = None
+        self._win_hotkeys_registered = False
+        if os.name == "nt":
+            try:
+                import ctypes
+                hwnd = int(self.winId())
+                user32 = ctypes.windll.user32
+                user32.RegisterHotKey(hwnd, 1, 0, 0x75)  # F6
+                user32.RegisterHotKey(hwnd, 2, 0, 0x76)  # F7
+                user32.RegisterHotKey(hwnd, 3, 0, 0x77)  # F8
+                self._win_hotkeys_registered = True
+            except Exception:
+                pass
+        else:
+            self.global_hotkeys = KGlobalAccelBridge(self)
+            self.global_hotkeys.toggle_pressed.connect(self.toggle_start_pause)
+            self.global_hotkeys.reset_pressed.connect(self.reset_timer)
+            self.global_hotkeys.save_pressed.connect(self.save_run)
+
+            # Global Steam Deck back-grip listener (R4=Start/Pause, R5=Reset, L4=Save)
+            self.grip_listener = DeckGripListener()
+            self.grip_listener.r4_pressed.connect(self.toggle_start_pause)
+            self.grip_listener.r5_pressed.connect(self.reset_timer)
+            self.grip_listener.l4_pressed.connect(self.save_run)
+            self.grip_listener.start()
+
+            # Instantly hide mouse cursor on any controller button/stick input
+            self.cursor_hider = ControllerCursorHider()
+            self.grip_listener.any_input.connect(self.cursor_hider.pulse_hide)
+            self.cursor_hider.start()
 
         # Keyboard shortcuts (when focused fallback)
         QShortcut(QKeySequence("F6"), self, activated=self.toggle_start_pause)
         QShortcut(QKeySequence("F7"), self, activated=self.reset_timer)
         QShortcut(QKeySequence("F8"), self, activated=self.save_run)
-
-        # Global Steam Deck back-grip listener (R4=Start/Pause, R5=Reset, L4=Save)
-        self.grip_listener = DeckGripListener()
-        self.grip_listener.r4_pressed.connect(self.toggle_start_pause)
-        self.grip_listener.r5_pressed.connect(self.reset_timer)
-        self.grip_listener.l4_pressed.connect(self.save_run)
-        self.grip_listener.start()
-
-        # Instantly hide mouse cursor on any controller button/stick input
-        self.cursor_hider = ControllerCursorHider()
-        self.grip_listener.any_input.connect(self.cursor_hider.pulse_hide)
-        self.cursor_hider.start()
 
         self.tick_timer = QTimer(self)
         self.tick_timer.setInterval(200)
@@ -664,35 +744,71 @@ class FloatingTimerWindow(QWidget):
         close_all_stack()
         self.close()
 
+    def nativeEvent(self, eventType, message):
+        if os.name == "nt" and eventType in (b"windows_generic_MSG", b"windows_dispatcher_MSG"):
+            try:
+                import ctypes
+                from ctypes import wintypes
+
+                class MSG(ctypes.Structure):
+                    _fields_ = [
+                        ("hwnd", wintypes.HWND),
+                        ("message", wintypes.UINT),
+                        ("wParam", wintypes.WPARAM),
+                        ("lParam", wintypes.LPARAM),
+                        ("time", wintypes.DWORD),
+                        ("pt", wintypes.POINT),
+                    ]
+
+                msg = MSG.from_address(int(message))
+                if msg.message == 0x0312:  # WM_HOTKEY
+                    hk_id = int(msg.wParam)
+                    if hk_id == 1:
+                        self.toggle_start_pause()
+                    elif hk_id == 2:
+                        self.reset_timer()
+                    elif hk_id == 3:
+                        self.save_run()
+                    return True, 0
+            except Exception:
+                pass
+        return super().nativeEvent(eventType, message)
+
     def closeEvent(self, event) -> None:
-        self.global_hotkeys.cleanup()
-        self.grip_listener.stop()
-        self.cursor_hider.stop()
+        if self._win_hotkeys_registered and os.name == "nt":
+            try:
+                import ctypes
+                hwnd = int(self.winId())
+                user32 = ctypes.windll.user32
+                for hk_id in (1, 2, 3):
+                    user32.UnregisterHotKey(hwnd, hk_id)
+            except Exception:
+                pass
+            self._win_hotkeys_registered = False
+        if self.global_hotkeys is not None:
+            self.global_hotkeys.cleanup()
+        if self.grip_listener is not None:
+            self.grip_listener.stop()
+        if self.cursor_hider is not None:
+            self.cursor_hider.stop()
         if not self.run_completed and self.get_total_seconds() >= 1.0:
             self.base_seconds = self.get_total_seconds()
             self.running = False
             self.persist_state(clear=False)
-        marker = APP_DIR / ".taskbar-restore"
-        if marker.is_file():
-            subprocess.run(
-                ["qdbus6", "org.kde.plasmashell", "/PlasmaShell", "evaluateScript",
-                 "for (var i = 0; i < panelIds.length; i++) panelById(panelIds[i]).hiding = 'none';"],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-            try:
-                marker.unlink()
-            except OSError:
-                pass
+        try:
+            from kwin_snap import restore_plasma_panel
+            restore_plasma_panel()
+        except Exception:
+            pass
         # Auto-sync ROMs, saves, and timer state after session ends
         sync_script = APP_DIR / "rando_sync.py"
         if sync_script.is_file():
-            subprocess.Popen(
-                [sys.executable, str(sync_script)],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                start_new_session=True,
-            )
+            kwargs = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+            if os.name == "nt":
+                kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            else:
+                kwargs["start_new_session"] = True
+            subprocess.Popen([sys.executable, str(sync_script)], **kwargs)
         super().closeEvent(event)
 
     def mouseMoveEvent(self, event) -> None:
