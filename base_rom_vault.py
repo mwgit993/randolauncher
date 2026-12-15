@@ -434,10 +434,10 @@ def check_celeste_everest_status() -> tuple[bool, str, bool, bool, bool]:
             pass
 
     if has_everest and has_ap_mod:
-        return True, "Ready (Everest + Celeste Open World AP mod)", True, True, True
+        return True, "Ready (Olympus + Celeste Open World AP mod)", True, True, True
     if has_everest:
-        return False, "Everest installed — add 'Celeste Open World' mod in Olympus", True, True, False
-    return False, "Everest not installed — install via Olympus (everestapi.github.io)", True, False, False
+        return False, "Olympus/Everest ready — click Install AP Mod to add Celeste Open World", True, True, False
+    return False, "Olympus not installed — install via Olympus (everestapi.github.io)", True, False, False
 
 
 def check_tools_status() -> list[ToolStatus]:
@@ -529,17 +529,17 @@ def check_tools_status() -> list[ToolStatus]:
         )
     )
 
-    # 5. Celeste (Everest + Archipelago Open World mod) — shown if Steam Celeste is installed
-    c_ok, c_detail, has_celeste, _has_ev, _has_ap = check_celeste_everest_status()
+    # 5. Celeste (Olympus/Everest + Archipelago Open World mod) — shown if Steam Celeste is installed
+    c_ok, c_detail, has_celeste, has_ev, _has_ap = check_celeste_everest_status()
     if has_celeste:
         results.append(
             ToolStatus(
                 key="celeste_everest",
-                name="Celeste (Everest)",
+                name="Celeste (Olympus)",
                 ok=c_ok,
                 detail=c_detail,
-                action_label="Get Olympus" if not c_ok else "",
-                download_url="https://everestapi.github.io",
+                action_label=("Install AP Mod" if has_ev else "Get Olympus") if not c_ok else "",
+                download_url="https://github.com/PoryGoneDev/Celeste-Archipelago-Open-World/releases/latest" if has_ev else "https://everestapi.github.io",
             )
         )
 
@@ -660,9 +660,25 @@ def install_tool_sync(key: str, on_progress=None) -> str:
             return f"Installed Snes9x-nwa to {SNES9X_BIN}"
 
         if key == "celeste_everest":
+            _c_ok, _c_det, _hc, has_ev, _ha = check_celeste_everest_status()
+            if has_ev:
+                for p in (
+                    Path(r"C:\Program Files (x86)\Steam\steamapps\common\Celeste\Mods"),
+                    Path(r"C:\Program Files\Steam\steamapps\common\Celeste\Mods"),
+                    Path(r"D:\SteamLibrary\steamapps\common\Celeste\Mods"),
+                ):
+                    if p.is_dir():
+                        tmp = _download_github_release_asset(
+                            "PoryGoneDev/Celeste-Archipelago-Open-World",
+                            lambda n: n.lower().endswith(".zip"),
+                            p / "Archipelago_Open_World.zip",
+                            on_progress=on_progress,
+                        )
+                        shutil.move(str(tmp), str(p / "Archipelago_Open_World.zip"))
+                        return f"Installed Celeste Open World AP mod to {p}"
             import webbrowser
             webbrowser.open("https://everestapi.github.io")
-            return "Opened everestapi.github.io — install Olympus, then install Everest + 'Celeste Open World' mod!"
+            return "Opened everestapi.github.io — install Olympus, then re-run Setup Check to auto-install the AP mod!"
 
         raise ValueError(f"Unknown tool key: {key}")
 

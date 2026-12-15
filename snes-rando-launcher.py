@@ -1981,7 +1981,7 @@ class SNESRandomizerLauncher(QWidget):
                 c_ok, c_detail, _hc, has_ev, _ha = check_celeste_everest_status()
                 prefix = "✓" if c_ok else "⚠"
                 self.rom_combo.addItem(f"{prefix} Steam Celeste — {c_detail}", "")
-                self.btn_browse_rom.setText("Open Mods" if has_ev else "Get Everest ↗")
+                self.btn_browse_rom.setText("Open Mods" if has_ev else "Get Olympus ↗")
                 self.btn_browse_rom.setObjectName("" if c_ok else "Primary")
                 self.btn_browse_rom.style().unpolish(self.btn_browse_rom)
                 self.btn_browse_rom.style().polish(self.btn_browse_rom)
