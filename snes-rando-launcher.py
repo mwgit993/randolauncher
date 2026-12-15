@@ -17,6 +17,7 @@ import json
 import os
 import random
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -498,6 +499,38 @@ def best_pack_for_game(game: str, packs: list[dict], prefs: dict) -> int:
     return 0
 
 
+def pick_file_native(parent, title: str, start_dir: str, qt_filter: str, kdialog_filter: str = "") -> str:
+    """Use KDE's native Dolphin file picker (kdialog) on Linux so all drives & Places show up."""
+    kdialog = shutil.which("kdialog")
+    if kdialog and os.name != "nt":
+        try:
+            cmd = [kdialog, "--title", title, "--getopenfilename", start_dir]
+            if kdialog_filter:
+                cmd.append(kdialog_filter)
+            res = subprocess.run(cmd, capture_output=True, text=True)
+            if res.returncode == 0:
+                return res.stdout.strip()
+            return ""
+        except Exception:
+            pass
+    path, _ = QFileDialog.getOpenFileName(parent, title, start_dir, qt_filter)
+    return path or ""
+
+
+def pick_dir_native(parent, title: str, start_dir: str) -> str:
+    """Use KDE's native Dolphin folder picker (kdialog) on Linux so all drives & Places show up."""
+    kdialog = shutil.which("kdialog")
+    if kdialog and os.name != "nt":
+        try:
+            res = subprocess.run([kdialog, "--title", title, "--getexistingdirectory", start_dir], capture_output=True, text=True)
+            if res.returncode == 0:
+                return res.stdout.strip()
+            return ""
+        except Exception:
+            pass
+    return QFileDialog.getExistingDirectory(parent, title, start_dir) or ""
+
+
 def scan_roms(game_filter: str) -> list[Path]:
     exts = {".sfc", ".smc", ".nes", ".gb", ".gbc", ".gba", ".z64", ".n64", ".v64", ".md", ".gen", ".chd", ".cue", ".iso", ".pbp"}
     dirs: list[Path] = []
@@ -898,11 +931,12 @@ class RollSeedDialog(QDialog):
 
     def _browse_base_rom(self, req, edit: QLineEdit) -> None:
         start_dir = str(Path(edit.text().strip()).parent) if edit.text().strip() else str(Path.home())
-        path, _ = QFileDialog.getOpenFileName(
+        path = pick_file_native(
             self,
             f"Select {req.label.rstrip(':')}",
             start_dir,
             "SNES ROMs (*.sfc *.smc);;All Files (*)",
+            "SNES ROMs (*.sfc *.smc)|All Files (*)",
         )
         if path:
             edit.setText(path)
@@ -1223,8 +1257,12 @@ class ArchipelagoDialog(QDialog):
             self._rebuild_combo()
 
     def _browse_rom(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(
-            self, "Select Archipelago SNES ROM", str(APP_DIR), "SNES ROMs (*.sfc *.smc);;All Files (*)"
+        path = pick_file_native(
+            self,
+            "Select Archipelago ROM",
+            str(APP_DIR),
+            "All Retro ROMs (*.sfc *.smc *.nes *.gb *.gbc *.gba *.z64 *.n64 *.v64 *.md *.gen *.chd *.cue *.iso *.pbp);;All Files (*)",
+            "Retro ROMs (*.sfc *.smc *.nes *.gb *.gbc *.gba *.z64 *.n64 *.v64 *.md *.gen *.chd *.cue *.iso *.pbp)|All Files (*)",
         )
         if path:
             self.rom_edit.setText(path)
@@ -1369,7 +1407,7 @@ class SyncDialog(QDialog):
         lay.addLayout(btns)
 
     def _browse_dir(self) -> None:
-        d = QFileDialog.getExistingDirectory(self, "Choose Sync Folder", self.dir_edit.text().strip() or str(Path.home()))
+        d = pick_dir_native(self, "Choose Sync Folder", self.dir_edit.text().strip() or str(Path.home()))
         if d:
             self.dir_edit.setText(d)
 
@@ -1834,11 +1872,12 @@ class SNESRandomizerLauncher(QWidget):
         subprocess.Popen(["xdg-open", str(target)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def _browse_rom(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(
+        path = pick_file_native(
             self,
             "Select Randomizer ROM",
             str(APP_DIR),
             "All Retro ROMs (*.sfc *.smc *.nes *.gb *.gbc *.gba *.z64 *.n64 *.v64 *.md *.gen *.chd *.cue *.iso *.pbp);;All Files (*)",
+            "Retro ROMs (*.sfc *.smc *.nes *.gb *.gbc *.gba *.z64 *.n64 *.v64 *.md *.gen *.chd *.cue *.iso *.pbp)|All Files (*)",
         )
         if path:
             p = Path(path)
