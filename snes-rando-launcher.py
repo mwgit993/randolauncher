@@ -46,7 +46,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from game_catalog import GameCatalogDialog
+from game_catalog import GameCatalogDialog, SNES_CATALOG, boxart_cache_path, make_fallback_boxart
 from kwin_snap import compute_geometries, detect_screen_size
 from rando_sync import DEFAULT_SYNC_DIR, get_syncthing_status, run_sync
 
@@ -64,6 +64,7 @@ RA_APPEND_CFG = APP_DIR / "retroarch-rando.cfg"
 ICON_PATH = APP_DIR / "snes-rando.png"
 TIMER_PATH = APP_DIR / "snes-timer.py"
 AP_OVERLAY_PATH = APP_DIR / "ap-overlay.py"
+SPLIT_EDITOR_PATH = APP_DIR / "split_editor.py"
 SNAPPER_PATH = APP_DIR / "kwin_snap.py"
 ROLLER_PATH = APP_DIR / "roll_alttpr.py"
 
@@ -1128,19 +1129,133 @@ class SyncDialog(QDialog):
         self.accept()
 
 
+class SettingsDialog(QDialog):
+    """Setup & preferences dialog (Emulator, Layout, Split Barrier, Timer/SNI/Borderless toggles)."""
+
+    def __init__(self, prefs: dict, on_edit_split, parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Launcher Settings")
+        self.setMinimumWidth(520)
+        self.prefs = prefs
+        self.on_edit_split = on_edit_split
+
+        lay = QVBoxLayout(self)
+        lay.setSpacing(12)
+
+        info = QLabel("Configure your emulator, screen layout, and auto-tracking once—they stay saved for every launch.")
+        info.setWordWrap(True)
+        info.setStyleSheet("color: #9AA7C2; font-size: 12px;")
+        lay.addWidget(info)
+
+        form = QFormLayout()
+        form.setSpacing(10)
+        form.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+        self.emu_combo = QComboBox()
+        emu_key = prefs.get("emulator", "retroarch_bsnes_mercury")
+        for i, (k, label) in enumerate(EMULATOR_OPTIONS):
+            self.emu_combo.addItem(label, k)
+            if k == emu_key:
+                self.emu_combo.setCurrentIndex(i)
+        form.addRow("Emulator:", self.emu_combo)
+
+        self.layout_combo = QComboBox()
+        lay_key = prefs.get("layout", "auto")
+        for i, (k, label) in enumerate(LAYOUT_OPTIONS):
+            self.layout_combo.addItem(label, k)
+            if k == lay_key:
+                self.layout_combo.setCurrentIndex(i)
+        form.addRow("Window Layout:", self.layout_combo)
+
+        split_row = QHBoxLayout()
+        ratio = float(prefs.get("emu_split_ratio", 0.631))
+        self.split_lbl = QLabel(f"Game {round(ratio * 100)}%  |  Tracker {round((1.0 - ratio) * 100)}%")
+        self.split_lbl.setStyleSheet("color: #C4BBFF; font-weight: 600;")
+        btn_split = QPushButton("Edit Split Barrier...")
+        btn_split.clicked.connect(self._launch_split_editor)
+        split_row.addWidget(self.split_lbl, 1)
+        split_row.addWidget(btn_split)
+        form.addRow("Screen Split:", split_row)
+
+        lay.addLayout(form)
+
+        self.chk_timer = QCheckBox("Launch transparent floating timer (Tap/F6 Start·Pause · F7 Reset · F8 Save)")
+        self.chk_timer.setChecked(bool(prefs.get("launch_timer", True)))
+        self.chk_sni = QCheckBox("Enable SNES Auto-Tracking (SNI)")
+        self.chk_sni.setChecked(bool(prefs.get("enable_sni", True)))
+        self.chk_borderless = QCheckBox("Borderless fullscreen (hide KDE taskbar)")
+        self.chk_borderless.setChecked(bool(prefs.get("borderless", True)))
+        lay.addWidget(self.chk_timer)
+        lay.addWidget(self.chk_sni)
+        lay.addWidget(self.chk_borderless)
+
+        btns = QHBoxLayout()
+        btns.addStretch(1)
+        btn_cancel = QPushButton("Cancel")
+        btn_cancel.clicked.connect(self.reject)
+        btn_save = QPushButton("Save Settings")
+        btn_save.setObjectName("Primary")
+        btn_save.clicked.connect(self._save)
+        btns.addWidget(btn_cancel)
+        btns.addWidget(btn_save)
+        lay.addLayout(btns)
+
+    def _launch_split_editor(self) -> None:
+        self.accept()
+        self.on_edit_split()
+
+    def _save(self) -> None:
+        self.prefs["emulator"] = self.emu_combo.currentData() or "retroarch_bsnes_mercury"
+        self.prefs["layout"] = self.layout_combo.currentData() or "auto"
+        self.prefs["launch_timer"] = self.chk_timer.isChecked()
+        self.prefs["enable_sni"] = self.chk_sni.isChecked()
+        self.prefs["borderless"] = self.chk_borderless.isChecked()
+        save_json_file(PREFS_PATH, self.prefs)
+        self.accept()
+
+
+def filter_packs_for_game(game: str, all_packs: list[dict]) -> list[dict]:
+    """Return only PopTracker packs relevant to the selected SNES game."""
+    if not all_packs or not game or game == "All SNES Games":
+        return list(all_packs)
+    g = game.lower()
+    # Check catalog keywords first
+    cat_keywords: list[str] = []
+    for entry in SNES_CATALOG:
+        if entry.title.lower() == g or entry.category.lower() == g:
+            cat_keywords.extend(entry.pack_keywords)
+            if entry.poptracker_uid:
+                cat_keywords.append(entry.poptracker_uid.lower())
+    if not cat_keywords:
+        cat_keywords = [g]
+
+    matched = []
+    for p in all_packs:
+        hay = f"{p.get('uid', '')} {p.get('name', '')} {p.get('label', '')} {p.get('path', '')}".lower()
+        if any(k in hay for k in cat_keywords):
+            matched.append(p)
+    return matched
+
+
 class SNESRandomizerLauncher(QWidget):
     def __init__(self) -> None:
         super().__init__()
         self.prefs = load_json_file(PREFS_PATH, {})
         self.packs = discover_poptracker_packs()
+        self.filtered_packs: list[dict] = []
         self.roms: list[Path] = []
         self.screen_w, self.screen_h = detect_screen_size()
+
+        saved_game = self.prefs.get("selected_game") or self.prefs.get("game_filter") or "A Link to the Past"
+        if saved_game == "All SNES Games":
+            saved_game = "A Link to the Past"
+        self.selected_game = saved_game
 
         self.setWindowTitle("SNES Randomizer Launcher")
         if ICON_PATH.is_file():
             self.setWindowIcon(QIcon(str(ICON_PATH)))
-        self.setMinimumSize(700, 520)
-        self.resize(740, 560)
+        self.setMinimumSize(680, 420)
+        self.resize(740, 445)
 
         self._build_ui()
         self._restore_prefs()
@@ -1149,6 +1264,7 @@ class SNESRandomizerLauncher(QWidget):
                 run_sync(self.prefs.get("sync_dir") or DEFAULT_SYNC_DIR)
             except Exception:
                 pass
+        self._update_selected_game_ui()
         self._refresh_roms()
 
     def _build_ui(self) -> None:
@@ -1168,55 +1284,78 @@ class SNESRandomizerLauncher(QWidget):
         t_lbl = QLabel("SNES Randomizer Launcher")
         t_lbl.setObjectName("Title")
         mode_tag = "Docked" if self.screen_w >= 1600 else "Steam Deck Handheld"
-        s_lbl = QLabel(f"{mode_tag} · {self.screen_w}×{self.screen_h} · {len(self.packs)} PopTracker pack variants found")
-        s_lbl.setObjectName("Subtitle")
+        self.subtitle_lbl = QLabel(f"{mode_tag} · {self.screen_w}×{self.screen_h} · {len(self.packs)} PopTracker pack variants")
+        self.subtitle_lbl.setObjectName("Subtitle")
         title_col.addWidget(t_lbl)
-        title_col.addWidget(s_lbl)
+        title_col.addWidget(self.subtitle_lbl)
         hdr.addLayout(title_col, 1)
 
-        btn_games = QPushButton("Browse Games")
-        btn_games.setObjectName("HeaderBtn")
-        btn_games.clicked.connect(self._open_game_catalog)
         btn_roll = QPushButton("Roll Seed")
         btn_roll.setObjectName("HeaderBtn")
         btn_roll.clicked.connect(self._open_roll_seed)
-        btn_hist = QPushButton("History")
-        btn_hist.setObjectName("HeaderBtn")
-        btn_hist.clicked.connect(self._open_history)
         btn_ap = QPushButton("Archipelago")
         btn_ap.setObjectName("HeaderBtn")
         btn_ap.clicked.connect(self._open_archipelago)
+        btn_hist = QPushButton("History")
+        btn_hist.setObjectName("HeaderBtn")
+        btn_hist.clicked.connect(self._open_history)
         btn_sync = QPushButton("Sync")
         btn_sync.setObjectName("HeaderBtn")
         btn_sync.clicked.connect(self._open_sync)
-        hdr.addWidget(btn_games)
+        btn_settings = QPushButton("Settings")
+        btn_settings.setObjectName("HeaderBtn")
+        btn_settings.clicked.connect(self._open_settings)
         hdr.addWidget(btn_roll)
-        hdr.addWidget(btn_hist)
         hdr.addWidget(btn_ap)
+        hdr.addWidget(btn_hist)
         hdr.addWidget(btn_sync)
+        hdr.addWidget(btn_settings)
         root.addLayout(hdr)
 
-        # Main Card
+        # Main Card (clean, focused on playing!)
         card = QFrame()
         card.setObjectName("Card")
         c_lay = QVBoxLayout(card)
         c_lay.setContentsMargins(16, 14, 16, 14)
-        c_lay.setSpacing(10)
+        c_lay.setSpacing(12)
+
+        # Selected Game Banner (small crisp icon + title + Change Game)
+        game_bar = QFrame()
+        game_bar.setStyleSheet(
+            "QFrame { background-color: #10141E; border: 1px solid #2B354B; border-radius: 10px; }"
+        )
+        gb_lay = QHBoxLayout(game_bar)
+        gb_lay.setContentsMargins(10, 8, 10, 8)
+        gb_lay.setSpacing(12)
+
+        self.game_icon_lbl = QLabel()
+        self.game_icon_lbl.setFixedSize(44, 44)
+        self.game_icon_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.game_icon_lbl.setStyleSheet("border: none; background: #0B0E16; border-radius: 6px;")
+        gb_lay.addWidget(self.game_icon_lbl)
+
+        g_text = QVBoxLayout()
+        g_text.setSpacing(1)
+        g_kicker = QLabel("SELECTED GAME")
+        g_kicker.setStyleSheet("color: #8895B0; font-size: 10px; font-weight: 700; letter-spacing: 0.6px; border: none;")
+        self.game_title_lbl = QLabel(self.selected_game)
+        self.game_title_lbl.setStyleSheet("color: #F4F6FB; font-size: 15px; font-weight: 700; border: none;")
+        g_text.addWidget(g_kicker)
+        g_text.addWidget(self.game_title_lbl)
+        gb_lay.addLayout(g_text, 1)
+
+        btn_change_game = QPushButton("Change Game...")
+        btn_change_game.setObjectName("HeaderBtn")
+        btn_change_game.clicked.connect(self._open_game_catalog)
+        btn_folder = QPushButton("ROM Folder")
+        btn_folder.clicked.connect(self._open_rom_folder)
+        gb_lay.addWidget(btn_change_game)
+        gb_lay.addWidget(btn_folder)
+        c_lay.addWidget(game_bar)
 
         form = QFormLayout()
         form.setSpacing(10)
         form.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-
-        # Game Filter
-        gf_row = QHBoxLayout()
-        self.game_combo = QComboBox()
-        self.game_combo.addItems(GAME_FILTERS)
-        self.game_combo.currentTextChanged.connect(self._on_game_changed)
-        btn_folder = QPushButton("ROM Folder")
-        btn_folder.clicked.connect(self._open_rom_folder)
-        gf_row.addWidget(self.game_combo, 1)
-        gf_row.addWidget(btn_folder)
-        form.addRow(self._lbl("Game Filter:"), gf_row)
 
         # ROM File
         rom_row = QHBoxLayout()
@@ -1228,24 +1367,10 @@ class SNESRandomizerLauncher(QWidget):
         rom_row.addWidget(btn_browse)
         form.addRow(self._lbl("ROM File:"), rom_row)
 
-        # PopTracker Pack
+        # PopTracker Pack (filtered strictly to selected game!)
         self.pack_combo = QComboBox()
-        for p in self.packs:
-            self.pack_combo.addItem(p["label"])
         self.pack_combo.currentIndexChanged.connect(self._on_pack_changed)
         form.addRow(self._lbl("PopTracker Pack:"), self.pack_combo)
-
-        # Emulator
-        self.emu_combo = QComboBox()
-        for _, label in EMULATOR_OPTIONS:
-            self.emu_combo.addItem(label)
-        form.addRow(self._lbl("Emulator:"), self.emu_combo)
-
-        # Window Layout
-        self.layout_combo = QComboBox()
-        for _, label in LAYOUT_OPTIONS:
-            self.layout_combo.addItem(label)
-        form.addRow(self._lbl("Window Layout:"), self.layout_combo)
 
         # MSU-1 Soundtrack + clickable Google Sheet link
         msu_col = QVBoxLayout()
@@ -1268,18 +1393,6 @@ class SNESRandomizerLauncher(QWidget):
         form.addRow(self._lbl("MSU-1 Soundtrack:"), msu_col)
 
         c_lay.addLayout(form)
-
-        # Toggles
-        self.chk_timer = QCheckBox("Launch transparent floating timer (Tap/F6 Start·Pause · Double-Tap/F7 Reset · F8 Save)")
-        self.chk_timer.setChecked(True)
-        self.chk_sni = QCheckBox("Enable SNES Auto-Tracking (SNI)")
-        self.chk_sni.setChecked(True)
-        self.chk_borderless = QCheckBox("Borderless fullscreen (hide KDE taskbar)")
-        self.chk_borderless.setChecked(True)
-        c_lay.addWidget(self.chk_timer)
-        c_lay.addWidget(self.chk_sni)
-        c_lay.addWidget(self.chk_borderless)
-
         root.addWidget(card, 1)
 
         # Bottom Action Bar
@@ -1288,6 +1401,10 @@ class SNESRandomizerLauncher(QWidget):
         btn_close_all.setObjectName("Danger")
         btn_close_all.clicked.connect(self._on_close_all)
         bot.addWidget(btn_close_all)
+
+        btn_edit_split = QPushButton("Edit Split")
+        btn_edit_split.clicked.connect(self._open_split_editor)
+        bot.addWidget(btn_edit_split)
 
         bot.addStretch(1)
 
@@ -1307,45 +1424,61 @@ class SNESRandomizerLauncher(QWidget):
         l.setObjectName("FieldLabel")
         return l
 
+    def _find_catalog_entry(self, game_name: str):
+        g = game_name.lower()
+        for entry in SNES_CATALOG:
+            if entry.title.lower() == g or entry.category.lower() == g:
+                return entry
+        return None
+
+    def _update_selected_game_ui(self) -> None:
+        self.game_title_lbl.setText(self.selected_game)
+        entry = self._find_catalog_entry(self.selected_game)
+        pix = None
+        if entry:
+            cached = boxart_cache_path(entry)
+            if cached.is_file():
+                from PySide6.QtGui import QPixmap
+                raw = QPixmap(str(cached))
+                if not raw.isNull():
+                    pix = raw.scaled(42, 42, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            if pix is None:
+                pix = make_fallback_boxart(entry, 42, 42)
+        if pix is None and ICON_PATH.is_file():
+            pix = QIcon(str(ICON_PATH)).pixmap(36, 36)
+        if pix is not None:
+            self.game_icon_lbl.setPixmap(pix)
+
+        self._rebuild_pack_combo()
+
+    def _rebuild_pack_combo(self) -> None:
+        self.filtered_packs = filter_packs_for_game(self.selected_game, self.packs)
+        self.pack_combo.blockSignals(True)
+        self.pack_combo.clear()
+        if self.filtered_packs:
+            for p in self.filtered_packs:
+                self.pack_combo.addItem(p["label"])
+            pi = best_pack_for_game(self.selected_game, self.filtered_packs, self.prefs)
+            if 0 <= pi < self.pack_combo.count():
+                self.pack_combo.setCurrentIndex(pi)
+        else:
+            self.pack_combo.addItem(f"(No PopTracker pack installed for {self.selected_game} — click Change Game)")
+        self.pack_combo.blockSignals(False)
+
     def _restore_prefs(self) -> None:
-        gf = self.prefs.get("game_filter", "All SNES Games")
-        idx = self.game_combo.findText(gf)
-        if idx >= 0:
-            self.game_combo.setCurrentIndex(idx)
-
-        emu_key = self.prefs.get("emulator", "retroarch_bsnes_mercury")
-        for i, (k, _) in enumerate(EMULATOR_OPTIONS):
-            if k == emu_key:
-                self.emu_combo.setCurrentIndex(i)
-                break
-
-        lay_key = self.prefs.get("layout", "auto")
-        for i, (k, _) in enumerate(LAYOUT_OPTIONS):
-            if k == lay_key:
-                self.layout_combo.setCurrentIndex(i)
-                break
-
         msu = self.prefs.get("msu", "None")
         mi = self.msu_combo.findText(msu)
         if mi >= 0:
             self.msu_combo.setCurrentIndex(mi)
 
-        self.chk_timer.setChecked(bool(self.prefs.get("launch_timer", True)))
-        self.chk_sni.setChecked(bool(self.prefs.get("enable_sni", True)))
-        self.chk_borderless.setChecked(bool(self.prefs.get("borderless", True)))
-
     def _save_prefs(self) -> None:
-        self.prefs["game_filter"] = self.game_combo.currentText()
-        self.prefs["emulator"] = EMULATOR_OPTIONS[self.emu_combo.currentIndex()][0]
-        self.prefs["layout"] = LAYOUT_OPTIONS[self.layout_combo.currentIndex()][0]
+        self.prefs["selected_game"] = self.selected_game
+        self.prefs["game_filter"] = self.selected_game
         self.prefs["msu"] = self.msu_combo.currentText()
-        self.prefs["launch_timer"] = self.chk_timer.isChecked()
-        self.prefs["enable_sni"] = self.chk_sni.isChecked()
-        self.prefs["borderless"] = self.chk_borderless.isChecked()
         save_json_file(PREFS_PATH, self.prefs)
 
     def _refresh_roms(self, select_path: str | None = None) -> None:
-        self.roms = scan_roms(self.game_combo.currentText())
+        self.roms = scan_roms(self.selected_game)
         self.rom_combo.blockSignals(True)
         self.rom_combo.clear()
         if self.roms:
@@ -1361,36 +1494,31 @@ class SNESRandomizerLauncher(QWidget):
         self.rom_combo.blockSignals(False)
         self._on_rom_changed()
 
-    def _on_game_changed(self) -> None:
+    def _select_game(self, game_name: str) -> None:
+        if not game_name or game_name == "All SNES Games":
+            return
+        self.selected_game = game_name
+        self._save_prefs()
+        self._update_selected_game_ui()
         self._refresh_roms()
 
     def _on_rom_changed(self) -> None:
-        rom_str = self.rom_combo.currentData()
-        game = self.game_combo.currentText()
-        if game == "All SNES Games" and rom_str:
-            game = infer_game_from_rom(Path(rom_str))
-        pi = best_pack_for_game(game, self.packs, self.prefs)
-        if 0 <= pi < self.pack_combo.count():
+        pi = best_pack_for_game(self.selected_game, self.filtered_packs, self.prefs)
+        if 0 <= pi < self.pack_combo.count() and self.filtered_packs:
             self.pack_combo.blockSignals(True)
             self.pack_combo.setCurrentIndex(pi)
             self.pack_combo.blockSignals(False)
 
     def _on_pack_changed(self) -> None:
         idx = self.pack_combo.currentIndex()
-        if not (0 <= idx < len(self.packs)):
+        if not (0 <= idx < len(self.filtered_packs)):
             return
-        game = self.game_combo.currentText()
-        rom_str = self.rom_combo.currentData()
-        if game == "All SNES Games" and rom_str:
-            game = infer_game_from_rom(Path(rom_str))
-        if game != "All SNES Games":
-            gp = self.prefs.setdefault("game_packs", {})
-            gp[game] = {"path": self.packs[idx]["path"], "variant": self.packs[idx]["variant"]}
-            save_json_file(PREFS_PATH, self.prefs)
+        gp = self.prefs.setdefault("game_packs", {})
+        gp[self.selected_game] = {"path": self.filtered_packs[idx]["path"], "variant": self.filtered_packs[idx]["variant"]}
+        save_json_file(PREFS_PATH, self.prefs)
 
     def _open_rom_folder(self) -> None:
-        gf = self.game_combo.currentText()
-        target = APP_DIR / gf if gf != "All SNES Games" and (APP_DIR / gf).is_dir() else APP_DIR
+        target = APP_DIR / self.selected_game if (APP_DIR / self.selected_game).is_dir() else APP_DIR
         subprocess.Popen(["xdg-open", str(target)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def _browse_rom(self) -> None:
@@ -1399,6 +1527,10 @@ class SNESRandomizerLauncher(QWidget):
         )
         if path:
             p = Path(path)
+            inferred = infer_game_from_rom(p)
+            if inferred != "All SNES Games" and inferred != self.selected_game:
+                self.selected_game = inferred
+                self._update_selected_game_ui()
             self.roms.insert(0, p)
             self.rom_combo.blockSignals(True)
             self.rom_combo.insertItem(0, p.name, str(p))
@@ -1409,32 +1541,35 @@ class SNESRandomizerLauncher(QWidget):
     def _open_roll_seed(self) -> None:
         dlg = RollSeedDialog(self)
         if dlg.exec() == QDialog.DialogCode.Accepted and dlg.rolled_rom:
-            idx = self.game_combo.findText("A Link to the Past")
-            if idx >= 0:
-                self.game_combo.setCurrentIndex(idx)
+            self._select_game("A Link to the Past")
             self._refresh_roms(select_path=dlg.rolled_rom)
 
     def _open_history(self) -> None:
         HistoryDialog(self).exec()
 
-    def _open_game_catalog(self) -> None:
-        def _select_cat(cat: str) -> None:
-            idx = self.game_combo.findText(cat)
-            if idx >= 0:
-                self.game_combo.setCurrentIndex(idx)
+    def _open_settings(self) -> None:
+        dlg = SettingsDialog(self.prefs, on_edit_split=self._open_split_editor, parent=self)
+        dlg.exec()
 
+    def _open_split_editor(self) -> None:
+        if SPLIT_EDITOR_PATH.is_file():
+            subprocess.Popen(
+                [sys.executable, str(SPLIT_EDITOR_PATH)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+
+    def _open_game_catalog(self) -> None:
         def _reload_packs() -> list[dict]:
             self.packs = discover_poptracker_packs()
-            self.pack_combo.clear()
-            for p in self.packs:
-                self.pack_combo.addItem(p["label"])
-            self._auto_match_pack()
+            self._rebuild_pack_combo()
             return self.packs
 
         dlg = GameCatalogDialog(
             installed_packs=self.packs,
             on_roll_alttp=self._open_roll_seed,
-            on_select_category=_select_cat,
+            on_select_category=self._select_game,
             on_packs_changed=_reload_packs,
             parent=self,
         )
@@ -1445,6 +1580,7 @@ class SNESRandomizerLauncher(QWidget):
         dlg.exec()
         if dlg.synced:
             self.packs = discover_poptracker_packs()
+            self._rebuild_pack_combo()
             self._refresh_roms()
 
     def _open_archipelago(self) -> None:
@@ -1469,7 +1605,11 @@ class SNESRandomizerLauncher(QWidget):
         if not rom_str or not os.path.isfile(rom_str):
             QMessageBox.warning(self, "No ROM Selected", "Please select a SNES ROM (or click Roll Seed / Browse...).")
             return
-        pack = self.packs[self.pack_combo.currentIndex()] if 0 <= self.pack_combo.currentIndex() < len(self.packs) else None
+        pack = (
+            self.filtered_packs[self.pack_combo.currentIndex()]
+            if 0 <= self.pack_combo.currentIndex() < len(self.filtered_packs)
+            else None
+        )
         self._launch_stack(rom_path=Path(rom_str), pack=pack, msu_choice=self.msu_combo.currentText())
 
     def _launch_stack(
@@ -1480,11 +1620,13 @@ class SNESRandomizerLauncher(QWidget):
         ap_room: dict | None = None,
     ) -> None:
         self._save_prefs()
-        emu_key = EMULATOR_OPTIONS[self.emu_combo.currentIndex()][0]
-        layout_key = LAYOUT_OPTIONS[self.layout_combo.currentIndex()][0]
-        cover_taskbar = self.chk_borderless.isChecked()
-        use_sni = self.chk_sni.isChecked()
-        use_timer = self.chk_timer.isChecked()
+        # Reload prefs in case Edit Split updated layout/emu_split_ratio while launcher was open
+        self.prefs = load_json_file(PREFS_PATH, self.prefs)
+        emu_key = self.prefs.get("emulator", "retroarch_bsnes_mercury")
+        layout_key = self.prefs.get("layout", "auto")
+        cover_taskbar = bool(self.prefs.get("borderless", True))
+        use_sni = bool(self.prefs.get("enable_sni", True))
+        use_timer = bool(self.prefs.get("launch_timer", True))
 
         # 1. Apply MSU-1 symlinks if requested
         if rom_path and rom_path.is_file():
@@ -1592,7 +1734,7 @@ class SNESRandomizerLauncher(QWidget):
 
             if use_timer and TIMER_PATH.is_file():
                 geo = compute_geometries(self.screen_w, self.screen_h, layout_key)
-                game_name = infer_game_from_rom(rom_path) if rom_path else self.game_combo.currentText()
+                game_name = infer_game_from_rom(rom_path) if rom_path else self.selected_game
                 if game_name == "All SNES Games":
                     game_name = "SNES Randomizer"
                 seed_name = rom_path.stem if rom_path else "Manual Run"

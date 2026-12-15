@@ -19,6 +19,21 @@ import time
 PLUGIN_NAME = "snes_rando_deck_snapper"
 PIN_PLUGIN_NAME = "snes_rando_timer_pin"
 TASKBAR_MARKER = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".taskbar-restore")
+PREFS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "launcher-prefs.json")
+
+
+def get_saved_emu_ratio() -> float:
+    """Read user-configured emulator width ratio (default 0.631) from launcher-prefs.json."""
+    try:
+        if os.path.isfile(PREFS_FILE):
+            with open(PREFS_FILE, "r", encoding="utf-8-sig") as f:
+                data = json.load(f)
+            val = float(data.get("emu_split_ratio", 0.631))
+            if 0.30 <= val <= 0.80:
+                return val
+    except Exception:
+        pass
+    return 0.631
 
 
 def hide_plasma_panel() -> None:
@@ -91,14 +106,15 @@ def compute_geometries(screen_w: int, screen_h: int, layout: str) -> dict:
     if layout == "auto":
         layout = "docked_tracker_left" if screen_w >= 1600 else "handheld_tracker_left"
 
+    emu_ratio = get_saved_emu_ratio()
     if layout == "docked_emu_left":
-        emu_w = round(screen_w * 0.61)
+        emu_w = round(screen_w * emu_ratio)
         trk_w = screen_w - emu_w
         emu = (0, 0, emu_w, screen_h)
         trk = (emu_w, 0, trk_w, screen_h)
         fullscreen_emu = False
     elif layout == "docked_tracker_left":
-        emu_w = round(screen_w * 0.631)
+        emu_w = round(screen_w * emu_ratio)
         trk_w = screen_w - emu_w
         trk = (0, 0, trk_w, screen_h)
         emu = (trk_w, 0, emu_w, screen_h)
@@ -150,6 +166,7 @@ def _build_kwin_js(layout: str, cover_taskbar: bool = True) -> str:
     area_enum = "KWin.FullScreenArea" if cover_taskbar else "KWin.MaximizeArea"
     borderless = "true" if cover_taskbar else "false"
     keep_above = "true" if cover_taskbar else "false"
+    emu_ratio = get_saved_emu_ratio()
 
     return f"""
 (function() {{
@@ -215,12 +232,13 @@ def _build_kwin_js(layout: str, cover_taskbar: bool = True) -> str:
     }}
 
     let emuG, trkG, fsEmu = false;
+    const emuRatio = {emu_ratio:.4f};
     if (layout === "docked_emu_left") {{
-        const ew = Math.round(sw * 0.61);
+        const ew = Math.round(sw * emuRatio);
         emuG = {{ x: ax, y: ay, width: ew, height: sh }};
         trkG = {{ x: ax + ew, y: ay, width: sw - ew, height: sh }};
     }} else if (layout === "docked_tracker_left") {{
-        const ew = Math.round(sw * 0.631);
+        const ew = Math.round(sw * emuRatio);
         const tw = sw - ew;
         trkG = {{ x: ax, y: ay, width: tw, height: sh }};
         emuG = {{ x: ax + tw, y: ay, width: ew, height: sh }};

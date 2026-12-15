@@ -806,9 +806,9 @@ class GameCatalogDialog(QDialog):
             box.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
             box.exec()
             if box.clickedButton() == b_web:
-                self.on_select_category(game.category)
+                self.on_select_category(game.title)
                 QDesktopServices.openUrl(QUrl(game.web_url))
                 self.accept()
             elif box.clickedButton() == b_sel:
-                self.on_select_category(game.category)
+                self.on_select_category(game.title)
                 self.accept()
