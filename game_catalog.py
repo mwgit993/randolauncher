@@ -955,6 +955,72 @@ class PackInstallerWorker(QThread):
         self.failed.emit(f"No automatic PopTracker pack is available for {self.game.title}.")
 
 
+class FavoriteStarButton(QPushButton):
+    """Crisp antialiased vector 5-point star button for favoriting games."""
+
+    def __init__(self, is_fav: bool = False, parent=None) -> None:
+        super().__init__(parent)
+        self._is_fav = is_fav
+        self._hovered = False
+        self.setFixedSize(28, 28)
+        self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self.setToolTip("Favorite (pin to top)")
+        self.setFlat(True)
+        self.setStyleSheet("QPushButton { background: transparent; border: none; }")
+
+    def set_favorite(self, is_fav: bool) -> None:
+        self._is_fav = is_fav
+        self.update()
+
+    def enterEvent(self, event) -> None:
+        self._hovered = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._hovered = False
+        self.update()
+        super().leaveEvent(event)
+
+    def paintEvent(self, _event) -> None:
+        import math
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+        # Circular dark glass badge
+        bg = QColor(24, 30, 48, 235) if self._hovered else QColor(14, 18, 28, 210)
+        border = QColor("#F59E0B") if self._is_fav else (QColor("#FBBF24") if self._hovered else QColor(56, 68, 98, 210))
+        p.setBrush(bg)
+        p.setPen(QPen(border, 1.25))
+        p.drawEllipse(QRectF(1.5, 1.5, self.width() - 3.0, self.height() - 3.0))
+
+        # Vector 5-point star
+        cx, cy = self.width() / 2.0, self.height() / 2.0 + 0.4
+        r_outer = 7.4
+        r_inner = 3.2
+        star = QPainterPath()
+        for i in range(10):
+            angle = math.radians(-90 + i * 36)
+            r = r_outer if i % 2 == 0 else r_inner
+            x = cx + r * math.cos(angle)
+            y = cy + r * math.sin(angle)
+            if i == 0:
+                star.moveTo(x, y)
+            else:
+                star.lineTo(x, y)
+        star.closeSubpath()
+
+        if self._is_fav:
+            p.setBrush(QColor("#FBBF24"))
+            p.setPen(QPen(QColor("#F59E0B"), 1.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        else:
+            stroke = QColor("#FBBF24") if self._hovered else QColor("#94A3B8")
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(stroke, 1.45, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        p.drawPath(star)
+        p.end()
+
+
 class GameCard(QFrame):
     clicked = Signal(object)       # SnesRandoGame
     fav_toggled = Signal(str)      # game.id
@@ -994,13 +1060,9 @@ class GameCard(QFrame):
         self.set_boxart(None)
         lay.addWidget(self.art_lbl, 1)
 
-        # Floating top-right favorite star button
-        self.star_btn = QPushButton(self)
-        self.star_btn.setFixedSize(28, 28)
-        self.star_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        self.star_btn.setToolTip("Favorite (pin to top)")
+        # Floating top-right favorite star button (antialiased vector)
+        self.star_btn = FavoriteStarButton(is_favorite, parent=self)
         self.star_btn.clicked.connect(lambda: self.fav_toggled.emit(self.game.id))
-        self.set_favorite(is_favorite)
         self.star_btn.raise_()
 
         title_lbl = QLabel(game.title)
@@ -1037,39 +1099,7 @@ class GameCard(QFrame):
 
     def set_favorite(self, is_fav: bool) -> None:
         self._is_fav = is_fav
-        self.star_btn.setText("★" if is_fav else "☆")
-        if is_fav:
-            self.star_btn.setStyleSheet(
-                """
-                QPushButton {
-                    background-color: rgba(16, 20, 32, 220);
-                    color: #FBBF24;
-                    border: 1px solid #F59E0B;
-                    border-radius: 14px;
-                    font-size: 15px;
-                    padding: 0px;
-                }
-                QPushButton:hover { background-color: rgba(34, 42, 66, 240); }
-                """
-            )
-        else:
-            self.star_btn.setStyleSheet(
-                """
-                QPushButton {
-                    background-color: rgba(16, 20, 32, 185);
-                    color: #94A3B8;
-                    border: 1px solid #323D57;
-                    border-radius: 14px;
-                    font-size: 15px;
-                    padding: 0px;
-                }
-                QPushButton:hover {
-                    color: #FBBF24;
-                    border-color: #FBBF24;
-                    background-color: rgba(24, 30, 48, 230);
-                }
-                """
-            )
+        self.star_btn.set_favorite(is_fav)
 
     def apply_card_size(self, card_w: int) -> None:
         art_w = max(180, card_w - 20)
@@ -1182,7 +1212,58 @@ class GameCatalogDialog(QDialog):
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         self.scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self.scroll.setStyleSheet("QScrollArea { background: transparent; }")
+        self.scroll.setStyleSheet(
+            """
+            QScrollArea { background: transparent; border: none; }
+            QScrollBar:vertical {
+                background: #0E1118;
+                width: 10px;
+                margin: 2px 0px 2px 0px;
+                border-radius: 5px;
+            }
+            QScrollBar::handle:vertical {
+                background: #2C3752;
+                min-height: 36px;
+                border-radius: 5px;
+            }
+            QScrollBar::handle:vertical:hover {
+                background: #7C6CF6;
+            }
+            QScrollBar::handle:vertical:pressed {
+                background: #9B8CFF;
+            }
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
+                height: 0px;
+                background: none;
+                border: none;
+            }
+            QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {
+                background: transparent;
+            }
+            QScrollBar:horizontal {
+                background: #0E1118;
+                height: 10px;
+                margin: 0px 2px 0px 2px;
+                border-radius: 5px;
+            }
+            QScrollBar::handle:horizontal {
+                background: #2C3752;
+                min-width: 36px;
+                border-radius: 5px;
+            }
+            QScrollBar::handle:horizontal:hover {
+                background: #7C6CF6;
+            }
+            QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {
+                width: 0px;
+                background: none;
+                border: none;
+            }
+            QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {
+                background: transparent;
+            }
+            """
+        )
 
         self.grid_host = QWidget()
         self.grid = QGridLayout(self.grid_host)
