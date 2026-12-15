@@ -46,6 +46,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from game_catalog import GameCatalogDialog
 from kwin_snap import compute_geometries, detect_screen_size
 from rando_sync import DEFAULT_SYNC_DIR, get_syncthing_status, run_sync
 
@@ -87,10 +88,14 @@ BIZHAWK_CMD = [
 GAME_FILTERS = [
     "All SNES Games",
     "A Link to the Past",
+    "Super Metroid",
+    "SMZ3",
+    "Super Mario World",
+    "Super Mario RPG",
     "Soul Blazer",
     "Mega Man X",
-    "Super Mario World",
     "Illusion of Gaia",
+    "Secret of Mana",
 ]
 
 LAYOUT_OPTIONS = [
@@ -1169,6 +1174,9 @@ class SNESRandomizerLauncher(QWidget):
         title_col.addWidget(s_lbl)
         hdr.addLayout(title_col, 1)
 
+        btn_games = QPushButton("Browse Games")
+        btn_games.setObjectName("HeaderBtn")
+        btn_games.clicked.connect(self._open_game_catalog)
         btn_roll = QPushButton("Roll Seed")
         btn_roll.setObjectName("HeaderBtn")
         btn_roll.clicked.connect(self._open_roll_seed)
@@ -1181,6 +1189,7 @@ class SNESRandomizerLauncher(QWidget):
         btn_sync = QPushButton("Sync")
         btn_sync.setObjectName("HeaderBtn")
         btn_sync.clicked.connect(self._open_sync)
+        hdr.addWidget(btn_games)
         hdr.addWidget(btn_roll)
         hdr.addWidget(btn_hist)
         hdr.addWidget(btn_ap)
@@ -1407,6 +1416,29 @@ class SNESRandomizerLauncher(QWidget):
 
     def _open_history(self) -> None:
         HistoryDialog(self).exec()
+
+    def _open_game_catalog(self) -> None:
+        def _select_cat(cat: str) -> None:
+            idx = self.game_combo.findText(cat)
+            if idx >= 0:
+                self.game_combo.setCurrentIndex(idx)
+
+        def _reload_packs() -> list[dict]:
+            self.packs = discover_poptracker_packs()
+            self.pack_combo.clear()
+            for p in self.packs:
+                self.pack_combo.addItem(p["label"])
+            self._auto_match_pack()
+            return self.packs
+
+        dlg = GameCatalogDialog(
+            installed_packs=self.packs,
+            on_roll_alttp=self._open_roll_seed,
+            on_select_category=_select_cat,
+            on_packs_changed=_reload_packs,
+            parent=self,
+        )
+        dlg.exec()
 
     def _open_sync(self) -> None:
         dlg = SyncDialog(self.prefs, self)

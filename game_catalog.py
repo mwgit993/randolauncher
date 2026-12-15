@@ -1,0 +1,714 @@
+#!/usr/bin/env python3
+"""Visual SNES Randomizer Game Catalog with Boxart Grid & Auto-PopTracker Installer."""
+
+import json
+import os
+import subprocess
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass
+from pathlib import Path
+
+from PySide6.QtCore import QObject, QRectF, Qt, QThread, QUrl, Signal
+from PySide6.QtGui import QColor, QCursor, QDesktopServices, QFont, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtWidgets import (
+    QDialog,
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QMessageBox,
+    QPushButton,
+    QScrollArea,
+    QVBoxLayout,
+    QWidget,
+)
+
+APP_DIR = Path(__file__).resolve().parent
+BOXART_DIR = APP_DIR / "assets" / "boxart"
+POPTRACKER_BIN = APP_DIR / "bin" / "PopTracker.AppImage"
+POPTRACKER_PACKS_DIR = Path.home() / "PopTracker" / "packs"
+
+LIBRETRO_BOXART_BASE = (
+    "https://raw.githubusercontent.com/libretro-thumbnails/"
+    "Nintendo_-_Super_Nintendo_Entertainment_System/master/Named_Boxarts/"
+)
+
+
+@dataclass
+class SnesRandoGame:
+    id: str
+    title: str
+    category: str
+    tagline: str
+    web_url: str
+    web_label: str
+    boxart_name: str  # Exact Libretro Named_Boxarts filename (without .png)
+    accent: str
+    has_builtin_roller: bool = False
+    pack_keywords: tuple[str, ...] = ()
+    poptracker_uid: str = ""          # Official PopTracker --install-pack UID
+    github_pack_repo: str = ""        # Fallback GitHub owner/repo for latest .zip release
+    pack_browse_url: str = ""         # Fallback web page if no direct auto-download
+
+
+SNES_CATALOG: list[SnesRandoGame] = [
+    SnesRandoGame(
+        id="alttp",
+        title="A Link to the Past",
+        category="A Link to the Past",
+        tagline="The classic Zelda rando — built-in 1-click seed roller!",
+        web_url="https://alttpr.com/en/start",
+        web_label="Open alttpr.com",
+        boxart_name="Legend of Zelda, The - A Link to the Past (USA)",
+        accent="#4ADE80",
+        has_builtin_roller=True,
+        pack_keywords=("alttp", "ap_alltp", "link to the past"),
+        poptracker_uid="ap_alltp",
+        github_pack_repo="StripesOO7/alttp-ap-poptracker-pack",
+    ),
+    SnesRandoGame(
+        id="super_metroid",
+        title="Super Metroid",
+        category="Super Metroid",
+        tagline="VARIA & Map Randomizer — explore Zebes in any order.",
+        web_url="https://randommetroidsolver.pythonanywhere.com/randomizer",
+        web_label="Open VARIA Randomizer",
+        boxart_name="Super Metroid (Japan, USA) (En,Ja)",
+        accent="#F97316",
+        pack_keywords=("super metroid", "smrando", "sm_ap", "varia"),
+        poptracker_uid="smrando_ap_cyb3r",
+        github_pack_repo="Cyb3RGER/sm_ap_tracker",
+    ),
+    SnesRandoGame(
+        id="smz3",
+        title="SMZ3 Combo",
+        category="SMZ3",
+        tagline="Super Metroid + A Link to the Past linked in one world!",
+        web_url="https://samus.link",
+        web_label="Open samus.link",
+        boxart_name="Super Metroid (USA, Europe)",
+        accent="#A78BFA",
+        pack_keywords=("smz3", "combo"),
+        github_pack_repo="Cyb3RGER/smz3_ap_tracker",
+        pack_browse_url="https://github.com/Cyb3RGER/smz3_ap_tracker/releases",
+    ),
+    SnesRandoGame(
+        id="smw",
+        title="Super Mario World",
+        category="Super Mario World",
+        tagline="Randomized exits, switches, and abilities across Dinosaur Land.",
+        web_url="https://archipelago.gg/games/Super%20Mario%20World/info/en",
+        web_label="Open SMW Archipelago",
+        boxart_name="Super Mario World (USA)",
+        accent="#FACC15",
+        pack_keywords=("mario world", "smw"),
+        poptracker_uid="super_mario_world_randomizer_porygone",
+        github_pack_repo="PoryGone/SMW-PopTracker",
+    ),
+    SnesRandoGame(
+        id="smrpg",
+        title="Super Mario RPG",
+        category="Super Mario RPG",
+        tagline="Shuffled Star Pieces, bosses, spells, and party members.",
+        web_url="https://randomizer.smrpgspeedruns.com",
+        web_label="Open SMRPG Randomizer",
+        boxart_name="Super Mario RPG - Legend of the Seven Stars (USA)",
+        accent="#38BDF8",
+        pack_keywords=("mario rpg", "smrpg"),
+        pack_browse_url="https://github.com/topics/poptracker-pack?q=smrpg",
+    ),
+    SnesRandoGame(
+        id="chrono_trigger",
+        title="Chrono Trigger (Jets of Time)",
+        category="Other SNES",
+        tagline="Open-world time travel with randomized characters & key items.",
+        web_url="https://ctjot.com",
+        web_label="Open ctjot.com",
+        boxart_name="Chrono Trigger (USA)",
+        accent="#60A5FA",
+        pack_keywords=("chrono", "ctjot"),
+        pack_browse_url="https://github.com/topics/poptracker-pack?q=chrono+trigger",
+    ),
+    SnesRandoGame(
+        id="ff6",
+        title="Final Fantasy VI (Worlds Collide)",
+        category="Other SNES",
+        tagline="Open-world FF6 — recruit heroes & espers to take on Kefka.",
+        web_url="https://ff6worldscollide.com",
+        web_label="Open ff6worldscollide.com",
+        boxart_name="Final Fantasy III (USA)",
+        accent="#C084FC",
+        pack_keywords=("ff6", "worlds collide", "final fantasy"),
+        pack_browse_url="https://github.com/topics/poptracker-pack?q=ff6wc",
+    ),
+    SnesRandoGame(
+        id="soul_blazer",
+        title="Soul Blazer",
+        category="Soul Blazer",
+        tagline="Action-RPG lair & soul randomizer with full map auto-tracking.",
+        web_url="https://github.com/Orphis/SoulBlazerRandomizer/releases",
+        web_label="Open Soul Blazer Rando",
+        boxart_name="Soul Blazer (USA)",
+        accent="#F472B6",
+        pack_keywords=("soul blazer", "soulblazer"),
+        poptracker_uid="soulblazer-wolfman",
+        github_pack_repo="wolfman2000/SoulBlazerPopTracker",
+    ),
+    SnesRandoGame(
+        id="iogr",
+        title="Illusion of Gaia",
+        category="Illusion of Gaia",
+        tagline="Shuffled Red Jewels, dark spaces, and abilities across the globe.",
+        web_url="https://iogr.net",
+        web_label="Open iogr.net",
+        boxart_name="Illusion of Gaia (USA)",
+        accent="#2DD4BF",
+        pack_keywords=("illusion of gaia", "iogr", "gaia"),
+        pack_browse_url="https://github.com/topics/poptracker-pack?q=illusion+of+gaia",
+    ),
+    SnesRandoGame(
+        id="som",
+        title="Secret of Mana",
+        category="Secret of Mana",
+        tagline="Open-world Mana Seeds, weapons, and magic spirits randomized.",
+        web_url="https://secretofmana.randomizer.app",
+        web_label="Open Secret of Mana Rando",
+        boxart_name="Secret of Mana (USA)",
+        accent="#34D399",
+        pack_keywords=("secret of mana", "som_open"),
+        poptracker_uid="som_open_mode_map",
+    ),
+    SnesRandoGame(
+        id="earthbound",
+        title="EarthBound",
+        category="Other SNES",
+        tagline="Quirky RPG randomizer with shuffled sanctuaries & key items.",
+        web_url="https://archipelago.gg/games/EarthBound/info/en",
+        web_label="Open EarthBound AP",
+        boxart_name="EarthBound (USA)",
+        accent="#FB7185",
+        pack_keywords=("earthbound",),
+        pack_browse_url="https://github.com/topics/poptracker-pack?q=earthbound",
+    ),
+    SnesRandoGame(
+        id="mmx",
+        title="Mega Man X",
+        category="Mega Man X",
+        tagline="Shuffled Maverick weapons, armor capsules, and Heart Tanks.",
+        web_url="https://archipelago.gg/games/Mega%20Man%20X/info/en",
+        web_label="Open Mega Man X AP",
+        boxart_name="Mega Man X (USA)",
+        accent="#3B82F6",
+        pack_keywords=("mega man x", "mmx1", "mmx_"),
+        pack_browse_url="https://github.com/topics/poptracker-pack?q=mega+man+x",
+    ),
+    SnesRandoGame(
+        id="mmx2",
+        title="Mega Man X2",
+        category="Mega Man X",
+        tagline="X-Hunters, Zero parts, and armor upgrades randomized across stages.",
+        web_url="https://archipelago.gg/games/Mega%20Man%20X2/info/en",
+        web_label="Open Mega Man X2 AP",
+        boxart_name="Mega Man X2 (USA)",
+        accent="#2563EB",
+        pack_keywords=("mega man x2", "mmx2"),
+        pack_browse_url="https://github.com/topics/poptracker-pack?q=mega+man+x2",
+    ),
+    SnesRandoGame(
+        id="mmx3",
+        title="Mega Man X3",
+        category="Mega Man X",
+        tagline="Ride Armors, Hyper Chips, and Maverick stages shuffled in AP.",
+        web_url="https://archipelago.gg/games/Mega%20Man%20X3/info/en",
+        web_label="Open Mega Man X3 AP",
+        boxart_name="Mega Man X3 (USA)",
+        accent="#60A5FA",
+        pack_keywords=("mega man x3", "mmx3"),
+        pack_browse_url="https://github.com/topics/poptracker-pack?q=mega+man+x3",
+    ),
+    SnesRandoGame(
+        id="ff4fe",
+        title="Final Fantasy IV (Free Enterprise)",
+        category="Other SNES",
+        tagline="Open-world FF4 — find key items, party members, and beat Zeromus.",
+        web_url="https://ff4fe.com",
+        web_label="Open ff4fe.com",
+        boxart_name="Final Fantasy II (USA)",
+        accent="#818CF8",
+        pack_keywords=("ff4", "free enterprise", "ff4fe"),
+        pack_browse_url="https://github.com/topics/poptracker-pack?q=ff4fe",
+    ),
+    SnesRandoGame(
+        id="ffmq",
+        title="Final Fantasy Mystic Quest",
+        category="Other SNES",
+        tagline="Fast, approachable RPG randomizer with shuffled Focus Towers & gear.",
+        web_url="https://ffmqrando.net",
+        web_label="Open ffmqrando.net",
+        boxart_name="Final Fantasy - Mystic Quest (USA)",
+        accent="#A3E635",
+        pack_keywords=("mystic quest", "ffmq"),
+        pack_browse_url="https://github.com/topics/poptracker-pack?q=ffmq",
+    ),
+    SnesRandoGame(
+        id="dkc3",
+        title="Donkey Kong Country 3",
+        category="Donkey Kong Country",
+        tagline="Shuffled Bonus Coins, Banana Birds, and boss worlds in Archipelago.",
+        web_url="https://archipelago.gg/games/Donkey%20Kong%20Country%203/info/en",
+        web_label="Open DKC3 Archipelago",
+        boxart_name="Donkey Kong Country 3 - Dixie Kong's Double Trouble! (USA) (En,Fr)",
+        accent="#F59E0B",
+        pack_keywords=("donkey kong", "dkc3"),
+        pack_browse_url="https://github.com/topics/poptracker-pack?q=dkc3",
+    ),
+    SnesRandoGame(
+        id="yoshis_island",
+        title="Yoshi's Island",
+        category="Super Mario World",
+        tagline="Randomized stages, castles, and collectibles across all 6 worlds.",
+        web_url="https://archipelago.gg/games/Yoshi's%20Island/info/en",
+        web_label="Open Yoshi's Island AP",
+        boxart_name="Super Mario World 2 - Yoshi's Island (USA)",
+        accent="#4ADE80",
+        pack_keywords=("yoshi",),
+        pack_browse_url="https://github.com/topics/poptracker-pack?q=yoshi+island",
+    ),
+    SnesRandoGame(
+        id="lufia2",
+        title="Lufia II (Ancient Cave)",
+        category="Other SNES",
+        tagline="Endless 99-floor roguelike dungeon randomizer with Iris Treasures.",
+        web_url="https://archipelago.gg/games/Lufia%20II%20Ancient%20Cave/info/en",
+        web_label="Open Lufia II AP",
+        boxart_name="Lufia II - Rise of the Sinistrals (USA)",
+        accent="#38BDF8",
+        pack_keywords=("lufia", "ancient cave"),
+        pack_browse_url="https://github.com/topics/poptracker-pack?q=lufia",
+    ),
+    SnesRandoGame(
+        id="evermore",
+        title="Secret of Evermore",
+        category="Secret of Mana",
+        tagline="Evermizer — randomized Alchemy formulas, bosses, and call beads.",
+        web_url="https://evermizer.com",
+        web_label="Open evermizer.com",
+        boxart_name="Secret of Evermore (USA)",
+        accent="#FB923C",
+        pack_keywords=("evermore", "evermizer"),
+        pack_browse_url="https://github.com/topics/poptracker-pack?q=evermore",
+    ),
+]
+
+
+def has_pack_for_game(game: SnesRandoGame, installed_packs: list[dict]) -> bool:
+    for p in installed_packs:
+        hay = f"{p.get('uid', '')} {p.get('name', '')} {p.get('label', '')} {p.get('path', '')}".lower()
+        if game.poptracker_uid and game.poptracker_uid.lower() in hay:
+            return True
+        if any(k in hay for k in game.pack_keywords):
+            return True
+    return False
+
+
+def boxart_cache_path(game: SnesRandoGame) -> Path:
+    return BOXART_DIR / f"{game.id}.png"
+
+
+def make_fallback_boxart(game: SnesRandoGame, w: int = 210, h: int = 148) -> QPixmap:
+    """Clean retro-SNES styled fallback art shown while boxart downloads or offline."""
+    pix = QPixmap(w, h)
+    pix.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pix)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+    grad = QLinearGradient(0, 0, w, h)
+    grad.setColorAt(0.0, QColor("#1D2336"))
+    grad.setColorAt(1.0, QColor("#0F1320"))
+    path = QPainterPath()
+    path.addRoundedRect(QRectF(0, 0, w, h), 8, 8)
+    p.fillPath(path, grad)
+
+    accent = QColor(game.accent)
+    p.fillRect(QRectF(0, 0, w, 5), accent)
+
+    p.setPen(QColor("#F1F5F9"))
+    f = QFont("Noto Sans", 12, QFont.Weight.Bold)
+    p.setFont(f)
+    p.drawText(QRectF(12, 22, w - 24, h - 44), Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, game.title)
+
+    p.setPen(QColor("#94A3B8"))
+    f2 = QFont("Noto Sans", 8, QFont.Weight.Bold)
+    p.setFont(f2)
+    p.drawText(QRectF(12, h - 24, w - 24, 16), Qt.AlignmentFlag.AlignCenter, "SUPER NINTENDO")
+    p.end()
+    return pix
+
+
+class BoxartFetcher(QThread):
+    """Downloads missing SNES boxart thumbnails in the background and caches them locally."""
+
+    art_ready = Signal(str, str)  # game_id, local_path
+
+    def __init__(self, games: list[SnesRandoGame]) -> None:
+        super().__init__()
+        self.games = games
+
+    def run(self) -> None:
+        BOXART_DIR.mkdir(parents=True, exist_ok=True)
+        for g in self.games:
+            if self.isInterruptionRequested():
+                return
+            dest = boxart_cache_path(g)
+            if dest.is_file() and dest.stat().st_size > 1000:
+                self.art_ready.emit(g.id, str(dest))
+                continue
+            if g.id == "smz3":
+                # Composite half Super Metroid + half ALttP boxart
+                sm_p = BOXART_DIR / "super_metroid.png"
+                al_p = BOXART_DIR / "alttp.png"
+                if sm_p.is_file() and al_p.is_file():
+                    sm_img = QImage(str(sm_p))
+                    al_img = QImage(str(al_p))
+                    if not sm_img.isNull() and not al_img.isNull():
+                        w, h = 408, 280
+                        combo = QImage(w, h, QImage.Format.Format_ARGB32)
+                        combo.fill(QColor("#0E1118"))
+                        p = QPainter(combo)
+                        p.drawImage(0, 0, sm_img.scaled(w // 2, h, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation), 0, 0, w // 2, h)
+                        p.drawImage(w // 2, 0, al_img.scaled(w // 2, h, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation), 0, 0, w // 2, h)
+                        p.setPen(QPen(QColor("#A78BFA"), 4))
+                        p.drawLine(w // 2, 0, w // 2, h)
+                        p.end()
+                        combo.save(str(dest), "PNG")
+                        self.art_ready.emit(g.id, str(dest))
+                        continue
+            url = LIBRETRO_BOXART_BASE + urllib.parse.quote(f"{g.boxart_name}.png")
+            try:
+                req = urllib.request.Request(url, headers={"User-Agent": "SNES-Randomizer-Launcher"})
+                with urllib.request.urlopen(req, timeout=8) as resp:
+                    data = resp.read()
+                if len(data) > 1000:
+                    dest.write_bytes(data)
+                    self.art_ready.emit(g.id, str(dest))
+            except Exception:
+                continue
+
+
+class PackInstallerWorker(QThread):
+    """Installs a game's PopTracker pack via PopTracker --install-pack or GitHub Releases."""
+
+    finished_ok = Signal(str)
+    failed = Signal(str)
+
+    def __init__(self, game: SnesRandoGame) -> None:
+        super().__init__()
+        self.game = game
+
+    def run(self) -> None:
+        # 1. Try PopTracker's official built-in --install-pack CLI first
+        if self.game.poptracker_uid and POPTRACKER_BIN.is_file():
+            try:
+                env = os.environ.copy()
+                env.pop("VIRTUAL_ENV", None)
+                res = subprocess.run(
+                    [str(POPTRACKER_BIN), "--yes", "--install-pack", self.game.poptracker_uid],
+                    cwd=str(Path.home()),
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                )
+                if res.returncode == 0:
+                    self.finished_ok.emit(f"Installed {self.game.title} PopTracker pack ({self.game.poptracker_uid})!")
+                    return
+            except Exception:
+                pass
+
+        # 2. Fallback: download latest .zip release from GitHub into ~/PopTracker/packs/
+        if self.game.github_pack_repo:
+            try:
+                api_url = f"https://api.github.com/repos/{self.game.github_pack_repo}/releases/latest"
+                req = urllib.request.Request(api_url, headers={"User-Agent": "SNES-Randomizer-Launcher"})
+                with urllib.request.urlopen(req, timeout=15) as resp:
+                    rel = json.loads(resp.read().decode("utf-8"))
+                assets = [a for a in rel.get("assets", []) if str(a.get("name", "")).lower().endswith(".zip")]
+                dl_url = assets[0]["browser_download_url"] if assets else rel.get("zipball_url")
+                fname = assets[0]["name"] if assets else f"{self.game.id}-poptracker.zip"
+                if not dl_url:
+                    raise RuntimeError("No downloadable .zip asset found in latest release.")
+                POPTRACKER_PACKS_DIR.mkdir(parents=True, exist_ok=True)
+                dest = POPTRACKER_PACKS_DIR / fname
+                req2 = urllib.request.Request(dl_url, headers={"User-Agent": "SNES-Randomizer-Launcher"})
+                with urllib.request.urlopen(req2, timeout=45) as resp2:
+                    dest.write_bytes(resp2.read())
+                self.finished_ok.emit(f"Downloaded {fname} into ~/PopTracker/packs/!")
+                return
+            except Exception as exc:
+                self.failed.emit(f"Auto-download failed: {exc}")
+                return
+
+        self.failed.emit("No automatic pack source configured for this game.")
+
+
+class GameCard(QFrame):
+    clicked = Signal(object)  # SnesRandoGame
+
+    def __init__(self, game: SnesRandoGame, tracker_installed: bool, parent=None) -> None:
+        super().__init__(parent)
+        self.game = game
+        self.setObjectName("GameCard")
+        self.setFixedSize(222, 246)
+        self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self.setStyleSheet(
+            f"""
+            QFrame#GameCard {{
+                background-color: #161B26;
+                border: 1px solid #2A344B;
+                border-radius: 10px;
+            }}
+            QFrame#GameCard:hover {{
+                background-color: #1C2333;
+                border: 1px solid {game.accent};
+            }}
+            """
+        )
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(8, 8, 8, 8)
+        lay.setSpacing(6)
+
+        self.art_lbl = QLabel()
+        self.art_lbl.setFixedSize(204, 140)
+        self.art_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.art_lbl.setStyleSheet("background-color: #0E1118; border-radius: 6px;")
+        self.set_boxart(None)
+        lay.addWidget(self.art_lbl)
+
+        title_lbl = QLabel(game.title)
+        title_lbl.setStyleSheet("color: #F4F6FB; font-size: 13px; font-weight: 700; background: transparent;")
+        lay.addWidget(title_lbl)
+
+        tag_lbl = QLabel(game.tagline)
+        tag_lbl.setWordWrap(True)
+        tag_lbl.setStyleSheet("color: #94A3B8; font-size: 10.5px; background: transparent;")
+        tag_lbl.setFixedHeight(30)
+        lay.addWidget(tag_lbl)
+
+        badge_row = QHBoxLayout()
+        badge_row.setSpacing(6)
+        self.badge_lbl = QLabel()
+        self.set_tracker_installed(tracker_installed)
+        badge_row.addWidget(self.badge_lbl)
+
+        if game.has_builtin_roller:
+            b_roll = QLabel("Built-in Roller")
+            b_roll.setStyleSheet(
+                "background-color: #2A244A; color: #C4BBFF; font-size: 9.5px; font-weight: 700; "
+                "padding: 2px 6px; border-radius: 4px;"
+            )
+            badge_row.addWidget(b_roll)
+        badge_row.addStretch()
+        lay.addLayout(badge_row)
+
+    def set_boxart(self, img_path: str | None) -> None:
+        if img_path and os.path.isfile(img_path):
+            pix = QPixmap(img_path)
+            if not pix.isNull():
+                scaled = pix.scaled(204, 140, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+                self.art_lbl.setPixmap(scaled)
+                return
+        self.art_lbl.setPixmap(make_fallback_boxart(self.game, 204, 140))
+
+    def set_tracker_installed(self, installed: bool) -> None:
+        if installed:
+            self.badge_lbl.setText("✓ Tracker Ready")
+            self.badge_lbl.setStyleSheet(
+                "background-color: #133126; color: #4ADE80; font-size: 9.5px; font-weight: 700; "
+                "padding: 2px 6px; border-radius: 4px;"
+            )
+        else:
+            self.badge_lbl.setText("+ Get Tracker")
+            self.badge_lbl.setStyleSheet(
+                "background-color: #1F293B; color: #94A3B8; font-size: 9.5px; font-weight: 700; "
+                "padding: 2px 6px; border-radius: 4px;"
+            )
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit(self.game)
+        super().mousePressEvent(event)
+
+
+class GameCatalogDialog(QDialog):
+    """Visual boxart browser for popular SNES randomizer games."""
+
+    def __init__(self, installed_packs: list[dict], on_roll_alttp, on_select_category, on_packs_changed, parent=None) -> None:
+        super().__init__(parent)
+        self.installed_packs = installed_packs
+        self.on_roll_alttp = on_roll_alttp
+        self.on_select_category = on_select_category
+        self.on_packs_changed = on_packs_changed
+        self.cards: dict[str, GameCard] = {}
+        self.installer: PackInstallerWorker | None = None
+
+        self.setWindowTitle("SNES Randomizer Game Library")
+        self.resize(968, 660)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(18, 16, 18, 16)
+        root.setSpacing(12)
+
+        hdr = QVBoxLayout()
+        hdr.setSpacing(2)
+        t = QLabel("Pick a SNES Randomizer")
+        t.setStyleSheet("color: #F4F6FB; font-size: 18px; font-weight: 800;")
+        s = QLabel("Click any game to download its PopTracker pack (if missing) and roll a new seed!")
+        s.setStyleSheet("color: #94A3B8; font-size: 12px;")
+        hdr.addWidget(t)
+        hdr.addWidget(s)
+        root.addLayout(hdr)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setStyleSheet("QScrollArea { background: transparent; }")
+
+        grid_host = QWidget()
+        grid = QGridLayout(grid_host)
+        grid.setContentsMargins(2, 2, 8, 2)
+        grid.setSpacing(12)
+
+        cols = 4
+        for i, game in enumerate(SNES_CATALOG):
+            installed = has_pack_for_game(game, self.installed_packs)
+            card = GameCard(game, installed)
+            cached = boxart_cache_path(game)
+            if cached.is_file():
+                card.set_boxart(str(cached))
+            card.clicked.connect(self._on_game_clicked)
+            self.cards[game.id] = card
+            grid.addWidget(card, i // cols, i % cols)
+
+        scroll.setWidget(grid_host)
+        root.addWidget(scroll, 1)
+
+        bot = QHBoxLayout()
+        self.status_lbl = QLabel("Tip: After downloading a seed .sfc file from a web randomizer, drop it into ~/Games/SNES Randomizers/<Game>/.")
+        self.status_lbl.setStyleSheet("color: #94A3B8; font-size: 11.5px;")
+        bot.addWidget(self.status_lbl, 1)
+
+        btn_close = QPushButton("Close")
+        btn_close.clicked.connect(self.accept)
+        bot.addWidget(btn_close)
+        root.addLayout(bot)
+
+        # Fetch any uncached boxart thumbnails in the background
+        missing = [g for g in SNES_CATALOG if not (boxart_cache_path(g).is_file() and boxart_cache_path(g).stat().st_size > 1000)]
+        self.fetcher: BoxartFetcher | None = None
+        if missing:
+            self.fetcher = BoxartFetcher(missing)
+            self.fetcher.art_ready.connect(self._on_art_ready)
+            self.fetcher.start()
+
+    def closeEvent(self, event) -> None:
+        if self.fetcher and self.fetcher.isRunning():
+            self.fetcher.requestInterruption()
+            self.fetcher.wait(1500)
+        super().closeEvent(event)
+
+    def _on_art_ready(self, game_id: str, path: str) -> None:
+        card = self.cards.get(game_id)
+        if card:
+            card.set_boxart(path)
+
+    def _on_game_clicked(self, game: SnesRandoGame) -> None:
+        # 1. If PopTracker pack is not installed yet, prompt to download it!
+        if not has_pack_for_game(game, self.installed_packs):
+            if game.poptracker_uid or game.github_pack_repo:
+                ans = QMessageBox.question(
+                    self,
+                    f"Download {game.title} Tracker?",
+                    f"You don't have a PopTracker pack installed for {game.title} yet.\n\n"
+                    f"Would you like to automatically download and install the recommended PopTracker pack now?",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.Yes,
+                )
+                if ans == QMessageBox.StandardButton.Yes:
+                    self._install_pack(game)
+                    return
+            elif game.pack_browse_url:
+                ans = QMessageBox.question(
+                    self,
+                    f"{game.title} PopTracker Pack",
+                    f"No PopTracker pack is installed for {game.title} yet.\n\n"
+                    f"Open GitHub in your browser to grab a PopTracker pack?",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.Yes,
+                )
+                if ans == QMessageBox.StandardButton.Yes:
+                    QDesktopServices.openUrl(QUrl(game.pack_browse_url))
+
+        # 2. Proceed to built-in seed roller OR web generator
+        self._open_game_action(game)
+
+    def _install_pack(self, game: SnesRandoGame) -> None:
+        self.status_lbl.setStyleSheet("color: #A79BFF; font-size: 12px;")
+        self.status_lbl.setText(f"Downloading PopTracker pack for {game.title}...")
+        self.setEnabled(False)
+
+        self.installer = PackInstallerWorker(game)
+
+        def _ok(msg: str) -> None:
+            self.setEnabled(True)
+            self.status_lbl.setStyleSheet("color: #4ADE80; font-size: 12px;")
+            self.status_lbl.setText(msg)
+            self.installed_packs = self.on_packs_changed()
+            if game.id in self.cards:
+                self.cards[game.id].set_tracker_installed(True)
+            self._open_game_action(game)
+
+        def _fail(err: str) -> None:
+            self.setEnabled(True)
+            self.status_lbl.setStyleSheet("color: #F87171; font-size: 12px;")
+            self.status_lbl.setText(err)
+            QMessageBox.warning(self, "PopTracker Download", err)
+            self._open_game_action(game)
+
+        self.installer.finished_ok.connect(_ok)
+        self.installer.failed.connect(_fail)
+        self.installer.start()
+
+    def _open_game_action(self, game: SnesRandoGame) -> None:
+        if game.has_builtin_roller:
+            box = QMessageBox(self)
+            box.setWindowTitle(game.title)
+            box.setText(f"How would you like to roll a {game.title} seed?")
+            b_builtin = box.addButton("Built-in Seed Roller (Recommended)", QMessageBox.ButtonRole.AcceptRole)
+            b_web = box.addButton(game.web_label, QMessageBox.ButtonRole.ActionRole)
+            box.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
+            box.exec()
+            if box.clickedButton() == b_builtin:
+                self.on_select_category(game.category)
+                self.accept()
+                self.on_roll_alttp()
+            elif box.clickedButton() == b_web:
+                self.on_select_category(game.category)
+                QDesktopServices.openUrl(QUrl(game.web_url))
+                self.accept()
+        else:
+            box = QMessageBox(self)
+            box.setWindowTitle(game.title)
+            box.setText(f"{game.title}\n\n{game.tagline}")
+            b_web = box.addButton(game.web_label, QMessageBox.ButtonRole.AcceptRole)
+            b_sel = box.addButton("Filter Launcher to This Game", QMessageBox.ButtonRole.ActionRole)
+            box.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
+            box.exec()
+            if box.clickedButton() == b_web:
+                self.on_select_category(game.category)
+                QDesktopServices.openUrl(QUrl(game.web_url))
+                self.accept()
+            elif box.clickedButton() == b_sel:
+                self.on_select_category(game.category)
+                self.accept()
