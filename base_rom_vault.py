@@ -403,6 +403,43 @@ class ToolStatus:
     download_url: str = ""
 
 
+def check_celeste_everest_status() -> tuple[bool, str, bool, bool, bool]:
+    """Check if Steam Celeste, Everest mod loader, and Celeste Open World AP mod are installed.
+
+    Returns (all_ok, detail, has_celeste, has_everest, has_ap_mod).
+    """
+    candidates = [
+        Path(r"C:\Program Files (x86)\Steam\steamapps\common\Celeste"),
+        Path(r"C:\Program Files\Steam\steamapps\common\Celeste"),
+        Path(r"D:\SteamLibrary\steamapps\common\Celeste"),
+        Path(r"E:\SteamLibrary\steamapps\common\Celeste"),
+        Path.home() / ".local" / "share" / "Steam" / "steamapps" / "common" / "Celeste",
+        Path.home() / ".steam" / "steam" / "steamapps" / "common" / "Celeste",
+    ]
+    celeste_dir = next((p for p in candidates if p.is_dir()), None)
+    if not celeste_dir:
+        return False, "Celeste not found in standard Steam folders", False, False, False
+
+    mods_dir = celeste_dir / "Mods"
+    has_everest = mods_dir.is_dir() or (celeste_dir / "Celeste.Mod.mm.dll").is_file()
+    has_ap_mod = False
+    if mods_dir.is_dir():
+        try:
+            for item in mods_dir.iterdir():
+                nm = item.name.lower()
+                if "archipelago" in nm or "celesteopenworld" in nm or "openworld" in nm:
+                    has_ap_mod = True
+                    break
+        except Exception:
+            pass
+
+    if has_everest and has_ap_mod:
+        return True, "Ready (Everest + Celeste Open World AP mod)", True, True, True
+    if has_everest:
+        return False, "Everest installed — add 'Celeste Open World' mod in Olympus", True, True, False
+    return False, "Everest not installed — install via Olympus (everestapi.github.io)", True, False, False
+
+
 def check_tools_status() -> list[ToolStatus]:
     """Check whether RetroArch, PopTracker, SNI, and Archipelago are installed and ready."""
     results: list[ToolStatus] = []
@@ -491,6 +528,20 @@ def check_tools_status() -> list[ToolStatus]:
             download_url="https://github.com/ArchipelagoMW/Archipelago/releases/latest",
         )
     )
+
+    # 5. Celeste (Everest + Archipelago Open World mod) — shown if Steam Celeste is installed
+    c_ok, c_detail, has_celeste, _has_ev, _has_ap = check_celeste_everest_status()
+    if has_celeste:
+        results.append(
+            ToolStatus(
+                key="celeste_everest",
+                name="Celeste (Everest)",
+                ok=c_ok,
+                detail=c_detail,
+                action_label="Get Olympus" if not c_ok else "",
+                download_url="https://everestapi.github.io",
+            )
+        )
 
     return results
 
@@ -608,7 +659,12 @@ def install_tool_sync(key: str, on_progress=None) -> str:
                 children[0].rmdir()
             return f"Installed Snes9x-nwa to {SNES9X_BIN}"
 
-        raise ValueError(f"Unknown tool key: {key}")
+        if key == "celeste_everest":
+        import webbrowser
+        webbrowser.open("https://everestapi.github.io")
+        return "Opened everestapi.github.io — install Olympus, then install Everest + 'Celeste Open World' mod!"
+
+    raise ValueError(f"Unknown tool key: {key}")
 
     if key == "poptracker":
         tmp = _download_github_release_asset(
@@ -669,6 +725,11 @@ def install_tool_sync(key: str, on_progress=None) -> str:
                 return "Installed RetroArch via Flatpak!"
             raise RuntimeError((r.stderr or r.stdout or "Flatpak install failed.").strip()[-400:])
         raise RuntimeError("Flatpak is not available — please install RetroArch from your package manager.")
+
+    if key == "celeste_everest":
+        import webbrowser
+        webbrowser.open("https://everestapi.github.io")
+        return "Opened everestapi.github.io — install Olympus, then install Everest + 'Celeste Open World' mod!"
 
     raise ValueError(f"Unknown tool key: {key}")
 

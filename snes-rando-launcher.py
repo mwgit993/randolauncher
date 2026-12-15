@@ -49,7 +49,7 @@ from PySide6.QtWidgets import (
 )
 
 from archipelago_hub import ArchipelagoHubDialog
-from base_rom_vault import BaseRomVaultDialog
+from base_rom_vault import BaseRomVaultDialog, check_celeste_everest_status
 from emulator_settings import TabbedSettingsDialog, write_retroarch_rando_cfg
 from game_catalog import (
     GameCatalogDialog,
@@ -1953,7 +1953,12 @@ class SNESRandomizerLauncher(QWidget):
             self.roms = []
             self.rom_combo.blockSignals(True)
             self.rom_combo.clear()
-            self.rom_combo.addItem(f"Steam Game (AppID {entry.steam_appid}) — Translucent Left Item Tracker", "")
+            if entry.id == "celeste":
+                c_ok, c_detail, _hc, _he, _ha = check_celeste_everest_status()
+                prefix = "✓" if c_ok else "⚠"
+                self.rom_combo.addItem(f"{prefix} Steam Celeste — {c_detail}", "")
+            else:
+                self.rom_combo.addItem(f"Steam Game (AppID {entry.steam_appid}) — Translucent Left Item Tracker", "")
             self.rom_combo.setEnabled(False)
             self.rom_combo.blockSignals(False)
             self._update_game_meta()
