@@ -8,6 +8,7 @@
 *.msu
 *.pcm
 launcher-prefs.json
+roller-prefs.json
 runs.json
 ap-rooms.json
 timer-state.json
