@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMessageBox,
+    QProgressBar,
     QPushButton,
     QScrollArea,
     QVBoxLayout,
@@ -455,6 +456,7 @@ class BoxartFetcher(QThread):
 class PackInstallerWorker(QThread):
     """Installs a game's PopTracker pack via PopTracker CLI or verified GitHub releases/branches."""
 
+    progress = Signal(int, str)  # pct (0..100, or -1 for indeterminate), status text
     finished_ok = Signal(str)
     failed = Signal(str)
 
@@ -462,15 +464,31 @@ class PackInstallerWorker(QThread):
         super().__init__()
         self.game = game
 
-    @staticmethod
-    def _download_valid_pack_zip(url: str, dest: Path) -> bool:
+    def _download_valid_pack_zip(self, url: str, dest: Path, label: str = "") -> bool:
         req = urllib.request.Request(url, headers={"User-Agent": "SNES-Randomizer-Launcher"})
         tmp = dest.with_suffix(".zip.tmp")
         try:
             with urllib.request.urlopen(req, timeout=45) as resp:
-                data = resp.read()
+                total_hdr = resp.headers.get("Content-Length")
+                total = int(total_hdr) if total_hdr and total_hdr.isdigit() else 0
+                downloaded = 0
+                chunks: list[bytes] = []
+                while True:
+                    chunk = resp.read(32768)
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+                    downloaded += len(chunk)
+                    if total > 0:
+                        pct = min(95, int((downloaded / total) * 95))
+                        self.progress.emit(pct, f"Downloading {label or dest.name}... {pct}%")
+                    else:
+                        kb = downloaded // 1024
+                        self.progress.emit(-1, f"Downloading {label or dest.name}... ({kb} KB)")
+                data = b"".join(chunks)
             if len(data) < 2000:
                 return False
+            self.progress.emit(98, f"Verifying {label or dest.name}...")
             tmp.write_bytes(data)
             if not zipfile.is_zipfile(tmp):
                 return False
@@ -480,6 +498,7 @@ class PackInstallerWorker(QThread):
                 if not has_manifest:
                     return False
             os.replace(tmp, dest)
+            self.progress.emit(100, f"Installed {dest.name}!")
             return True
         except Exception:
             return False
@@ -536,6 +555,7 @@ class PackInstallerWorker(QThread):
     def run(self) -> None:
         # 1. Try PopTracker's official built-in --install-pack CLI first
         if self.game.poptracker_uid and POPTRACKER_BIN.is_file():
+            self.progress.emit(15, f"Installing {self.game.title} via PopTracker...")
             try:
                 env = os.environ.copy()
                 env.pop("VIRTUAL_ENV", None)
@@ -548,6 +568,7 @@ class PackInstallerWorker(QThread):
                     timeout=60,
                 )
                 if res.returncode == 0:
+                    self.progress.emit(100, f"Installed {self.game.title} PopTracker pack!")
                     self.finished_ok.emit(f"Installed {self.game.title} PopTracker pack ({self.game.poptracker_uid})!")
                     return
             except Exception:
@@ -556,6 +577,7 @@ class PackInstallerWorker(QThread):
         # 2. Download from verified GitHub repo (latest release asset, then main/master branch archive)
         if self.game.github_pack_repo:
             repo = self.game.github_pack_repo
+            self.progress.emit(5, f"Finding latest {self.game.title} tracker release...")
             POPTRACKER_PACKS_DIR.mkdir(parents=True, exist_ok=True)
             candidates = self._find_github_release_zips(repo)
             candidates.extend(
@@ -569,7 +591,7 @@ class PackInstallerWorker(QThread):
                 if not safe_name.lower().endswith(".zip"):
                     safe_name += ".zip"
                 dest = POPTRACKER_PACKS_DIR / safe_name
-                if self._download_valid_pack_zip(dl_url, dest):
+                if self._download_valid_pack_zip(dl_url, dest, label=safe_name):
                     self.finished_ok.emit(f"Installed {safe_name} into ~/PopTracker/packs/!")
                     return
             self.failed.emit(
@@ -755,9 +777,37 @@ class GameCatalogDialog(QDialog):
         self._reflow_grid(968)
 
         bot = QHBoxLayout()
+        bot.setSpacing(10)
         self.status_lbl = QLabel("Tip: After downloading a seed .sfc file from a web randomizer, drop it into ~/Games/SNES Randomizers/<Game>/.")
         self.status_lbl.setStyleSheet("color: #94A3B8; font-size: 11.5px;")
         bot.addWidget(self.status_lbl, 1)
+
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setFixedWidth(210)
+        self.progress_bar.setFixedHeight(20)
+        self.progress_bar.setRange(0, 100)
+        self.progress_bar.setValue(0)
+        self.progress_bar.setTextVisible(True)
+        self.progress_bar.setFormat("%p%")
+        self.progress_bar.setStyleSheet(
+            """
+            QProgressBar {
+                background-color: #10141E;
+                border: 1px solid #2B354B;
+                border-radius: 6px;
+                color: #F4F6FB;
+                font-size: 11px;
+                font-weight: 700;
+                text-align: center;
+            }
+            QProgressBar::chunk {
+                background-color: #7C6CF6;
+                border-radius: 5px;
+            }
+            """
+        )
+        self.progress_bar.hide()
+        bot.addWidget(self.progress_bar)
 
         btn_close = QPushButton("Close")
         btn_close.clicked.connect(self.accept)
@@ -831,12 +881,27 @@ class GameCatalogDialog(QDialog):
     def _install_pack(self, game: SnesRandoGame) -> None:
         self.status_lbl.setStyleSheet("color: #A79BFF; font-size: 12px;")
         self.status_lbl.setText(f"Downloading PopTracker pack for {game.title}...")
-        self.setEnabled(False)
+        self.progress_bar.setRange(0, 100)
+        self.progress_bar.setValue(0)
+        self.progress_bar.show()
+        self.scroll.setEnabled(False)
 
         self.installer = PackInstallerWorker(game)
 
+        def _on_prog(pct: int, msg: str) -> None:
+            self.status_lbl.setText(msg)
+            if pct < 0:
+                self.progress_bar.setRange(0, 0)
+            else:
+                if self.progress_bar.maximum() == 0:
+                    self.progress_bar.setRange(0, 100)
+                self.progress_bar.setValue(pct)
+
         def _ok(msg: str) -> None:
-            self.setEnabled(True)
+            self.scroll.setEnabled(True)
+            self.progress_bar.setRange(0, 100)
+            self.progress_bar.setValue(100)
+            self.progress_bar.hide()
             self.status_lbl.setStyleSheet("color: #4ADE80; font-size: 12px;")
             self.status_lbl.setText(msg)
             self.installed_packs = self.on_packs_changed()
@@ -845,12 +910,14 @@ class GameCatalogDialog(QDialog):
             self._open_game_action(game)
 
         def _fail(err: str) -> None:
-            self.setEnabled(True)
+            self.scroll.setEnabled(True)
+            self.progress_bar.hide()
             self.status_lbl.setStyleSheet("color: #F87171; font-size: 12px;")
             self.status_lbl.setText(err)
             QMessageBox.warning(self, "PopTracker Download", err)
             self._open_game_action(game)
 
+        self.installer.progress.connect(_on_prog)
         self.installer.finished_ok.connect(_ok)
         self.installer.failed.connect(_fail)
         self.installer.start()
