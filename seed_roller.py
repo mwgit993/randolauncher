@@ -1288,9 +1288,20 @@ def _roll_archipelago_sync(
         patch_file = patch_files[0]
 
         # 2. Patch ROM using Archipelago SNI Client in --nogui mode, stopping right after ROM is written
+        # Prepend a no-op xdg-open shim on PATH so Archipelago doesn't try to auto-launch the temp .sfc
+        # via KDE's kio-client right as we clean up the temp folder.
+        noop_bin = tmp / "noop_bin"
+        noop_bin.mkdir(exist_ok=True)
+        for cmd_name in ("xdg-open", "kde-open", "kde-open5", "kioclient", "kioclient5", "kioclient6"):
+            shim = noop_bin / cmd_name
+            shim.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            os.chmod(shim, 0o755)
+        patch_env = dict(env)
+        patch_env["PATH"] = f"{noop_bin}:{env.get('PATH', '')}"
+
         proc = subprocess.Popen(
             [str(ap_bin), "SNI Client", "--", "--nogui", str(patch_file)],
-            env=env,
+            env=patch_env,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
