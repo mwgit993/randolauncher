@@ -163,6 +163,11 @@ QComboBox:hover, QLineEdit:hover, QComboBox:focus, QLineEdit:focus {
     border-color: #8B7CF6;
     background-color: #131825;
 }
+QComboBox:disabled, QLineEdit:disabled {
+    background-color: #0D1018;
+    color: #556078;
+    border: 1px solid #1E2536;
+}
 QComboBox::drop-down {
     subcontrol-origin: padding;
     subcontrol-position: top right;
@@ -1382,15 +1387,16 @@ class SNESRandomizerLauncher(QWidget):
             self.msu_combo.addItem(mp.name)
         msu_col.addWidget(self.msu_combo)
 
-        msu_link = QLabel(
+        self.msu_link = QLabel(
             '<a href="https://docs.google.com/spreadsheets/d/1XRkR4Xy6S24UzYkYBAOv-VYWPKZIoUKgX04RbjF128Q/edit" '
             'style="color:#A498FF; text-decoration:none; font-size:11px;">'
             'Browse ALTTPR MSU-1 Soundtrack Packs (Google Sheet) ↗</a>'
         )
-        msu_link.setOpenExternalLinks(True)
-        msu_link.setCursor(Qt.CursorShape.PointingHandCursor)
-        msu_col.addWidget(msu_link)
-        form.addRow(self._lbl("MSU-1 Soundtrack:"), msu_col)
+        self.msu_link.setOpenExternalLinks(True)
+        self.msu_link.setCursor(Qt.CursorShape.PointingHandCursor)
+        msu_col.addWidget(self.msu_link)
+        self.msu_label = self._lbl("MSU-1 Soundtrack:")
+        form.addRow(self.msu_label, msu_col)
 
         c_lay.addLayout(form)
         root.addWidget(card, 1)
@@ -1448,6 +1454,27 @@ class SNESRandomizerLauncher(QWidget):
             pix = QIcon(str(ICON_PATH)).pixmap(36, 36)
         if pix is not None:
             self.game_icon_lbl.setPixmap(pix)
+
+        # Grey out MSU-1 selector when the selected game doesn't support MSU-1
+        supports_msu = bool(entry.supports_msu1) if entry else True
+        self.msu_combo.setEnabled(supports_msu)
+        self.msu_label.setEnabled(supports_msu)
+        self.msu_link.setEnabled(supports_msu)
+        if supports_msu:
+            self.msu_label.setStyleSheet("")
+            self.msu_combo.setToolTip("Optional custom MSU-1 soundtrack")
+            self.msu_link.setText(
+                '<a href="https://docs.google.com/spreadsheets/d/1XRkR4Xy6S24UzYkYBAOv-VYWPKZIoUKgX04RbjF128Q/edit" '
+                'style="color:#A498FF; text-decoration:none; font-size:11px;">'
+                'Browse ALTTPR MSU-1 Soundtrack Packs (Google Sheet) ↗</a>'
+            )
+        else:
+            self.msu_combo.setCurrentIndex(0)
+            self.msu_label.setStyleSheet("color: #556078;")
+            self.msu_combo.setToolTip(f"{self.selected_game} does not support MSU-1 custom soundtracks")
+            self.msu_link.setText(
+                f'<span style="color:#556078; font-size:11px;">MSU-1 custom soundtracks are not available for {self.selected_game}.</span>'
+            )
 
         self._rebuild_pack_combo()
 
@@ -1610,7 +1637,8 @@ class SNESRandomizerLauncher(QWidget):
             if 0 <= self.pack_combo.currentIndex() < len(self.filtered_packs)
             else None
         )
-        self._launch_stack(rom_path=Path(rom_str), pack=pack, msu_choice=self.msu_combo.currentText())
+        msu_choice = self.msu_combo.currentText() if self.msu_combo.isEnabled() else "None"
+        self._launch_stack(rom_path=Path(rom_str), pack=pack, msu_choice=msu_choice)
 
     def _launch_stack(
         self,

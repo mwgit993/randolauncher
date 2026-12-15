@@ -46,6 +46,7 @@ class SnesRandoGame:
     boxart_name: str  # Exact Libretro Named_Boxarts filename (without .png)
     accent: str
     has_builtin_roller: bool = False
+    supports_msu1: bool = True
     pack_keywords: tuple[str, ...] = ()
     poptracker_uid: str = ""          # Official PopTracker --install-pack UID
     github_pack_repo: str = ""        # Fallback GitHub owner/repo for latest .zip release
@@ -151,6 +152,7 @@ SNES_CATALOG: list[SnesRandoGame] = [
         web_label="Open Soul Blazer Rando",
         boxart_name="Soul Blazer (USA)",
         accent="#F472B6",
+        supports_msu1=False,
         pack_keywords=("soul blazer", "soulblazer"),
         poptracker_uid="soulblazer-wolfman",
         github_pack_repo="wolfman2000/SoulBlazerPopTracker",
@@ -164,6 +166,7 @@ SNES_CATALOG: list[SnesRandoGame] = [
         web_label="Open iogr.net",
         boxart_name="Illusion of Gaia (USA)",
         accent="#2DD4BF",
+        supports_msu1=False,
         pack_keywords=("illusion of gaia", "iogr", "gaia"),
         pack_browse_url="https://github.com/topics/poptracker-pack?q=illusion+of+gaia",
     ),
@@ -248,6 +251,7 @@ SNES_CATALOG: list[SnesRandoGame] = [
         web_label="Open ffmqrando.net",
         boxart_name="Final Fantasy - Mystic Quest (USA)",
         accent="#A3E635",
+        supports_msu1=False,
         pack_keywords=("mystic quest", "ffmq"),
         pack_browse_url="https://github.com/topics/poptracker-pack?q=ffmq",
     ),
@@ -308,6 +312,7 @@ SNES_CATALOG: list[SnesRandoGame] = [
         web_label="Open Lufia II AP",
         boxart_name="Lufia II - Rise of the Sinistrals (USA)",
         accent="#38BDF8",
+        supports_msu1=False,
         pack_keywords=("lufia", "ancient cave"),
         pack_browse_url="https://github.com/topics/poptracker-pack?q=lufia",
     ),
@@ -320,6 +325,7 @@ SNES_CATALOG: list[SnesRandoGame] = [
         web_label="Open evermizer.com",
         boxart_name="Secret of Evermore (USA)",
         accent="#FB923C",
+        supports_msu1=False,
         pack_keywords=("evermore", "evermizer"),
         pack_browse_url="https://github.com/topics/poptracker-pack?q=evermore",
     ),
@@ -344,6 +350,7 @@ SNES_CATALOG: list[SnesRandoGame] = [
         web_label="Open Kirby DL3 AP",
         boxart_name="Kirby's Dream Land 3 (USA)",
         accent="#EC4899",
+        supports_msu1=False,
         pack_keywords=("dream land 3", "kdl3"),
         pack_browse_url="https://github.com/topics/poptracker-pack?q=kirby+dream+land+3",
     ),
