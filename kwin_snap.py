@@ -71,6 +71,72 @@ def _win32_set_taskbar_autohide(auto_hide: bool) -> None:
     ctypes.windll.shell32.SHAppBarMessage(0x0000000A, ctypes.byref(abd))
 
 
+def _win32_make_borderless_fullscreen(hwnd: int, x: int, y: int, width: int, height: int) -> None:
+    """Turn a windowed PC/Steam game into borderless fullscreen behind topmost overlays."""
+    import ctypes
+
+    user32 = ctypes.windll.user32
+    GWL_STYLE = -16
+    WS_CAPTION = 0x00C00000
+    WS_THICKFRAME = 0x00040000
+    WS_MINIMIZEBOX = 0x00020000
+    WS_MAXIMIZEBOX = 0x00010000
+    style = user32.GetWindowLongW(hwnd, GWL_STYLE)
+    new_style = style & ~(WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX)
+    if new_style != style:
+        user32.SetWindowLongW(hwnd, GWL_STYLE, new_style)
+    HWND_NOTOPMOST = -2
+    SWP_FRAMECHANGED = 0x0020
+    SWP_SHOWWINDOW = 0x0040
+    user32.SetWindowPos(hwnd, HWND_NOTOPMOST, x, y, width, height, SWP_FRAMECHANGED | SWP_SHOWWINDOW)
+
+
+def _win32_find_overlay_windows() -> tuple[int | None, int | None, int | None]:
+    """Return (pc_game_hwnd, poptracker_hwnd, timer_hwnd) on Windows."""
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    kernel32 = ctypes.windll.kernel32
+    psapi = ctypes.windll.psapi
+    game_hwnd = trk_hwnd = timer_hwnd = None
+
+    WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def _cb(hwnd, _lparam):
+        nonlocal game_hwnd, trk_hwnd, timer_hwnd
+        if not user32.IsWindowVisible(hwnd):
+            return True
+        length = user32.GetWindowTextLengthW(hwnd)
+        if length <= 0:
+            return True
+        title_buf = ctypes.create_unicode_buffer(length + 1)
+        user32.GetWindowTextW(hwnd, title_buf, length + 1)
+        title_low = title_buf.value.lower()
+        if timer_hwnd is None and title_low == "snes_rando_timer":
+            timer_hwnd = hwnd
+            return True
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        proc_name = ""
+        hproc = kernel32.OpenProcess(0x0410, False, pid.value)
+        if hproc:
+            try:
+                buf = ctypes.create_unicode_buffer(260)
+                if psapi.GetModuleBaseNameW(hproc, None, buf, 260):
+                    proc_name = buf.value.lower()
+            finally:
+                kernel32.CloseHandle(hproc)
+        if trk_hwnd is None and proc_name == "poptracker.exe":
+            trk_hwnd = hwnd
+        elif game_hwnd is None and proc_name in ("celeste.exe",):
+            game_hwnd = hwnd
+        return True
+
+    user32.EnumWindows(WNDENUMPROC(_cb), 0)
+    return game_hwnd, trk_hwnd, timer_hwnd
+
+
 def _win32_snap_overlay_tracker(hwnd: int, x: int, y: int, width: int, height: int, alpha: int = 210) -> None:
     """Float PopTracker on top of a borderless fullscreen game with translucent opacity."""
     import ctypes
@@ -563,11 +629,19 @@ def snap_once(layout: str = "auto", cover_taskbar: bool = True) -> bool:
         sx, sy, sw, sh = _win32_screen_rect(cover_taskbar)
         emu_hwnd, trk_hwnd = _win32_find_windows()
         if layout == "overlay_tracker_left":
+            import ctypes
+            game_hwnd, trk_hwnd, timer_hwnd = _win32_find_overlay_windows()
+            if game_hwnd:
+                fs_w = ctypes.windll.user32.GetSystemMetrics(0)
+                fs_h = ctypes.windll.user32.GetSystemMetrics(1)
+                _win32_make_borderless_fullscreen(game_hwnd, 0, 0, fs_w, fs_h)
             if trk_hwnd:
                 tw = min(360, max(280, int(round(sw * 0.18))))
                 th = min(sh - 32, 1080)
                 _win32_snap_overlay_tracker(trk_hwnd, sx + 12, sy + 16, tw, th, alpha=210)
-            return bool(trk_hwnd)
+            if timer_hwnd:
+                ctypes.windll.user32.SetWindowPos(timer_hwnd, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x0040)
+            return bool(game_hwnd or trk_hwnd)
         geo = compute_geometries(sw, sh, layout)
         if emu_hwnd:
             ex, ey, ew, eh = geo["emu"]
