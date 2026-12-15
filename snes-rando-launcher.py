@@ -1772,25 +1772,26 @@ class SNESRandomizerLauncher(QWidget):
         btn_change_game = QPushButton("Change Game...")
         btn_change_game.setObjectName("HeaderBtn")
         btn_change_game.clicked.connect(self._open_game_catalog)
-        btn_folder = QPushButton("ROM Folder")
-        btn_folder.clicked.connect(self._open_rom_folder)
+        self.btn_rom_folder = QPushButton("ROM Folder")
+        self.btn_rom_folder.clicked.connect(self._open_rom_folder)
         gb_lay.addWidget(btn_change_game)
-        gb_lay.addWidget(btn_folder)
+        gb_lay.addWidget(self.btn_rom_folder)
         c_lay.addWidget(game_bar)
 
         form = QFormLayout()
         form.setSpacing(10)
         form.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 
-        # ROM File
+        # ROM File / PC Mod Status
         rom_row = QHBoxLayout()
         self.rom_combo = QComboBox()
         self.rom_combo.currentIndexChanged.connect(self._on_rom_changed)
-        btn_browse = QPushButton("Browse...")
-        btn_browse.clicked.connect(self._browse_rom)
+        self.btn_browse_rom = QPushButton("Browse...")
+        self.btn_browse_rom.clicked.connect(self._on_rom_action_btn)
         rom_row.addWidget(self.rom_combo, 1)
-        rom_row.addWidget(btn_browse)
-        form.addRow(self._lbl("ROM File:"), rom_row)
+        rom_row.addWidget(self.btn_browse_rom)
+        self.rom_row_lbl = self._lbl("ROM File:")
+        form.addRow(self.rom_row_lbl, rom_row)
 
         # PopTracker Pack (filtered strictly to selected game!)
         self.pack_combo = QComboBox()
@@ -1914,11 +1915,32 @@ class SNESRandomizerLauncher(QWidget):
         self._rebuild_pack_combo()
         self._update_game_meta()
 
+    def _on_rom_action_btn(self) -> None:
+        entry = self._find_catalog_entry(self.selected_game)
+        if entry and getattr(entry, "steam_appid", ""):
+            if entry.id == "celeste":
+                c_ok, _detail, _hc, has_ev, _ha = check_celeste_everest_status()
+                if has_ev:
+                    for p in (
+                        Path(r"C:\Program Files (x86)\Steam\steamapps\common\Celeste\Mods"),
+                        Path.home() / ".local" / "share" / "Steam" / "steamapps" / "common" / "Celeste" / "Mods",
+                    ):
+                        if p.is_dir():
+                            open_path_native(str(p))
+                            return
+                QDesktopServices.openUrl(QUrl("https://everestapi.github.io"))
+            return
+        self._browse_rom()
+
     def _update_game_meta(self) -> None:
-        rom_cnt = len(self.roms)
+        entry = self._find_catalog_entry(self.selected_game)
         pk_cnt = len(self.filtered_packs)
-        rom_word = "ROM" if rom_cnt == 1 else "ROMs"
         pk_word = "tracker variant" if pk_cnt == 1 else "tracker variants"
+        if entry and getattr(entry, "steam_appid", ""):
+            self.game_meta_lbl.setText(f"Steam Game  ·  {pk_cnt} {pk_word}")
+            return
+        rom_cnt = len(self.roms)
+        rom_word = "ROM" if rom_cnt == 1 else "ROMs"
         self.game_meta_lbl.setText(f"{rom_cnt} {rom_word} ready  ·  {pk_cnt} {pk_word}")
 
     def _rebuild_pack_combo(self) -> None:
@@ -1953,17 +1975,31 @@ class SNESRandomizerLauncher(QWidget):
             self.roms = []
             self.rom_combo.blockSignals(True)
             self.rom_combo.clear()
+            self.btn_rom_folder.setVisible(False)
+            self.rom_row_lbl.setText("Mod Status:")
             if entry.id == "celeste":
-                c_ok, c_detail, _hc, _he, _ha = check_celeste_everest_status()
+                c_ok, c_detail, _hc, has_ev, _ha = check_celeste_everest_status()
                 prefix = "✓" if c_ok else "⚠"
                 self.rom_combo.addItem(f"{prefix} Steam Celeste — {c_detail}", "")
+                self.btn_browse_rom.setText("Open Mods" if has_ev else "Get Everest ↗")
+                self.btn_browse_rom.setObjectName("" if c_ok else "Primary")
+                self.btn_browse_rom.style().unpolish(self.btn_browse_rom)
+                self.btn_browse_rom.style().polish(self.btn_browse_rom)
             else:
                 self.rom_combo.addItem(f"Steam Game (AppID {entry.steam_appid}) — Translucent Left Item Tracker", "")
+                self.btn_browse_rom.setVisible(False)
             self.rom_combo.setEnabled(False)
             self.rom_combo.blockSignals(False)
             self._update_game_meta()
             self._on_rom_changed()
             return
+        self.btn_rom_folder.setVisible(True)
+        self.rom_row_lbl.setText("ROM File:")
+        self.btn_browse_rom.setVisible(True)
+        self.btn_browse_rom.setText("Browse...")
+        self.btn_browse_rom.setObjectName("")
+        self.btn_browse_rom.style().unpolish(self.btn_browse_rom)
+        self.btn_browse_rom.style().polish(self.btn_browse_rom)
         self.rom_combo.setEnabled(True)
         self.roms = scan_roms(self.selected_game)
         self.rom_combo.blockSignals(True)
@@ -2345,7 +2381,8 @@ class SNESRandomizerLauncher(QWidget):
                 _popen_detached(timer_cmd)
 
             if SNAPPER_PATH.is_file():
-                snap_cmd = [_win_pythonw(), str(SNAPPER_PATH), layout_key, "--watch", "16"]
+                watch_sec = "30" if is_steam_game else "16"
+                snap_cmd = [_win_pythonw(), str(SNAPPER_PATH), layout_key, "--watch", watch_sec]
                 if not cover_taskbar:
                     snap_cmd.append("--windowed")
                 _popen_detached(snap_cmd)
