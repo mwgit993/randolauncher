@@ -30,7 +30,33 @@ from PySide6.QtWidgets import (
 from seed_roller import can_roll_game
 
 APP_DIR = Path(__file__).resolve().parent
+PREFS_PATH = APP_DIR / "launcher-prefs.json"
 BOXART_DIR = APP_DIR / "assets" / "boxart"
+
+
+def load_favorite_ids() -> set[str]:
+    if PREFS_PATH.is_file():
+        try:
+            data = json.loads(PREFS_PATH.read_text(encoding="utf-8-sig"))
+            favs = data.get("favorite_games", [])
+            if isinstance(favs, list):
+                return {str(x) for x in favs}
+        except Exception:
+            pass
+    return set()
+
+
+def save_favorite_ids(favs: set[str]) -> None:
+    data = {}
+    if PREFS_PATH.is_file():
+        try:
+            data = json.loads(PREFS_PATH.read_text(encoding="utf-8-sig"))
+        except Exception:
+            data = {}
+    if not isinstance(data, dict):
+        data = {}
+    data["favorite_games"] = sorted(favs)
+    PREFS_PATH.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 POPTRACKER_BIN = APP_DIR / "bin" / "PopTracker.AppImage"
 POPTRACKER_PACKS_DIR = Path.home() / "PopTracker" / "packs"
 
@@ -604,14 +630,16 @@ class PackInstallerWorker(QThread):
 
 
 class GameCard(QFrame):
-    clicked = Signal(object)  # SnesRandoGame
+    clicked = Signal(object)       # SnesRandoGame
+    fav_toggled = Signal(str)      # game.id
 
-    def __init__(self, game: SnesRandoGame, tracker_installed: bool, parent=None) -> None:
+    def __init__(self, game: SnesRandoGame, tracker_installed: bool, is_favorite: bool = False, parent=None) -> None:
         super().__init__(parent)
         self.game = game
         self._img_path: str | None = None
         self._art_w = 204
         self._art_h = 140
+        self._is_fav = is_favorite
         self.setObjectName("GameCard")
         self.setMinimumSize(210, 244)
         self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -640,6 +668,15 @@ class GameCard(QFrame):
         self.set_boxart(None)
         lay.addWidget(self.art_lbl, 1)
 
+        # Floating top-right favorite star button
+        self.star_btn = QPushButton(self)
+        self.star_btn.setFixedSize(28, 28)
+        self.star_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self.star_btn.setToolTip("Favorite (pin to top)")
+        self.star_btn.clicked.connect(lambda: self.fav_toggled.emit(self.game.id))
+        self.set_favorite(is_favorite)
+        self.star_btn.raise_()
+
         title_lbl = QLabel(game.title)
         title_lbl.setStyleSheet("color: #F4F6FB; font-size: 13.5px; font-weight: 700; background: transparent;")
         lay.addWidget(title_lbl)
@@ -666,6 +703,42 @@ class GameCard(QFrame):
         badge_row.addStretch()
         lay.addLayout(badge_row)
 
+    def set_favorite(self, is_fav: bool) -> None:
+        self._is_fav = is_fav
+        self.star_btn.setText("★" if is_fav else "☆")
+        if is_fav:
+            self.star_btn.setStyleSheet(
+                """
+                QPushButton {
+                    background-color: rgba(16, 20, 32, 220);
+                    color: #FBBF24;
+                    border: 1px solid #F59E0B;
+                    border-radius: 14px;
+                    font-size: 15px;
+                    padding: 0px;
+                }
+                QPushButton:hover { background-color: rgba(34, 42, 66, 240); }
+                """
+            )
+        else:
+            self.star_btn.setStyleSheet(
+                """
+                QPushButton {
+                    background-color: rgba(16, 20, 32, 185);
+                    color: #94A3B8;
+                    border: 1px solid #323D57;
+                    border-radius: 14px;
+                    font-size: 15px;
+                    padding: 0px;
+                }
+                QPushButton:hover {
+                    color: #FBBF24;
+                    border-color: #FBBF24;
+                    background-color: rgba(24, 30, 48, 230);
+                }
+                """
+            )
+
     def apply_card_size(self, card_w: int) -> None:
         art_w = max(180, card_w - 20)
         art_h = int(round(art_w * 0.68))
@@ -674,6 +747,8 @@ class GameCard(QFrame):
         self._art_h = art_h
         self.setFixedSize(card_w, card_h)
         self.art_lbl.setFixedSize(art_w, art_h)
+        self.star_btn.move(card_w - 38, 14)
+        self.star_btn.raise_()
         self._render_boxart()
 
     def set_boxart(self, img_path: str | None) -> None:
@@ -759,22 +834,25 @@ class GameCatalogDialog(QDialog):
         self.grid.setContentsMargins(2, 2, 10, 2)
         self.grid.setSpacing(14)
 
+        self._favorites: set[str] = load_favorite_ids()
         self._ordered_cards: list[GameCard] = []
         self._current_cols = 0
         self._current_card_w = 0
         for game in SNES_CATALOG:
             installed = has_pack_for_game(game, self.installed_packs)
-            card = GameCard(game, installed)
+            card = GameCard(game, installed, is_favorite=(game.id in self._favorites))
             cached = boxart_cache_path(game)
             if cached.is_file():
                 card.set_boxart(str(cached))
             card.clicked.connect(self._on_game_clicked)
+            card.fav_toggled.connect(self._on_fav_toggled)
             self.cards[game.id] = card
             self._ordered_cards.append(card)
 
+        self._sort_cards()
         self.scroll.setWidget(self.grid_host)
         root.addWidget(self.scroll, 1)
-        self._reflow_grid(968)
+        self._reflow_grid(968, force=True)
 
         bot = QHBoxLayout()
         bot.setSpacing(10)
@@ -822,7 +900,21 @@ class GameCatalogDialog(QDialog):
             self.fetcher.art_ready.connect(self._on_art_ready)
             self.fetcher.start()
 
-    def _reflow_grid(self, total_w: int) -> None:
+    def _sort_cards(self) -> None:
+        self._ordered_cards.sort(key=lambda c: (0 if c.game.id in self._favorites else 1, c.game.title.lower()))
+
+    def _on_fav_toggled(self, game_id: str) -> None:
+        if game_id in self._favorites:
+            self._favorites.remove(game_id)
+        else:
+            self._favorites.add(game_id)
+        save_favorite_ids(self._favorites)
+        if game_id in self.cards:
+            self.cards[game_id].set_favorite(game_id in self._favorites)
+        self._sort_cards()
+        self._reflow_grid(self.width(), force=True)
+
+    def _reflow_grid(self, total_w: int, force: bool = False) -> None:
         avail_w = max(680, total_w - 64)
         spacing = self.grid.spacing()
         # Pick 4 cols in normal window, scaling smoothly up to 6 cols when maximized/fullscreen
@@ -835,7 +927,7 @@ class GameCatalogDialog(QDialog):
         else:
             cols = 3
         card_w = max(210, (avail_w - spacing * (cols - 1)) // cols)
-        if cols == self._current_cols and abs(card_w - self._current_card_w) < 6:
+        if not force and cols == self._current_cols and abs(card_w - self._current_card_w) < 6:
             return
         self._current_cols = cols
         self._current_card_w = card_w
