@@ -1296,7 +1296,7 @@ class SyncDialog(QDialog):
         lay.setSpacing(10)
 
         info = QLabel(
-            "Keep your SNES randomizer ROMs, RetroArch saves (.srm), Run History, Timer State, "
+            "Keep your randomizer ROMs, RetroArch saves (.srm), Run History, Timer State, "
             "and Archipelago rooms in sync across devices using ONE folder (Syncthing, Google Drive, OneDrive, or USB)."
         )
         info.setWordWrap(True)
@@ -1533,7 +1533,7 @@ class SNESRandomizerLauncher(QWidget):
             saved_game = "A Link to the Past"
         self.selected_game = saved_game
 
-        self.setWindowTitle("SNES Randomizer Launcher")
+        self.setWindowTitle("Rando Launcher")
         if ICON_PATH.is_file():
             self.setWindowIcon(QIcon(str(ICON_PATH)))
         self.setMinimumSize(720, 385)
@@ -1563,7 +1563,7 @@ class SNESRandomizerLauncher(QWidget):
             ico_lbl.setPixmap(QIcon(str(ICON_PATH)).pixmap(36, 36))
             hdr.addWidget(ico_lbl)
 
-        t_lbl = QLabel("SNES Randomizer Launcher")
+        t_lbl = QLabel("Rando Launcher")
         t_lbl.setObjectName("Title")
         t_lbl.setMinimumWidth(260)
         hdr.addWidget(t_lbl, 1)

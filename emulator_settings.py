@@ -217,7 +217,7 @@ class TabbedSettingsDialog(QDialog):
         parent=None,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Launcher & Emulator Settings")
+        self.setWindowTitle("Rando Launcher Settings")
         self.setMinimumSize(580, 490)
         self.prefs = prefs
         self.ra_cfg_path = ra_cfg_path

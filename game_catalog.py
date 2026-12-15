@@ -1130,7 +1130,7 @@ class GameCatalogDialog(QDialog):
         self.cards: dict[str, GameCard] = {}
         self.installer: PackInstallerWorker | None = None
 
-        self.setWindowTitle("SNES Randomizer Game Library")
+        self.setWindowTitle("Rando Launcher — Game Library")
         self.resize(968, 660)
 
         root = QVBoxLayout(self)

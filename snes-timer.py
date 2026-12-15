@@ -382,7 +382,7 @@ class KGlobalAccelBridge(QObject):
     save_pressed = Signal()
 
     COMPONENT = "snes_rando_timer"
-    FRIENDLY = "SNES Randomizer Timer"
+    FRIENDLY = "Rando Launcher Timer"
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
