@@ -506,8 +506,11 @@ class GameCard(QFrame):
     def __init__(self, game: SnesRandoGame, tracker_installed: bool, parent=None) -> None:
         super().__init__(parent)
         self.game = game
+        self._img_path: str | None = None
+        self._art_w = 204
+        self._art_h = 140
         self.setObjectName("GameCard")
-        self.setFixedSize(222, 246)
+        self.setMinimumSize(210, 244)
         self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.setStyleSheet(
             f"""
@@ -524,24 +527,24 @@ class GameCard(QFrame):
         )
 
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(8, 8, 8, 8)
+        lay.setContentsMargins(10, 10, 10, 10)
         lay.setSpacing(6)
 
         self.art_lbl = QLabel()
-        self.art_lbl.setFixedSize(204, 140)
+        self.art_lbl.setMinimumSize(190, 132)
         self.art_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.art_lbl.setStyleSheet("background-color: #0E1118; border-radius: 6px;")
         self.set_boxart(None)
-        lay.addWidget(self.art_lbl)
+        lay.addWidget(self.art_lbl, 1)
 
         title_lbl = QLabel(game.title)
-        title_lbl.setStyleSheet("color: #F4F6FB; font-size: 13px; font-weight: 700; background: transparent;")
+        title_lbl.setStyleSheet("color: #F4F6FB; font-size: 13.5px; font-weight: 700; background: transparent;")
         lay.addWidget(title_lbl)
 
         tag_lbl = QLabel(game.tagline)
         tag_lbl.setWordWrap(True)
-        tag_lbl.setStyleSheet("color: #94A3B8; font-size: 10.5px; background: transparent;")
-        tag_lbl.setFixedHeight(30)
+        tag_lbl.setStyleSheet("color: #94A3B8; font-size: 11px; background: transparent;")
+        tag_lbl.setMinimumHeight(30)
         lay.addWidget(tag_lbl)
 
         badge_row = QHBoxLayout()
@@ -553,21 +556,40 @@ class GameCard(QFrame):
         if game.has_builtin_roller:
             b_roll = QLabel("Built-in Roller")
             b_roll.setStyleSheet(
-                "background-color: #2A244A; color: #C4BBFF; font-size: 9.5px; font-weight: 700; "
-                "padding: 2px 6px; border-radius: 4px;"
+                "background-color: #2A244A; color: #C4BBFF; font-size: 10px; font-weight: 700; "
+                "padding: 2px 7px; border-radius: 4px;"
             )
             badge_row.addWidget(b_roll)
         badge_row.addStretch()
         lay.addLayout(badge_row)
 
+    def apply_card_size(self, card_w: int) -> None:
+        art_w = max(180, card_w - 20)
+        art_h = int(round(art_w * 0.68))
+        card_h = art_h + 108
+        self._art_w = art_w
+        self._art_h = art_h
+        self.setFixedSize(card_w, card_h)
+        self.art_lbl.setFixedSize(art_w, art_h)
+        self._render_boxart()
+
     def set_boxart(self, img_path: str | None) -> None:
-        if img_path and os.path.isfile(img_path):
-            pix = QPixmap(img_path)
+        self._img_path = img_path
+        self._render_boxart()
+
+    def _render_boxart(self) -> None:
+        if self._img_path and os.path.isfile(self._img_path):
+            pix = QPixmap(self._img_path)
             if not pix.isNull():
-                scaled = pix.scaled(204, 140, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+                scaled = pix.scaled(
+                    self._art_w,
+                    self._art_h,
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
                 self.art_lbl.setPixmap(scaled)
                 return
-        self.art_lbl.setPixmap(make_fallback_boxart(self.game, 204, 140))
+        self.art_lbl.setPixmap(make_fallback_boxart(self.game, self._art_w, self._art_h))
 
     def set_tracker_installed(self, installed: bool) -> None:
         if installed:
@@ -618,18 +640,20 @@ class GameCatalogDialog(QDialog):
         hdr.addWidget(s)
         root.addLayout(hdr)
 
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setStyleSheet("QScrollArea { background: transparent; }")
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll.setStyleSheet("QScrollArea { background: transparent; }")
 
-        grid_host = QWidget()
-        grid = QGridLayout(grid_host)
-        grid.setContentsMargins(2, 2, 8, 2)
-        grid.setSpacing(12)
+        self.grid_host = QWidget()
+        self.grid = QGridLayout(self.grid_host)
+        self.grid.setContentsMargins(2, 2, 10, 2)
+        self.grid.setSpacing(14)
 
-        cols = 4
-        for i, game in enumerate(SNES_CATALOG):
+        self._ordered_cards: list[GameCard] = []
+        self._current_cols = 0
+        self._current_card_w = 0
+        for game in SNES_CATALOG:
             installed = has_pack_for_game(game, self.installed_packs)
             card = GameCard(game, installed)
             cached = boxart_cache_path(game)
@@ -637,10 +661,11 @@ class GameCatalogDialog(QDialog):
                 card.set_boxart(str(cached))
             card.clicked.connect(self._on_game_clicked)
             self.cards[game.id] = card
-            grid.addWidget(card, i // cols, i % cols)
+            self._ordered_cards.append(card)
 
-        scroll.setWidget(grid_host)
-        root.addWidget(scroll, 1)
+        self.scroll.setWidget(self.grid_host)
+        root.addWidget(self.scroll, 1)
+        self._reflow_grid(968)
 
         bot = QHBoxLayout()
         self.status_lbl = QLabel("Tip: After downloading a seed .sfc file from a web randomizer, drop it into ~/Games/SNES Randomizers/<Game>/.")
@@ -659,6 +684,33 @@ class GameCatalogDialog(QDialog):
             self.fetcher = BoxartFetcher(missing)
             self.fetcher.art_ready.connect(self._on_art_ready)
             self.fetcher.start()
+
+    def _reflow_grid(self, total_w: int) -> None:
+        avail_w = max(680, total_w - 64)
+        spacing = self.grid.spacing()
+        # Pick 4 cols in normal window, scaling smoothly up to 6 cols when maximized/fullscreen
+        if avail_w >= 1750:
+            cols = 6
+        elif avail_w >= 1320:
+            cols = 5
+        elif avail_w >= 860:
+            cols = 4
+        else:
+            cols = 3
+        card_w = max(210, (avail_w - spacing * (cols - 1)) // cols)
+        if cols == self._current_cols and abs(card_w - self._current_card_w) < 6:
+            return
+        self._current_cols = cols
+        self._current_card_w = card_w
+        while self.grid.count():
+            self.grid.takeAt(0)
+        for i, card in enumerate(self._ordered_cards):
+            card.apply_card_size(card_w)
+            self.grid.addWidget(card, i // cols, i % cols)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._reflow_grid(self.width())
 
     def closeEvent(self, event) -> None:
         if self.fetcher and self.fetcher.isRunning():
