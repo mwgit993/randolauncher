@@ -47,6 +47,15 @@ SNES Rando Sync/
     syncthing cli config devices add --device-id "VEF6HWQ-UDUIMO2-IJUI67B-II2CSKG-FBA22MN-HCFXAEQ-ZBJVOPG-4HCLDAK" --name "Steam Deck"
     syncthing cli config folders snes-rando-sync devices add --device-id "VEF6HWQ-UDUIMO2-IJUI67B-II2CSKG-FBA22MN-HCFXAEQ-ZBJVOPG-4HCLDAK"
     ```
+- **Paired Device — Home Windows PC (Ready to Accept on Bazzite):**
+  - **Device Name:** `Windows PC`
+  - **Syncthing Device ID:** `MUIAHQB-5X37ZXI-ECTAQ6Y-JIKNB6F-6FXIEDB-6XIE7F2-ZTAZE47-4OZYBQN`
+  - **Windows Local Path:** `C:\Users\matth\Documents\SNES Rando Sync`
+  - **Quick pair command on Bazzite PC:**
+    ```bash
+    syncthing cli config devices add --device-id "MUIAHQB-5X37ZXI-ECTAQ6Y-JIKNB6F-6FXIEDB-6XIE7F2-ZTAZE47-4OZYBQN" --name "Windows PC"
+    syncthing cli config folders snes-rando-sync devices add --device-id "MUIAHQB-5X37ZXI-ECTAQ6Y-JIKNB6F-6FXIEDB-6XIE7F2-ZTAZE47-4OZYBQN"
+    ```
 
 ---
 

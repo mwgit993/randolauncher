@@ -26,6 +26,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 APP_DIR = Path(__file__).resolve().parent
+BASE_DIR = (
+    APP_DIR.parent
+    if APP_DIR.name == "snes-randomizer-launcher" and (APP_DIR.parent / "A Link to the Past").is_dir()
+    else APP_DIR
+)
 DEFAULT_SYNC_DIR = (
     (Path.home() / "Documents" / "SNES Rando Sync")
     if os.name == "nt"
@@ -35,19 +40,25 @@ DEFAULT_SYNC_DIR = (
 
 def _detect_saves_dir() -> Path:
     if os.name == "nt":
-        for cand in sorted(APP_DIR.glob("snes9x-*/Saves")):
-            if cand.is_dir():
-                return cand
-        return APP_DIR / "Saves"
+        for pattern in ("tools/snes9x-*/Saves", "snes9x-*/Saves"):
+            for cand in sorted(BASE_DIR.glob(pattern)):
+                if cand.is_dir():
+                    return cand
+        return BASE_DIR / "Saves"
     return Path.home() / ".var" / "app" / "org.libretro.RetroArch" / "config" / "retroarch" / "saves"
 
 
+def _detect_poptracker_packs_dir() -> Path:
+    if os.name == "nt":
+        local_tools = BASE_DIR / "tools" / "poptracker" / "packs"
+        if local_tools.is_dir():
+            return local_tools
+        return Path.home() / "Documents" / "My Games" / "emu" / "poptracker" / "packs"
+    return Path.home() / "PopTracker" / "packs"
+
+
 RA_SAVES_DIR = _detect_saves_dir()
-POPTRACKER_PACKS_DIR = (
-    (Path.home() / "Documents" / "My Games" / "emu" / "poptracker" / "packs")
-    if os.name == "nt"
-    else (Path.home() / "PopTracker" / "packs")
-)
+POPTRACKER_PACKS_DIR = _detect_poptracker_packs_dir()
 
 GAME_FOLDERS = [
     "A Link to the Past",
@@ -226,7 +237,7 @@ def run_sync(sync_dir: Path | str = DEFAULT_SYNC_DIR) -> SyncReport:
     # 1. Sync ROMs per game folder (newest-wins)
     all_rom_stems: set[str] = set()
     for game in GAME_FOLDERS:
-        local_dir = APP_DIR / game
+        local_dir = BASE_DIR / game
         remote_dir = sync_root / "ROMs" / game
         if not local_dir.is_dir() and not remote_dir.is_dir():
             continue
@@ -275,17 +286,17 @@ def run_sync(sync_dir: Path | str = DEFAULT_SYNC_DIR) -> SyncReport:
     # 3. Smart-merge Launcher Data (runs.json, timer-state.json, ap-rooms.json)
     data_dir = sync_root / "Launcher Data"
     try:
-        if _merge_runs(APP_DIR / "runs.json", data_dir / "runs.json"):
+        if _merge_runs(BASE_DIR / "runs.json", data_dir / "runs.json"):
             report.data_merged.append("runs.json")
     except Exception as exc:
         report.errors.append(f"runs.json: {exc}")
     try:
-        if _merge_timer_state(APP_DIR / "timer-state.json", data_dir / "timer-state.json"):
+        if _merge_timer_state(BASE_DIR / "timer-state.json", data_dir / "timer-state.json"):
             report.data_merged.append("timer-state.json")
     except Exception as exc:
         report.errors.append(f"timer-state.json: {exc}")
     try:
-        if _merge_ap_rooms(APP_DIR / "ap-rooms.json", data_dir / "ap-rooms.json"):
+        if _merge_ap_rooms(BASE_DIR / "ap-rooms.json", data_dir / "ap-rooms.json"):
             report.data_merged.append("ap-rooms.json")
     except Exception as exc:
         report.errors.append(f"ap-rooms.json: {exc}")
@@ -315,11 +326,16 @@ def run_sync(sync_dir: Path | str = DEFAULT_SYNC_DIR) -> SyncReport:
 
 
 def _find_syncthing_bin() -> str | None:
-    for cand in (
+    cands = [
         shutil.which("syncthing"),
         "/home/linuxbrew/.linuxbrew/bin/syncthing",
         "/usr/bin/syncthing",
-    ):
+    ]
+    if os.name == "nt":
+        local_app = os.environ.get("LOCALAPPDATA", "")
+        if local_app:
+            cands.insert(1, str(Path(local_app) / "Programs" / "Syncthing" / "syncthing.exe"))
+    for cand in cands:
         if cand and os.path.isfile(cand):
             return cand
     return None
