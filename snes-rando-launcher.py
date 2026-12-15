@@ -46,6 +46,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from emulator_settings import TabbedSettingsDialog, write_retroarch_rando_cfg
 from game_catalog import GameCatalogDialog, SNES_CATALOG, boxart_cache_path, make_fallback_boxart
 from kwin_snap import compute_geometries, detect_screen_size
 from rando_sync import DEFAULT_SYNC_DIR, get_syncthing_status, run_sync
@@ -1619,8 +1620,13 @@ class SNESRandomizerLauncher(QWidget):
         HistoryDialog(self).exec()
 
     def _open_settings(self) -> None:
-        dlg = SettingsDialog(
-            self.prefs,
+        dlg = TabbedSettingsDialog(
+            prefs=self.prefs,
+            emulator_options=EMULATOR_OPTIONS,
+            layout_options=LAYOUT_OPTIONS,
+            syncthing_status=get_syncthing_status(),
+            ra_cfg_path=RA_APPEND_CFG,
+            on_save_prefs=lambda p: save_json_file(PREFS_PATH, p),
             on_edit_split=self._open_split_editor,
             on_open_sync=self._open_sync,
             parent=self,
@@ -1719,6 +1725,7 @@ class SNESRandomizerLauncher(QWidget):
 
         # 3. Launch Emulator FIRST (critical for SNI UDP 55355!)
         if emu_key.startswith("retroarch"):
+            write_retroarch_rando_cfg(RA_APPEND_CFG, self.prefs)
             core_map = {
                 "retroarch_bsnes_mercury": "bsnes_mercury_balanced_libretro.so",
                 "retroarch_bsnes": "bsnes_libretro.so",
@@ -1726,12 +1733,10 @@ class SNESRandomizerLauncher(QWidget):
             }
             core_name = core_map.get(emu_key, "bsnes_mercury_balanced_libretro.so")
             core_path = RA_CORES_DIR / core_name
-            ra_cmd = [
-                "flatpak",
-                "run",
-                "--env=SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS=1",
-                "org.libretro.RetroArch",
-            ]
+            ra_cmd = ["flatpak", "run"]
+            if self.prefs.get("bg_gamepad_input", True):
+                ra_cmd.append("--env=SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS=1")
+            ra_cmd.append("org.libretro.RetroArch")
             if RA_APPEND_CFG.is_file() and layout_key != "handheld_fullscreen":
                 ra_cmd.extend(["--appendconfig", str(RA_APPEND_CFG)])
             if core_path.is_file():
