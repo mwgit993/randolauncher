@@ -86,7 +86,7 @@ LIBRETRO_BOXART_BASE = (
     "Nintendo_-_Super_Nintendo_Entertainment_System/master/Named_Boxarts/"
 )
 
-CONSOLE_FILTERS = ["All", "SNES", "N64", "GBA", "NES", "GB/GBC", "Genesis", "PS1"]
+CONSOLE_FILTERS = ["All", "SNES", "N64", "GBA", "NES", "GB/GBC", "Genesis", "PS1", "PC"]
 
 CONSOLE_META: dict[str, dict] = {
     "SNES": {
@@ -124,6 +124,11 @@ CONSOLE_META: dict[str, dict] = {
         "core": "swanstation_libretro.so",
         "exts": (".chd", ".cue", ".bin", ".iso", ".pbp"),
     },
+    "PC": {
+        "repo": "",
+        "core": "",
+        "exts": (),
+    },
 }
 
 
@@ -141,6 +146,8 @@ class SnesRandoGame:
     libretro_repo: str = ""
     has_builtin_roller: bool = False
     supports_msu1: bool = True
+    steam_appid: str = ""             # Steam AppID for PC/Steam games (e.g. "504230" for Celeste)
+    overlay_tracker_left: bool = False  # Float translucent PopTracker on left edge over fullscreen game
     pack_keywords: tuple[str, ...] = ()
     poptracker_uid: str = ""          # Official PopTracker --install-pack UID
     github_pack_repo: str = ""        # Fallback GitHub owner/repo for latest .zip release
@@ -165,6 +172,23 @@ def default_core_for_game(game: SnesRandoGame | None) -> str:
 
 
 SNES_CATALOG: list[SnesRandoGame] = [
+    SnesRandoGame(
+        id="celeste",
+        title="Celeste",
+        category="Celeste",
+        tagline="Open World Archipelago randomizer — climb Mount Celeste in any order! (Steam + Everest)",
+        web_url="https://archipelago.gg/games/Celeste%20(Open%20World)/info/en",
+        web_label="Open Celeste AP Guide",
+        boxart_name="Celeste",
+        accent="#F472B6",
+        console="PC",
+        supports_msu1=False,
+        steam_appid="504230",
+        overlay_tracker_left=True,
+        pack_keywords=("celeste", "celeste_poptracker", "celeste_ow"),
+        poptracker_uid="celeste_poptracker",
+        github_pack_repo="Zeeveez/CelesteOpenWorldPoptracker",
+    ),
     SnesRandoGame(
         id="alttp",
         title="The Legend of Zelda: A Link to the Past",

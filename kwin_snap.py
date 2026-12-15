@@ -71,6 +71,49 @@ def _win32_set_taskbar_autohide(auto_hide: bool) -> None:
     ctypes.windll.shell32.SHAppBarMessage(0x0000000A, ctypes.byref(abd))
 
 
+def _win32_snap_overlay_tracker(hwnd: int, x: int, y: int, width: int, height: int, alpha: int = 210) -> None:
+    """Float PopTracker on top of a borderless fullscreen game with translucent opacity."""
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    dwmapi = ctypes.windll.dwmapi
+    user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+
+    # Enable WS_EX_LAYERED (0x00080000) and apply alpha transparency (0..255)
+    GWL_EXSTYLE = -20
+    WS_EX_LAYERED = 0x00080000
+    LWA_ALPHA = 0x00000002
+    ex_style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+    if not (ex_style & WS_EX_LAYERED):
+        user32.SetWindowLongW(hwnd, GWL_EXSTYLE, ex_style | WS_EX_LAYERED)
+    user32.SetLayeredWindowAttributes(hwnd, 0, max(80, min(255, int(alpha))), LWA_ALPHA)
+
+    win_rect = wintypes.RECT()
+    ext_rect = wintypes.RECT()
+    pad_l = pad_t = pad_r = pad_b = 0
+    if user32.GetWindowRect(hwnd, ctypes.byref(win_rect)) and dwmapi.DwmGetWindowAttribute(
+        hwnd, 9, ctypes.byref(ext_rect), ctypes.sizeof(ext_rect)
+    ) == 0:
+        pad_l = max(0, ext_rect.left - win_rect.left)
+        pad_t = max(0, ext_rect.top - win_rect.top)
+        pad_r = max(0, win_rect.right - ext_rect.right)
+        pad_b = max(0, win_rect.bottom - ext_rect.bottom)
+
+    HWND_TOPMOST = -1
+    SWP_SHOWWINDOW = 0x0040
+    SWP_NOACTIVATE = 0x0010
+    user32.SetWindowPos(
+        hwnd,
+        HWND_TOPMOST,
+        x - pad_l,
+        y - pad_t,
+        width + pad_l + pad_r,
+        height + pad_t + pad_b,
+        SWP_SHOWWINDOW | SWP_NOACTIVATE,
+    )
+
+
 def _win32_snap_window(hwnd: int, x: int, y: int, width: int, height: int) -> None:
     import ctypes
     from ctypes import wintypes
@@ -414,6 +457,19 @@ def _build_kwin_js(layout: str, cover_taskbar: bool = True) -> str:
         const hw = Math.floor(sw / 2);
         trkG = {{ x: ax, y: ay, width: hw, height: sh }};
         emuG = {{ x: ax + hw, y: ay, width: sw - hw, height: sh }};
+    }} else if (layout === "overlay_tracker_left") {{
+        const tw = Math.min(360, Math.round(sw * 0.22));
+        const th = Math.min(sh - 32, 1080);
+        emuG = {{ x: ax, y: ay, width: sw, height: sh }};
+        trkG = {{ x: ax + 12, y: ay + 16, width: tw, height: th }};
+        if (trkWin) {{
+            trkWin.minimized = false;
+            trkWin.keepAbove = true;
+            trkWin.opacity = 0.82;
+            trkWin.frameGeometry = trkG;
+            workspace.raiseWindow(trkWin);
+        }}
+        return;
     }} else if (layout === "handheld_fullscreen") {{
         emuG = {{ x: ax, y: ay, width: sw, height: sh }};
         trkG = {{ x: ax, y: ay, width: sw, height: sh }};
@@ -505,8 +561,14 @@ def _build_kwin_js(layout: str, cover_taskbar: bool = True) -> str:
 def snap_once(layout: str = "auto", cover_taskbar: bool = True) -> bool:
     if os.name == "nt":
         sx, sy, sw, sh = _win32_screen_rect(cover_taskbar)
-        geo = compute_geometries(sw, sh, layout)
         emu_hwnd, trk_hwnd = _win32_find_windows()
+        if layout == "overlay_tracker_left":
+            if trk_hwnd:
+                tw = min(360, max(280, int(round(sw * 0.18))))
+                th = min(sh - 32, 1080)
+                _win32_snap_overlay_tracker(trk_hwnd, sx + 12, sy + 16, tw, th, alpha=210)
+            return bool(trk_hwnd)
+        geo = compute_geometries(sw, sh, layout)
         if emu_hwnd:
             ex, ey, ew, eh = geo["emu"]
             _win32_snap_window(emu_hwnd, sx + ex, sy + ey, ew, eh)

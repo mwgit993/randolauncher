@@ -1948,6 +1948,18 @@ class SNESRandomizerLauncher(QWidget):
         save_json_file(PREFS_PATH, self.prefs)
 
     def _refresh_roms(self, select_path: str | None = None) -> None:
+        entry = self._find_catalog_entry(self.selected_game)
+        if entry and getattr(entry, "steam_appid", ""):
+            self.roms = []
+            self.rom_combo.blockSignals(True)
+            self.rom_combo.clear()
+            self.rom_combo.addItem(f"Steam Game (AppID {entry.steam_appid}) — Translucent Left Item Tracker", "")
+            self.rom_combo.setEnabled(False)
+            self.rom_combo.blockSignals(False)
+            self._update_game_meta()
+            self._on_rom_changed()
+            return
+        self.rom_combo.setEnabled(True)
         self.roms = scan_roms(self.selected_game)
         self.rom_combo.blockSignals(True)
         self.rom_combo.clear()
@@ -2112,15 +2124,19 @@ class SNESRandomizerLauncher(QWidget):
         self.close()
 
     def _on_launch(self) -> None:
-        rom_str = self.rom_combo.currentData()
-        if not rom_str or not os.path.isfile(rom_str):
-            QMessageBox.warning(self, "No ROM Selected", "Please select a SNES ROM (or click Roll Seed / Browse...).")
-            return
+        entry = self._find_catalog_entry(self.selected_game)
         pack = (
             self.filtered_packs[self.pack_combo.currentIndex()]
             if 0 <= self.pack_combo.currentIndex() < len(self.filtered_packs)
             else None
         )
+        if entry and getattr(entry, "steam_appid", ""):
+            self._launch_stack(rom_path=None, pack=pack, msu_choice="None")
+            return
+        rom_str = self.rom_combo.currentData()
+        if not rom_str or not os.path.isfile(rom_str):
+            QMessageBox.warning(self, "No ROM Selected", "Please select a ROM (or click Roll Seed / Browse...).")
+            return
         msu_choice = self.msu_combo.currentText() if self.msu_combo.isEnabled() else "None"
         self._launch_stack(rom_path=Path(rom_str), pack=pack, msu_choice=msu_choice)
 
@@ -2143,6 +2159,14 @@ class SNESRandomizerLauncher(QWidget):
         use_sni = bool(self.prefs.get("enable_sni", True))
         use_timer = bool(self.prefs.get("launch_timer", True))
 
+        entry = self._find_catalog_entry(self.selected_game)
+        is_steam_game = bool(entry and getattr(entry, "steam_appid", ""))
+        if is_steam_game:
+            use_sni = False
+            if getattr(entry, "overlay_tracker_left", False):
+                layout_key = "overlay_tracker_left"
+                cover_taskbar = False
+
         # 1. Apply MSU-1 symlinks/hardlinks if requested
         if rom_path and rom_path.is_file():
             apply_msu_pack(rom_path, msu_choice)
@@ -2154,8 +2178,11 @@ class SNESRandomizerLauncher(QWidget):
             at_slot=ap_room["slot"] if ap_room else None,
         )
 
-        # 3. Launch Emulator FIRST (critical for EmuNWA / SNI!)
-        if os.name == "nt" and emu_key == "snes9x_nwa":
+        # 3. Launch Steam Game OR Emulator FIRST (critical for EmuNWA / SNI!)
+        if is_steam_game:
+            steam_uri = f"steam://rungameid/{entry.steam_appid}"
+            open_path_native(steam_uri)
+        elif os.name == "nt" and emu_key == "snes9x_nwa":
             if not SNES9X_BIN.is_file():
                 QMessageBox.warning(self, "Snes9x-nwa Not Found", f"Snes9x-nwa not found at:\n{SNES9X_BIN}")
                 return
