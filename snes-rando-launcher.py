@@ -1333,17 +1333,10 @@ class SNESRandomizerLauncher(QWidget):
             ico_lbl.setPixmap(QIcon(str(ICON_PATH)).pixmap(36, 36))
             hdr.addWidget(ico_lbl)
 
-        title_col = QVBoxLayout()
-        title_col.setSpacing(1)
         t_lbl = QLabel("SNES Randomizer Launcher")
         t_lbl.setObjectName("Title")
         t_lbl.setMinimumWidth(260)
-        mode_tag = "Docked" if self.screen_w >= 1600 else "Steam Deck Handheld"
-        self.subtitle_lbl = QLabel(f"{mode_tag} · {self.screen_w}×{self.screen_h}")
-        self.subtitle_lbl.setObjectName("Subtitle")
-        title_col.addWidget(t_lbl)
-        title_col.addWidget(self.subtitle_lbl)
-        hdr.addLayout(title_col, 1)
+        hdr.addWidget(t_lbl, 1)
 
         btn_roll = QPushButton("Roll Seed")
         btn_roll.setObjectName("HeaderBtn")
