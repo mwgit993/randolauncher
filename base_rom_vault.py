@@ -159,8 +159,20 @@ def _build_default_vault_slots() -> list[VaultSlot]:
     slots: list[VaultSlot] = []
     seen: set[str] = set()
 
+    console_ext_map = {
+        "SNES": (".sfc", ".smc"),
+        "N64": (".z64", ".n64", ".v64"),
+        "GBA": (".gba",),
+        "NES": (".nes",),
+        "GB/GBC": (".gbc", ".gb"),
+        "Genesis": (".md", ".gen", ".bin"),
+        "PS1": (".bin", ".cue", ".chd"),
+    }
+
     # 1. Include every RomRequirement from seed_roller.ROLLER_SPECS first
     for spec in ROLLER_SPECS.values():
+        spec_console = getattr(spec, "console", "SNES") or "SNES"
+        spec_exts = console_ext_map.get(spec_console, (".sfc", ".smc"))
         for req in spec.rom_requirements:
             if req.key in seen:
                 continue
@@ -178,10 +190,10 @@ def _build_default_vault_slots() -> list[VaultSlot]:
                 VaultSlot(
                     key=req.key,
                     label=clean_lbl,
-                    console="SNES",
+                    console=spec_console,
                     ap_game=spec.ap_game_name or spec.title,
                     host_yaml_section=req.host_yaml_section,
-                    exts=(".sfc", ".smc"),
+                    exts=spec_exts,
                     match_tokens=tokens,
                     hint=req.placeholder,
                 )

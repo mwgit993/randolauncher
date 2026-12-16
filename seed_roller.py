@@ -60,6 +60,7 @@ class RomRequirement:
     placeholder: str
     host_yaml_section: str = ""
     default_filename: str = ""
+    host_yaml_key: str = "rom_file"
 
 
 @dataclass
@@ -93,6 +94,8 @@ class GameRollerSpec:
     fields: list[SettingField]
     ap_game_name: str = ""
     ap_requires_world: str = ""  # Optional custom .apworld filename prefix
+    ap_client: str = "sni"  # "sni" | "bizhawk" | "zelda1" | "launcher"
+    console: str = "SNES"
 
 
 def find_archipelago_appimage() -> Path | None:
@@ -2366,6 +2369,72 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
 }
 
 
+def _load_external_ap_specs() -> None:
+    """Load additional Archipelago game specs from ap_roller_specs.json into ROLLER_SPECS."""
+    specs_path = SCRIPT_DIR / "ap_roller_specs.json"
+    if not specs_path.is_file():
+        return
+    try:
+        entries = json.loads(specs_path.read_text(encoding="utf-8"))
+    except Exception:
+        return
+    if not isinstance(entries, list):
+        return
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        gid = str(entry.get("game_id", "")).strip()
+        if not gid or gid in ROLLER_SPECS:
+            continue
+        apworld_url = str(entry.get("apworld_url", "")).strip()
+        req_world = str(entry.get("ap_requires_world", "")).strip()
+        if req_world and apworld_url:
+            CUSTOM_APWORLD_URLS.setdefault(req_world.lower(), apworld_url)
+        reqs = [
+            RomRequirement(
+                key=str(r.get("key", "")),
+                label=str(r.get("label", "")),
+                placeholder=str(r.get("placeholder", "")),
+                host_yaml_section=str(r.get("host_yaml_section", "")),
+                default_filename=str(r.get("default_filename", "")),
+                host_yaml_key=str(r.get("host_yaml_key", "rom_file")),
+            )
+            for r in entry.get("rom_requirements", [])
+            if isinstance(r, dict)
+        ]
+        fields = [
+            SettingField(
+                key=str(f.get("key", "")),
+                label=str(f.get("label", "")),
+                kind=str(f.get("kind", "choice")),
+                default=f.get("default"),
+                choices=[(str(c[0]), str(c[1])) for c in f.get("choices", []) if isinstance(c, (list, tuple)) and len(c) >= 2],
+                min_val=int(f.get("min_val", 0)),
+                max_val=int(f.get("max_val", 100)),
+                tooltip=str(f.get("tooltip", "")),
+                tier=str(f.get("tier", "basic")),
+                section=str(f.get("section", "Core")),
+            )
+            for f in entry.get("fields", [])
+            if isinstance(f, dict) and f.get("key")
+        ]
+        ROLLER_SPECS[gid] = GameRollerSpec(
+            game_id=gid,
+            title=str(entry.get("title", gid)),
+            backend=str(entry.get("backend", "archipelago")),
+            subtitle=str(entry.get("subtitle", "")),
+            rom_requirements=reqs,
+            fields=fields,
+            ap_game_name=str(entry.get("ap_game_name", "")),
+            ap_requires_world=req_world,
+            ap_client=str(entry.get("ap_client", "sni")),
+            console=str(entry.get("console", "SNES")),
+        )
+
+
+_load_external_ap_specs()
+
+
 def get_roller_spec(game_id: str) -> GameRollerSpec | None:
     return ROLLER_SPECS.get(game_id)
 
@@ -2421,12 +2490,13 @@ def detect_default_base_rom(req: RomRequirement, prefs: dict) -> str:
         if cand.is_file():
             return str(cand)
 
-    # Check host.yaml for an absolute or AP-relative rom_file path
+    # Check host.yaml for an absolute or AP-relative rom_file (or audio_file) path
     if req.host_yaml_section and AP_HOST_YAML.is_file():
         try:
             text = AP_HOST_YAML.read_text(encoding="utf-8")
+            ykey = req.host_yaml_key or "rom_file"
             m = re.search(
-                rf"^{re.escape(req.host_yaml_section)}:\s*\n(?:[ \t]+.*\n)*?[ \t]+rom_file:\s*\"?([^\"\n]+)\"?",
+                rf"^{re.escape(req.host_yaml_section)}:\s*\n(?:[ \t]+.*\n)*?[ \t]+{re.escape(ykey)}:\s*\"?([^\"\n]+)\"?",
                 text,
                 flags=re.MULTILINE,
             )
@@ -2748,41 +2818,43 @@ async def _roll_varia_async(
 # Backend 3: Archipelago Solo Generator + SNI Client ROM Patcher
 # ---------------------------------------------------------------------------
 
-def _update_ap_host_yaml_rom(section: str, rom_path: str) -> None:
-    """Update or insert `<section>:\n  rom_file: "<rom_path>"` in ~/.local/share/Archipelago/host.yaml."""
+def _update_ap_host_yaml_rom(section: str, rom_path: str, yaml_key: str = "rom_file") -> None:
+    """Update or insert `<section>:\n  <yaml_key>: "<rom_path>"` in Archipelago host.yaml."""
     if not section or not rom_path:
         return
+    ykey = yaml_key or "rom_file"
     AP_DATA_DIR.mkdir(parents=True, exist_ok=True)
     escaped = rom_path.replace("\\", "\\\\").replace('"', '\\"')
     if not AP_HOST_YAML.is_file():
-        AP_HOST_YAML.write_text(f'{section}:\n  rom_file: "{escaped}"\n', encoding="utf-8")
+        AP_HOST_YAML.write_text(f'{section}:\n  {ykey}: "{escaped}"\n', encoding="utf-8")
         return
 
     lines = AP_HOST_YAML.read_text(encoding="utf-8").splitlines()
     in_sec = False
     sec_idx = -1
     updated = False
+    key_pat = re.compile(rf"^[ \t]+{re.escape(ykey)}:")
     for i, line in enumerate(lines):
         if re.match(r"^[A-Za-z0-9_]+:\s*$", line):
             if in_sec and not updated:
-                lines.insert(i, f'  rom_file: "{escaped}"')
+                lines.insert(i, f'  {ykey}: "{escaped}"')
                 updated = True
                 break
             in_sec = line.strip() == f"{section}:"
             if in_sec:
                 sec_idx = i
-        elif in_sec and re.match(r"^[ \t]+rom_file:", line):
-            lines[i] = f'  rom_file: "{escaped}"'
+        elif in_sec and key_pat.match(line):
+            lines[i] = f'  {ykey}: "{escaped}"'
             updated = True
             break
 
     if not updated:
         if sec_idx >= 0:
-            lines.insert(sec_idx + 1, f'  rom_file: "{escaped}"')
+            lines.insert(sec_idx + 1, f'  {ykey}: "{escaped}"')
         else:
             lines.append("")
             lines.append(f"{section}:")
-            lines.append(f'  rom_file: "{escaped}"')
+            lines.append(f'  {ykey}: "{escaped}"')
 
     AP_HOST_YAML.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
@@ -2816,7 +2888,7 @@ def _roll_archipelago_sync(
         if not rp or not os.path.isfile(rp):
             raise FileNotFoundError(f"Required base ROM missing ({req.label.rstrip(':')}): {rp or '(not set)'}")
         if req.host_yaml_section:
-            _update_ap_host_yaml_rom(req.host_yaml_section, rp)
+            _update_ap_host_yaml_rom(req.host_yaml_section, rp, yaml_key=req.host_yaml_key)
 
     with tempfile.TemporaryDirectory(prefix="snes_rando_ap_") as tmp_str:
         tmp = Path(tmp_str)
@@ -2883,6 +2955,21 @@ def _roll_archipelago_sync(
         with zipfile.ZipFile(zip_path, "r") as zf:
             zf.extractall(extract_dir)
 
+        PATCHED_ROM_EXTS = (
+            ".sfc", ".smc", ".z64", ".n64", ".v64",
+            ".gba", ".nes", ".gbc", ".gb",
+            ".md", ".gen", ".bin", ".cue",
+        )
+
+        def _find_patched_roms(folder: Path) -> list[Path]:
+            found = [
+                p for p in folder.iterdir()
+                if p.is_file() and p.suffix.lower() in PATCHED_ROM_EXTS
+            ]
+            # Prefer .bin/.sfc/.gba/.z64/.gbc/.nes/.md over .cue when both exist
+            found.sort(key=lambda p: (p.suffix.lower() == ".cue", -p.stat().st_size))
+            return found
+
         # Find the .ap* patch file (exclude .archipelago and .txt)
         patch_files = [
             p
@@ -2890,18 +2977,55 @@ def _roll_archipelago_sync(
             if p.is_file() and p.suffix.lower().startswith(".ap") and p.suffix.lower() != ".archipelago"
         ]
         if not patch_files:
-            raise RuntimeError("Archipelago generated a seed zip, but no .ap* ROM patch file was found inside.")
+            # Some Archipelago worlds (e.g. SM64EX, Landstalker) output a .archipelago / seed zip
+            # without a standalone .ap* ROM patcher file.
+            output_dir.mkdir(parents=True, exist_ok=True)
+            today = datetime.date.today().strftime("%Y-%m-%d")
+            short_seed = seed_id[:10]
+            safe_title = re.sub(r'[<>:"/\\|?*]', "", spec.title).strip()
+            ap_files = list(extract_dir.glob("*.archipelago"))
+            if ap_files:
+                filename = f"{today} - {safe_title} AP ({short_seed}).archipelago"
+                final_path = output_dir / filename
+                shutil.copy2(ap_files[0], final_path)
+            else:
+                filename = f"{today} - {safe_title} AP ({short_seed}).zip"
+                final_path = output_dir / filename
+                shutil.copy2(zip_path, final_path)
+            return {
+                "rom_path": str(final_path),
+                "filename": filename,
+                "hash": short_seed,
+                "url": "",
+                "summary": f"Archipelago Seed Package ({spec.ap_game_name})",
+            }
         patch_file = patch_files[0]
 
-        # 2. Patch ROM using Archipelago SNI Client in --nogui mode, stopping right after ROM is written
+        # 2. Patch ROM using the appropriate Archipelago client in --nogui mode, stopping right after ROM is written
         patch_env = dict(env)
+        client_kind = (spec.ap_client or "sni").lower()
+        win_client_map = {
+            "sni": "ArchipelagoSNIClient.exe",
+            "bizhawk": "ArchipelagoBizHawkClient.exe",
+            "zelda1": "ArchipelagoZelda1Client.exe",
+            "launcher": "ArchipelagoLauncher.exe",
+        }
+        linux_client_map = {
+            "sni": "SNI Client",
+            "bizhawk": "BizHawk Client",
+            "zelda1": "Zelda 1 Client",
+            "launcher": "",
+        }
         if os.name == "nt":
-            sni_client = ap_bin.parent / "ArchipelagoSNIClient.exe"
-            if not sni_client.is_file():
-                sni_client = ap_bin
-            patch_cmd = [str(sni_client), "--nogui", str(patch_file)]
+            client_exe = ap_bin.parent / win_client_map.get(client_kind, "ArchipelagoSNIClient.exe")
+            if not client_exe.is_file():
+                client_exe = ap_bin
+            if client_exe.name.lower() == "archipelagolauncher.exe":
+                patch_cmd = [str(client_exe), str(patch_file)]
+            else:
+                patch_cmd = [str(client_exe), "--nogui", str(patch_file)]
         else:
-            # Prepend a no-op xdg-open shim on PATH so Archipelago doesn't try to auto-launch the temp .sfc
+            # Prepend a no-op xdg-open shim on PATH so Archipelago doesn't try to auto-launch the temp ROM
             noop_bin = tmp / "noop_bin"
             noop_bin.mkdir(exist_ok=True)
             for cmd_name in ("xdg-open", "kde-open", "kde-open5", "kioclient", "kioclient5", "kioclient6"):
@@ -2909,7 +3033,11 @@ def _roll_archipelago_sync(
                 shim.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
                 os.chmod(shim, 0o755)
             patch_env["PATH"] = f"{noop_bin}:{env.get('PATH', '')}"
-            patch_cmd = [str(ap_bin), "SNI Client", "--", "--nogui", str(patch_file)]
+            subcmd = linux_client_map.get(client_kind, "SNI Client")
+            if subcmd:
+                patch_cmd = [str(ap_bin), subcmd, "--", "--nogui", str(patch_file)]
+            else:
+                patch_cmd = [str(ap_bin), str(patch_file)]
 
         proc = subprocess.Popen(
             patch_cmd,
@@ -2921,7 +3049,7 @@ def _roll_archipelago_sync(
         )
         patched_rom_path: Path | None = None
         captured_lines: list[str] = []
-        deadline = time.monotonic() + 45.0
+        deadline = time.monotonic() + 60.0
         try:
             assert proc.stdout is not None
             while time.monotonic() < deadline:
@@ -2941,10 +3069,9 @@ def _roll_archipelago_sync(
                         break
                 if "Please connect to an Archipelago server" in s:
                     break
-                # Check if an .sfc/.smc appeared in extract_dir
-                sfcs = list(extract_dir.glob("*.sfc")) + list(extract_dir.glob("*.smc"))
-                if sfcs and sfcs[0].stat().st_size > 100000:
-                    patched_rom_path = sfcs[0]
+                found_roms = _find_patched_roms(extract_dir)
+                if found_roms and found_roms[0].stat().st_size > 16384:
+                    patched_rom_path = found_roms[0]
                     break
         finally:
             if proc.poll() is None:
@@ -2955,9 +3082,9 @@ def _roll_archipelago_sync(
                     proc.kill()
 
         if patched_rom_path is None:
-            sfcs = list(extract_dir.glob("*.sfc")) + list(extract_dir.glob("*.smc"))
-            if sfcs:
-                patched_rom_path = sfcs[0]
+            found_roms = _find_patched_roms(extract_dir)
+            if found_roms:
+                patched_rom_path = found_roms[0]
 
         if patched_rom_path is None or not patched_rom_path.is_file():
             tail = "\n".join(captured_lines[-12:]) or "No output from Archipelago patcher."
@@ -2970,9 +3097,22 @@ def _roll_archipelago_sync(
         today = datetime.date.today().strftime("%Y-%m-%d")
         short_seed = seed_id[:10]
         safe_title = re.sub(r'[<>:"/\\|?*]', "", spec.title).strip()
-        filename = f"{today} - {safe_title} AP ({short_seed}).sfc"
+        patched_ext = patched_rom_path.suffix or ".sfc"
+        filename = f"{today} - {safe_title} AP ({short_seed}){patched_ext}"
         final_path = output_dir / filename
         shutil.copy2(patched_rom_path, final_path)
+
+        # If a companion .cue sheet was generated (e.g. PS1 SOTN), copy it too
+        if patched_ext.lower() == ".bin":
+            cues = list(extract_dir.glob("*.cue"))
+            if cues:
+                cue_dst = final_path.with_suffix(".cue")
+                try:
+                    cue_txt = cues[0].read_text(encoding="utf-8", errors="replace")
+                    cue_txt = cue_txt.replace(patched_rom_path.name, final_path.name)
+                    cue_dst.write_text(cue_txt, encoding="utf-8")
+                except Exception:
+                    shutil.copy2(cues[0], cue_dst)
 
         return {
             "rom_path": str(final_path),
