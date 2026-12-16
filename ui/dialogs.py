@@ -16,6 +16,7 @@ from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QIcon
 from PySide6.QtWidgets import (
     QApplication,
+    QButtonGroup,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -27,6 +28,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QPushButton,
+    QScrollArea,
     QSpinBox,
     QTableWidget,
     QTableWidgetItem,
@@ -57,6 +59,7 @@ from rando_sync import DEFAULT_SYNC_DIR, get_syncthing_status, run_sync
 from seed_roller import (
     can_roll_game,
     detect_default_base_rom,
+    field_visible_in_tier,
     get_roller_spec,
     load_roller_prefs,
     roll_game_seed,
@@ -125,7 +128,8 @@ class RollSeedDialog(QDialog):
         self.alttp_cfg = ensure_deck_presets() if game_id == "alttp" else {}
 
         self.setWindowTitle(f"Roll {self.spec.title} Seed")
-        self.setMinimumWidth(560)
+        self.setMinimumSize(600, 520)
+        self.resize(640, 620)
 
         lay = QVBoxLayout(self)
         lay.setSpacing(10)
@@ -152,72 +156,207 @@ class RollSeedDialog(QDialog):
         vb_lay.addWidget(btn_vault)
         lay.addWidget(vault_bar)
 
-        form = QFormLayout()
-        form.setSpacing(8)
-        form.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self._refresh_vault_status()
 
-        # For ALTTPR, include a quick Preset picker that populates the game-specific fields below
+        # Options Detail Menu: Few Options | A Bit More | Everything
+        detail_bar = QFrame()
+        detail_bar.setStyleSheet(
+            "QFrame { background-color: #131826; border: 1px solid #2B354B; border-radius: 9px; }"
+        )
+        db_lay = QHBoxLayout(detail_bar)
+        db_lay.setContentsMargins(10, 7, 10, 7)
+        db_lay.setSpacing(8)
+
+        db_lbl = QLabel("Options Detail:")
+        db_lbl.setStyleSheet("color: #C4BBFF; font-weight: 700; font-size: 12px; border: none;")
+        db_lay.addWidget(db_lbl)
+
+        cnt_basic = sum(1 for f in self.spec.fields if field_visible_in_tier(f, "basic"))
+        cnt_std = sum(1 for f in self.spec.fields if field_visible_in_tier(f, "standard"))
+        cnt_all = len(self.spec.fields)
+
+        self.detail_tier = str(self.roller_prefs.get("detail_tier", "basic"))
+        if self.detail_tier not in ("basic", "standard", "all"):
+            self.detail_tier = "basic"
+
+        tier_pill_qss = """
+            QPushButton {
+                background-color: #1A2133;
+                color: #A8B3C9;
+                border: 1px solid #2B354B;
+                border-radius: 6px;
+                padding: 5px 11px;
+                font-size: 12px;
+                font-weight: 600;
+            }
+            QPushButton:hover {
+                background-color: #232C44;
+                color: #F4F6FB;
+            }
+            QPushButton:checked {
+                background-color: #7C6CF6;
+                color: #FFFFFF;
+                border-color: #9A8CFF;
+            }
+        """
+        self.tier_group = QButtonGroup(self)
+        self.tier_group.setExclusive(True)
+        self.tier_buttons: dict[str, QPushButton] = {}
+        for tkey, tlabel in (
+            ("basic", f"Few Options ({cnt_basic})"),
+            ("standard", f"A Bit More ({cnt_std})"),
+            ("all", f"Everything ({cnt_all})"),
+        ):
+            btn = QPushButton(tlabel)
+            btn.setCheckable(True)
+            btn.setChecked(tkey == self.detail_tier)
+            btn.setStyleSheet(tier_pill_qss)
+            btn.clicked.connect(lambda _chk, k=tkey: self._set_detail_tier(k))
+            self.tier_group.addButton(btn)
+            self.tier_buttons[tkey] = btn
+            db_lay.addWidget(btn)
+        db_lay.addStretch(1)
+        lay.addWidget(detail_bar)
+
+        # Scrollable options container with grouped sections
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setStyleSheet(
+            """
+            QScrollArea { background: transparent; border: none; }
+            QScrollBar:vertical {
+                background: #10141E; width: 10px; border-radius: 5px; margin: 2px;
+            }
+            QScrollBar::handle:vertical {
+                background: #33405E; min-height: 28px; border-radius: 4px;
+            }
+            QScrollBar::handle:vertical:hover { background: #7C6CF6; }
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0px; }
+            """
+        )
+        scroll_inner = QWidget()
+        scroll_inner.setStyleSheet("background: transparent;")
+        inner_lay = QVBoxLayout(scroll_inner)
+        inner_lay.setContentsMargins(2, 2, 8, 4)
+        inner_lay.setSpacing(10)
+
+        # For ALTTPR, include a quick Preset picker above the sections
         self.preset_combo: QComboBox | None = None
         self.preset_keys: list[str] = []
         if self.game_id == "alttp":
+            p_form = QFormLayout()
+            p_form.setSpacing(8)
+            p_form.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             self.preset_combo = QComboBox()
             for k, v in self.alttp_cfg.get("presets", {}).items():
                 self.preset_keys.append(k)
                 self.preset_combo.addItem(v.get("label", k))
             self.preset_combo.addItem("Custom Settings")
             self.preset_combo.currentIndexChanged.connect(self._on_alttp_preset_changed)
-            form.addRow("Preset:", self.preset_combo)
+            p_form.addRow("Quick Preset:", self.preset_combo)
+            inner_lay.addLayout(p_form)
 
-        # Game-specific setting controls
+        # Group fields by section (preserving first-seen section order)
         saved_vals = self.roller_prefs.get("game_settings", {}).get(self.game_id, {})
         self.field_widgets: dict[str, QWidget] = {}
+        self._field_rows: list[tuple[object, QWidget, QWidget | None]] = []
+        self._section_frames: list[tuple[QFrame, list[object]]] = []
+
+        sections_order: list[str] = []
+        sections_map: dict[str, list] = {}
         for fld in self.spec.fields:
-            val = saved_vals.get(fld.key, fld.default)
-            if self.game_id == "alttp" and fld.key == "sprite" and fld.key not in saved_vals:
-                val = self.alttp_cfg.get("default_sprite", fld.default)
-            if fld.kind == "choice":
-                cb = QComboBox()
-                for opt_val, opt_lbl in fld.choices:
-                    cb.addItem(opt_lbl, opt_val)
-                idx = cb.findData(str(val))
-                if idx >= 0:
-                    cb.setCurrentIndex(idx)
-                if fld.tooltip:
-                    cb.setToolTip(fld.tooltip)
-                form.addRow(fld.label, cb)
-                self.field_widgets[fld.key] = cb
-            elif fld.kind == "int":
-                sb = QSpinBox()
-                sb.setRange(fld.min_val, fld.max_val)
-                try:
-                    sb.setValue(int(val))
-                except (TypeError, ValueError):
-                    sb.setValue(int(fld.default))
-                if fld.tooltip:
-                    sb.setToolTip(fld.tooltip)
-                form.addRow(fld.label, sb)
-                self.field_widgets[fld.key] = sb
-            elif fld.kind == "bool":
-                chk = QCheckBox(fld.label)
-                chk.setChecked(bool(val))
-                if fld.tooltip:
-                    chk.setToolTip(fld.tooltip)
-                form.addRow("", chk)
-                self.field_widgets[fld.key] = chk
-            else:
-                le = QLineEdit(str(val if val is not None else fld.default))
-                if fld.tooltip:
-                    le.setToolTip(fld.tooltip)
-                form.addRow(fld.label, le)
-                self.field_widgets[fld.key] = le
+            sec = fld.section or "Core"
+            if sec not in sections_map:
+                sections_order.append(sec)
+                sections_map[sec] = []
+            sections_map[sec].append(fld)
+
+        for sec_name in sections_order:
+            sec_fields = sections_map[sec_name]
+            sec_card = QFrame()
+            sec_card.setStyleSheet(
+                "QFrame { background-color: #141925; border: 1px solid #242E42; border-radius: 8px; }"
+            )
+            sec_lay = QVBoxLayout(sec_card)
+            sec_lay.setContentsMargins(12, 8, 12, 10)
+            sec_lay.setSpacing(6)
+
+            sec_hdr = QLabel(sec_name.upper())
+            sec_hdr.setStyleSheet(
+                "color: #9AA7C2; font-size: 10.5px; font-weight: 700; letter-spacing: 0.7px; border: none;"
+            )
+            sec_lay.addWidget(sec_hdr)
+
+            sec_form = QFormLayout()
+            sec_form.setSpacing(7)
+            sec_form.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+            for fld in sec_fields:
+                val = saved_vals.get(fld.key, fld.default)
+                if self.game_id == "alttp" and fld.key == "sprite" and fld.key not in saved_vals:
+                    val = self.alttp_cfg.get("default_sprite", fld.default)
+
+                lbl_widget: QWidget | None = None
+                if fld.kind == "choice":
+                    cb = QComboBox()
+                    for opt_val, opt_lbl in fld.choices:
+                        cb.addItem(opt_lbl, opt_val)
+                    idx = cb.findData(str(val))
+                    if idx >= 0:
+                        cb.setCurrentIndex(idx)
+                    if fld.tooltip:
+                        cb.setToolTip(fld.tooltip)
+                    lbl_widget = QLabel(fld.label)
+                    lbl_widget.setStyleSheet("border: none;")
+                    sec_form.addRow(lbl_widget, cb)
+                    widget: QWidget = cb
+                elif fld.kind == "int":
+                    sb = QSpinBox()
+                    sb.setRange(fld.min_val, fld.max_val)
+                    try:
+                        sb.setValue(int(val))
+                    except (TypeError, ValueError):
+                        sb.setValue(int(fld.default))
+                    if fld.tooltip:
+                        sb.setToolTip(fld.tooltip)
+                    lbl_widget = QLabel(fld.label)
+                    lbl_widget.setStyleSheet("border: none;")
+                    sec_form.addRow(lbl_widget, sb)
+                    widget = sb
+                elif fld.kind == "bool":
+                    chk = QCheckBox(fld.label)
+                    chk.setChecked(bool(val))
+                    if fld.tooltip:
+                        chk.setToolTip(fld.tooltip)
+                    sec_form.addRow("", chk)
+                    widget = chk
+                else:
+                    le = QLineEdit(str(val if val is not None else fld.default))
+                    if fld.tooltip:
+                        le.setToolTip(fld.tooltip)
+                    lbl_widget = QLabel(fld.label)
+                    lbl_widget.setStyleSheet("border: none;")
+                    sec_form.addRow(lbl_widget, le)
+                    widget = le
+
+                self.field_widgets[fld.key] = widget
+                self._field_rows.append((fld, widget, lbl_widget))
+
+            sec_lay.addLayout(sec_form)
+            inner_lay.addWidget(sec_card)
+            self._section_frames.append((sec_card, sec_fields))
+
+        inner_lay.addStretch(1)
+        scroll.setWidget(scroll_inner)
+        lay.addWidget(scroll, 1)
 
         if self.game_id == "alttp" and self.preset_combo is not None and not saved_vals and self.preset_keys:
             self._on_alttp_preset_changed(0)
 
-        lay.addLayout(form)
+        self._apply_detail_tier()
 
-        self.status_lbl = QLabel(f"Saves into ~/Games/SNES Randomizers/{self.game_title}/")
+        self.status_lbl = QLabel(f"Saves into {APP_DIR / self.game_title}")
         self.status_lbl.setObjectName("Subtitle")
         self.status_lbl.setWordWrap(True)
         lay.addWidget(self.status_lbl)
@@ -228,6 +367,10 @@ class RollSeedDialog(QDialog):
             btn_web.setToolTip(self.web_url)
             btn_web.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(self.web_url)))
             btns.addWidget(btn_web)
+        btn_reset = QPushButton("Reset Defaults")
+        btn_reset.setToolTip("Reset all options for this game back to their defaults")
+        btn_reset.clicked.connect(self._reset_defaults)
+        btns.addWidget(btn_reset)
         btns.addStretch(1)
         self.btn_cancel = QPushButton("Cancel")
         self.btn_cancel.clicked.connect(self.reject)
@@ -237,6 +380,39 @@ class RollSeedDialog(QDialog):
         btns.addWidget(self.btn_cancel)
         btns.addWidget(self.btn_roll)
         lay.addLayout(btns)
+
+    def _set_detail_tier(self, tier: str) -> None:
+        self.detail_tier = tier
+        self.roller_prefs["detail_tier"] = tier
+        try:
+            save_roller_prefs(self.roller_prefs)
+        except Exception:
+            pass
+        self._apply_detail_tier()
+
+    def _apply_detail_tier(self) -> None:
+        for fld, widget, lbl_widget in self._field_rows:
+            vis = field_visible_in_tier(fld, self.detail_tier)
+            widget.setVisible(vis)
+            if lbl_widget is not None:
+                lbl_widget.setVisible(vis)
+        for sec_card, sec_fields in self._section_frames:
+            any_vis = any(field_visible_in_tier(f, self.detail_tier) for f in sec_fields)
+            sec_card.setVisible(any_vis)
+
+    def _reset_defaults(self) -> None:
+        for fld in self.spec.fields:
+            w = self.field_widgets.get(fld.key)
+            if isinstance(w, QComboBox):
+                ci = w.findData(str(fld.default))
+                if ci >= 0:
+                    w.setCurrentIndex(ci)
+            elif isinstance(w, QSpinBox):
+                w.setValue(int(fld.default))
+            elif isinstance(w, QCheckBox):
+                w.setChecked(bool(fld.default))
+            elif isinstance(w, QLineEdit):
+                w.setText(str(fld.default))
 
     def _on_alttp_preset_changed(self, idx: int) -> None:
         if not (0 <= idx < len(self.preset_keys)):

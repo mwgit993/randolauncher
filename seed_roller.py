@@ -66,6 +66,15 @@ class SettingField:
     min_val: int = 0
     max_val: int = 100
     tooltip: str = ""
+    tier: str = "basic"  # "basic" (Few) | "standard" (A Bit More) | "all" (Everything)
+    section: str = "Core"
+
+
+TIER_ORDER = {"basic": 0, "standard": 1, "all": 2}
+
+
+def field_visible_in_tier(fld: SettingField, selected_tier: str) -> bool:
+    return TIER_ORDER.get(fld.tier, 0) <= TIER_ORDER.get(selected_tier, 0)
 
 
 @dataclass
@@ -140,12 +149,15 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
             )
         ],
         fields=[
+            # --- Core (Few Options) ---
             SettingField(
                 key="mode",
                 label="World State:",
                 kind="choice",
                 default="open",
                 choices=[("open", "Open"), ("standard", "Standard"), ("inverted", "Inverted"), ("retro", "Retro")],
+                tier="basic",
+                section="Core",
             ),
             SettingField(
                 key="goal",
@@ -158,7 +170,10 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
                     ("dungeons", "All Dungeons"),
                     ("pedestal", "Master Sword Pedestal"),
                     ("triforce-hunt", "Triforce Pieces"),
+                    ("ganonhunt", "Ganon Triforce Hunt"),
                 ],
+                tier="basic",
+                section="Core",
             ),
             SettingField(
                 key="dungeon_items",
@@ -171,6 +186,8 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
                     ("mcs", "Maps / Compasses / Small Keys"),
                     ("full", "Keysanity (Full)"),
                 ],
+                tier="basic",
+                section="Core",
             ),
             SettingField(
                 key="tower_open",
@@ -179,6 +196,8 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
                 default=3,
                 min_val=0,
                 max_val=7,
+                tier="basic",
+                section="Core",
             ),
             SettingField(
                 key="ganon_open",
@@ -187,6 +206,8 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
                 default=7,
                 min_val=0,
                 max_val=7,
+                tier="basic",
+                section="Core",
             ),
             SettingField(
                 key="weapons",
@@ -199,30 +220,293 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
                     ("vanilla", "Vanilla"),
                     ("swordless", "Swordless"),
                 ],
+                tier="basic",
+                section="Core",
             ),
             SettingField(
                 key="starting_boots",
                 label="Start with Pegasus Boots",
                 kind="bool",
                 default=True,
+                tier="basic",
+                section="Core",
             ),
             SettingField(
                 key="sprite",
                 label="Sprite:",
                 kind="text",
                 default="Celes",
+                tooltip="Any ALTTPR sprite name (e.g. Link, Celes, Samus, Mario, Dark Link, Frog Link)",
+                tier="basic",
+                section="Cosmetics & QoL",
             ),
+            # --- Logic & Shuffles (A Bit More) ---
+            SettingField(
+                key="entrances",
+                label="Entrance Shuffle:",
+                kind="choice",
+                default="none",
+                choices=[
+                    ("none", "None"),
+                    ("simple", "Simple"),
+                    ("restricted", "Restricted"),
+                    ("full", "Full"),
+                    ("crossed", "Crossed"),
+                    ("insanity", "Insanity"),
+                ],
+                tooltip="Note: Entrance Shuffle uses /api/randomizer (starting equipment overrides are skipped when active).",
+                tier="standard",
+                section="Logic & Shuffles",
+            ),
+            SettingField(
+                key="item_placement",
+                label="Item Placement:",
+                kind="choice",
+                default="advanced",
+                choices=[("basic", "Basic"), ("advanced", "Advanced")],
+                tier="standard",
+                section="Logic & Shuffles",
+            ),
+            SettingField(
+                key="accessibility",
+                label="Accessibility:",
+                kind="choice",
+                default="items",
+                choices=[("items", "100% Inventory"), ("locations", "100% Locations"), ("none", "Beatable Only")],
+                tier="standard",
+                section="Logic & Shuffles",
+            ),
+            SettingField(
+                key="glitches",
+                label="Glitches Required:",
+                kind="choice",
+                default="none",
+                choices=[
+                    ("none", "No Glitches"),
+                    ("overworld_glitches", "Overworld Glitches"),
+                    ("hybrid_major_glitches", "Hybrid Major Glitches"),
+                    ("major_glitches", "Major Glitches"),
+                    ("no_logic", "No Logic"),
+                ],
+                tier="standard",
+                section="Logic & Shuffles",
+            ),
+            SettingField(
+                key="item_pool",
+                label="Item Pool:",
+                kind="choice",
+                default="normal",
+                choices=[("normal", "Normal"), ("hard", "Hard"), ("expert", "Expert"), ("crowd_control", "Crowd Control")],
+                tier="standard",
+                section="Logic & Shuffles",
+            ),
+            SettingField(
+                key="item_functionality",
+                label="Item Functionality:",
+                kind="choice",
+                default="normal",
+                choices=[("normal", "Normal"), ("hard", "Hard"), ("expert", "Expert")],
+                tier="standard",
+                section="Logic & Shuffles",
+            ),
+            SettingField(
+                key="hints",
+                label="Hints (Telepathic Tiles):",
+                kind="choice",
+                default="on",
+                choices=[("on", "On"), ("off", "Off")],
+                tier="standard",
+                section="Logic & Shuffles",
+            ),
+            # --- Enemizer (A Bit More / Everything) ---
+            SettingField(
+                key="boss_shuffle",
+                label="Boss Shuffle:",
+                kind="choice",
+                default="none",
+                choices=[("none", "None"), ("simple", "Simple"), ("full", "Full"), ("random", "Random")],
+                tier="standard",
+                section="Enemizer",
+            ),
+            SettingField(
+                key="enemy_shuffle",
+                label="Enemy Shuffle:",
+                kind="choice",
+                default="none",
+                choices=[("none", "None"), ("shuffled", "Shuffled"), ("random", "Random")],
+                tier="standard",
+                section="Enemizer",
+            ),
+            SettingField(
+                key="enemy_damage",
+                label="Enemy Damage:",
+                kind="choice",
+                default="default",
+                choices=[("default", "Default"), ("shuffled", "Shuffled"), ("random", "Random")],
+                tier="all",
+                section="Enemizer",
+            ),
+            SettingField(
+                key="enemy_health",
+                label="Enemy Health:",
+                kind="choice",
+                default="default",
+                choices=[("default", "Default"), ("easy", "Easy"), ("hard", "Hard"), ("expert", "Expert")],
+                tier="all",
+                section="Enemizer",
+            ),
+            SettingField(
+                key="pot_shuffle",
+                label="Pot Shuffle:",
+                kind="choice",
+                default="off",
+                choices=[("off", "Off"), ("on", "On")],
+                tier="all",
+                section="Enemizer",
+            ),
+            # --- Cosmetics & QoL (A Bit More / Everything) ---
             SettingField(
                 key="quickswap",
                 label="Quickswap (L/R item cycling)",
                 kind="bool",
                 default=True,
+                tier="standard",
+                section="Cosmetics & QoL",
             ),
             SettingField(
                 key="msu1_resume",
                 label="MSU-1 Track Resume",
                 kind="bool",
                 default=True,
+                tier="standard",
+                section="Cosmetics & QoL",
+            ),
+            SettingField(
+                key="menu_speed",
+                label="Menu Speed:",
+                kind="choice",
+                default="normal",
+                choices=[("normal", "Normal"), ("instant", "Instant"), ("fast", "Fast"), ("half", "Half"), ("quarter", "Quarter")],
+                tier="standard",
+                section="Cosmetics & QoL",
+            ),
+            SettingField(
+                key="heart_speed",
+                label="Low-Health Beep:",
+                kind="choice",
+                default="half",
+                choices=[("off", "Off"), ("quarter", "Quarter"), ("half", "Half"), ("normal", "Normal"), ("double", "Double")],
+                tier="standard",
+                section="Cosmetics & QoL",
+            ),
+            SettingField(
+                key="heart_color",
+                label="Heart Color:",
+                kind="choice",
+                default="red",
+                choices=[("red", "Red"), ("blue", "Blue"), ("green", "Green"), ("yellow", "Yellow")],
+                tier="standard",
+                section="Cosmetics & QoL",
+            ),
+            SettingField(
+                key="music",
+                label="Enable In-Game Music",
+                kind="bool",
+                default=True,
+                tier="all",
+                section="Cosmetics & QoL",
+            ),
+            # --- Advanced / Customizer (Everything) ---
+            SettingField(
+                key="spoilers",
+                label="Spoilers:",
+                kind="choice",
+                default="on",
+                choices=[("on", "On"), ("off", "Off"), ("generate", "On Generate"), ("mystery", "Mystery")],
+                tier="all",
+                section="Advanced & Customizer",
+            ),
+            SettingField(
+                key="tournament",
+                label="Race ROM (disable spoilers & cheats)",
+                kind="bool",
+                default=False,
+                tier="all",
+                section="Advanced & Customizer",
+            ),
+            SettingField(
+                key="allow_quickswap",
+                label="Allow Quickswap in Race ROM",
+                kind="bool",
+                default=True,
+                tier="all",
+                section="Advanced & Customizer",
+            ),
+            SettingField(
+                key="starting_flute",
+                label="Start with Ocarina / Flute",
+                kind="bool",
+                default=False,
+                tier="all",
+                section="Advanced & Customizer",
+            ),
+            SettingField(
+                key="starting_moon_pearl",
+                label="Start with Moon Pearl",
+                kind="bool",
+                default=False,
+                tier="all",
+                section="Advanced & Customizer",
+            ),
+            SettingField(
+                key="starting_flippers",
+                label="Start with Zora's Flippers",
+                kind="bool",
+                default=False,
+                tier="all",
+                section="Advanced & Customizer",
+            ),
+            SettingField(
+                key="rupee_bow",
+                label="Rupee Bow (Retro Arrows)",
+                kind="bool",
+                default=False,
+                tier="all",
+                section="Advanced & Customizer",
+            ),
+            SettingField(
+                key="generic_keys",
+                label="Generic Small Keys (Universal)",
+                kind="bool",
+                default=False,
+                tier="all",
+                section="Advanced & Customizer",
+            ),
+            SettingField(
+                key="timer_mode",
+                label="In-Game Timer Mode:",
+                kind="choice",
+                default="off",
+                choices=[
+                    ("off", "Off"),
+                    ("stopwatch", "Stopwatch"),
+                    ("countdown-ohko", "Countdown OHKO"),
+                    ("timed-ohko", "Timed OHKO"),
+                    ("timed-countdown", "Timed Countdown"),
+                ],
+                tier="all",
+                section="Advanced & Customizer",
+            ),
+            SettingField(
+                key="triforce_goal",
+                label="Triforce Pieces Required:",
+                kind="int",
+                default=20,
+                min_val=1,
+                max_val=50,
+                tooltip="Only applies when Goal is Triforce Pieces or Ganon Triforce Hunt.",
+                tier="all",
+                section="Advanced & Customizer",
             ),
         ],
     ),
@@ -255,6 +539,8 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
                     ("master", "Master"),
                     ("samus", "Samus (Insane)"),
                 ],
+                tier="basic",
+                section="Core",
             ),
             SettingField(
                 key="settings_preset",
@@ -271,12 +557,203 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
                     ("Season_Races", "Season Races"),
                     ("casual", "Casual"),
                 ],
+                tier="basic",
+                section="Core",
             ),
             SettingField(
                 key="race",
                 label="Race Mode (hide spoilers)",
                 kind="bool",
                 default=False,
+                tier="basic",
+                section="Core",
+            ),
+            SettingField(
+                key="progressionSpeed",
+                label="Progression Speed:",
+                kind="choice",
+                default="preset",
+                choices=[
+                    ("preset", "(Use Preset Default)"),
+                    ("slowest", "Slowest"),
+                    ("slow", "Slow"),
+                    ("medium", "Medium"),
+                    ("fast", "Fast"),
+                    ("fastest", "Fastest"),
+                    ("basic", "Basic"),
+                    ("VARIAble", "VARIAble"),
+                    ("speedrun", "Speedrun"),
+                ],
+                tier="standard",
+                section="Progression & Randomization",
+            ),
+            SettingField(
+                key="progressionDifficulty",
+                label="Progression Difficulty:",
+                kind="choice",
+                default="preset",
+                choices=[("preset", "(Use Preset Default)"), ("easier", "Easier"), ("normal", "Normal"), ("harder", "Harder")],
+                tier="standard",
+                section="Progression & Randomization",
+            ),
+            SettingField(
+                key="morphPlacement",
+                label="Morph Ball Placement:",
+                kind="choice",
+                default="preset",
+                choices=[("preset", "(Use Preset Default)"), ("early", "Early"), ("normal", "Normal"), ("late", "Late")],
+                tier="standard",
+                section="Progression & Randomization",
+            ),
+            SettingField(
+                key="majorsSplit",
+                label="Item Split:",
+                kind="choice",
+                default="preset",
+                choices=[
+                    ("preset", "(Use Preset Default)"),
+                    ("Full", "Full"),
+                    ("FullWithHUD", "Full With HUD"),
+                    ("Major", "Major / Minor"),
+                    ("Chozo", "Chozo"),
+                    ("Scavenger", "Scavenger"),
+                ],
+                tier="standard",
+                section="Progression & Randomization",
+            ),
+            SettingField(
+                key="areaRandomization",
+                label="Area Randomization:",
+                kind="choice",
+                default="preset",
+                choices=[("preset", "(Use Preset Default)"), ("off", "Off"), ("light", "Light"), ("full", "Full")],
+                tier="standard",
+                section="Progression & Randomization",
+            ),
+            SettingField(
+                key="bossRandomization",
+                label="Boss Randomization:",
+                kind="choice",
+                default="preset",
+                choices=[("preset", "(Use Preset Default)"), ("off", "Off"), ("on", "On")],
+                tier="standard",
+                section="Progression & Randomization",
+            ),
+            SettingField(
+                key="startLocation",
+                label="Start Location:",
+                kind="choice",
+                default="preset",
+                choices=[
+                    ("preset", "(Use Preset Default)"),
+                    ("Landing Site", "Landing Site"),
+                    ("Ceres", "Ceres"),
+                    ("Gauntlet Top", "Gauntlet Top"),
+                    ("Green Brinstar Elevator", "Green Brinstar Elevator"),
+                    ("Big Pink", "Big Pink"),
+                    ("Etecoons Supers", "Etecoons Supers"),
+                    ("Wrecked Ship Main", "Wrecked Ship Main"),
+                    ("Business Center", "Business Center"),
+                    ("Bubble Mountain", "Bubble Mountain"),
+                    ("Firefleas Top", "Firefleas Top"),
+                    ("Red Brinstar Elevator", "Red Brinstar Elevator"),
+                    ("random", "Random"),
+                ],
+                tier="standard",
+                section="Progression & Randomization",
+            ),
+            SettingField(
+                key="energyQty",
+                label="Energy Quantity:",
+                kind="choice",
+                default="preset",
+                choices=[
+                    ("preset", "(Use Preset Default)"),
+                    ("ultra sparse", "Ultra Sparse"),
+                    ("sparse", "Sparse"),
+                    ("medium", "Medium"),
+                    ("vanilla", "Vanilla"),
+                ],
+                tier="all",
+                section="Items, Doors & Fun",
+            ),
+            SettingField(
+                key="minorQty",
+                label="Minor Ammo Quantity:",
+                kind="choice",
+                default="preset",
+                choices=[
+                    ("preset", "(Use Preset Default)"),
+                    ("100", "100%"),
+                    ("75", "75%"),
+                    ("50", "50%"),
+                    ("25", "25%"),
+                    ("7", "7%"),
+                ],
+                tier="all",
+                section="Items, Doors & Fun",
+            ),
+            SettingField(
+                key="maxDifficulty",
+                label="Max Difficulty:",
+                kind="choice",
+                default="preset",
+                choices=[
+                    ("preset", "(Use Preset Default)"),
+                    ("easy", "Easy"),
+                    ("medium", "Medium"),
+                    ("hard", "Hard"),
+                    ("harder", "Harder"),
+                    ("hardcore", "Hardcore"),
+                    ("mania", "Mania"),
+                ],
+                tier="all",
+                section="Items, Doors & Fun",
+            ),
+            SettingField(
+                key="doorsColorsRando",
+                label="Door Color Randomization:",
+                kind="choice",
+                default="preset",
+                choices=[("preset", "(Use Preset Default)"), ("off", "Off"), ("on", "On")],
+                tier="all",
+                section="Items, Doors & Fun",
+            ),
+            SettingField(
+                key="escapeRando",
+                label="Escape Randomization:",
+                kind="choice",
+                default="preset",
+                choices=[("preset", "(Use Preset Default)"), ("off", "Off"), ("on", "On")],
+                tier="all",
+                section="Items, Doors & Fun",
+            ),
+            SettingField(
+                key="funCombat",
+                label="Super Fun Combat:",
+                kind="choice",
+                default="preset",
+                choices=[("preset", "(Use Preset Default)"), ("off", "Off"), ("on", "On")],
+                tier="all",
+                section="Items, Doors & Fun",
+            ),
+            SettingField(
+                key="funMovement",
+                label="Super Fun Movement:",
+                kind="choice",
+                default="preset",
+                choices=[("preset", "(Use Preset Default)"), ("off", "Off"), ("on", "On")],
+                tier="all",
+                section="Items, Doors & Fun",
+            ),
+            SettingField(
+                key="funSuits",
+                label="Super Fun Suits:",
+                kind="choice",
+                default="preset",
+                choices=[("preset", "(Use Preset Default)"), ("off", "Off"), ("on", "On")],
+                tier="all",
+                section="Items, Doors & Fun",
             ),
         ],
     ),
@@ -309,6 +786,8 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
                 kind="choice",
                 default="normal",
                 choices=[("normal", "Normal"), ("hard", "Hard")],
+                tier="basic",
+                section="Core",
             ),
             SettingField(
                 key="goal",
@@ -320,6 +799,8 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
                     ("fastganondefeatmotherbrain", "Fast Ganon & Mother Brain"),
                     ("alldungeonsdefeatmotherbrain", "All Dungeons & Mother Brain"),
                 ],
+                tier="basic",
+                section="Core",
             ),
             SettingField(
                 key="key_shuffle",
@@ -327,6 +808,8 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
                 kind="choice",
                 default="none",
                 choices=[("none", "Standard"), ("keysanity", "Keysanity")],
+                tier="basic",
+                section="Core",
             ),
             SettingField(
                 key="open_tower",
@@ -335,6 +818,8 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
                 default=7,
                 min_val=0,
                 max_val=7,
+                tier="basic",
+                section="Core",
             ),
             SettingField(
                 key="ganon_vulnerable",
@@ -343,6 +828,8 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
                 default=7,
                 min_val=0,
                 max_val=7,
+                tier="basic",
+                section="Core",
             ),
             SettingField(
                 key="open_tourian",
@@ -351,6 +838,8 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
                 default=4,
                 min_val=0,
                 max_val=4,
+                tier="basic",
+                section="Core",
             ),
             SettingField(
                 key="sword_location",
@@ -358,6 +847,8 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
                 kind="choice",
                 default="randomized",
                 choices=[("randomized", "Randomized"), ("early", "Early"), ("uncle", "Uncle")],
+                tier="standard",
+                section="Item Placement",
             ),
             SettingField(
                 key="morph_location",
@@ -365,6 +856,59 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
                 kind="choice",
                 default="randomized",
                 choices=[("randomized", "Randomized"), ("early", "Early"), ("original", "Original")],
+                tier="standard",
+                section="Item Placement",
+            ),
+            SettingField(
+                key="quick_swap",
+                label="Quickswap (L/R item cycling)",
+                kind="bool",
+                default=True,
+                tier="standard",
+                section="Cosmetics & QoL",
+            ),
+            SettingField(
+                key="heart_beep_speed",
+                label="Low-Health Beep:",
+                kind="choice",
+                default="half",
+                choices=[("off", "Off"), ("quarter", "Quarter"), ("half", "Half"), ("normal", "Normal"), ("double", "Double")],
+                tier="standard",
+                section="Cosmetics & QoL",
+            ),
+            SettingField(
+                key="heart_color",
+                label="Heart Color:",
+                kind="choice",
+                default="red",
+                choices=[("red", "Red"), ("green", "Green"), ("blue", "Blue"), ("yellow", "Yellow")],
+                tier="standard",
+                section="Cosmetics & QoL",
+            ),
+            SettingField(
+                key="spin_jumps_animation",
+                label="Separate Space/Screw Attack Animation",
+                kind="bool",
+                default=False,
+                tier="all",
+                section="Cosmetics & QoL",
+            ),
+            SettingField(
+                key="energy_beep",
+                label="Super Metroid Low Energy Beep",
+                kind="bool",
+                default=True,
+                tier="all",
+                section="Cosmetics & QoL",
+            ),
+            SettingField(
+                key="accessibility",
+                label="Accessibility:",
+                kind="choice",
+                default="full",
+                choices=[("full", "Full"), ("minimal", "Minimal")],
+                tier="all",
+                section="Advanced",
             ),
         ],
     ),
@@ -390,6 +934,8 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
                 kind="choice",
                 default="bowser",
                 choices=[("bowser", "Defeat Bowser"), ("yoshi_egg_hunt", "Yoshi Egg Hunt")],
+                tier="basic",
+                section="Core",
             ),
             SettingField(
                 key="bosses_required",
@@ -398,12 +944,193 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
                 default=7,
                 min_val=0,
                 max_val=11,
+                tier="basic",
+                section="Core",
             ),
-            SettingField(key="level_shuffle", label="Shuffle Levels", kind="bool", default=False),
-            SettingField(key="dragon_coin_checks", label="Dragon Coin Checks", kind="bool", default=False),
-            SettingField(key="moon_checks", label="3-Up Moon Checks", kind="bool", default=False),
-            SettingField(key="blocksanity", label="Blocksanity", kind="bool", default=False),
-            SettingField(key="early_climb", label="Early Climb", kind="bool", default=False),
+            SettingField(key="level_shuffle", label="Shuffle Levels", kind="bool", default=False, tier="basic", section="Core"),
+            SettingField(key="dragon_coin_checks", label="Dragon Coin Checks", kind="bool", default=False, tier="basic", section="Core"),
+            SettingField(key="moon_checks", label="3-Up Moon Checks", kind="bool", default=False, tier="basic", section="Core"),
+            # --- A Bit More ---
+            SettingField(key="blocksanity", label="Blocksanity", kind="bool", default=False, tier="standard", section="Checks & Progression"),
+            SettingField(key="hidden_1up_checks", label="Hidden 1-Up Checks", kind="bool", default=False, tier="standard", section="Checks & Progression"),
+            SettingField(key="bonus_block_checks", label="Bonus Block Checks", kind="bool", default=False, tier="standard", section="Checks & Progression"),
+            SettingField(key="early_climb", label="Early Climb", kind="bool", default=False, tier="standard", section="Checks & Progression"),
+            SettingField(key="exclude_special_zone", label="Exclude Special Zone", kind="bool", default=False, tier="standard", section="Checks & Progression"),
+            SettingField(
+                key="boss_shuffle",
+                label="Boss Shuffle:",
+                kind="choice",
+                default="none",
+                choices=[("none", "None"), ("simple", "Simple"), ("full", "Full"), ("singularity", "Singularity")],
+                tier="standard",
+                section="World & Bowser's Castle",
+            ),
+            SettingField(
+                key="bowser_castle_doors",
+                label="Bowser's Castle Doors:",
+                kind="choice",
+                default="vanilla",
+                choices=[("vanilla", "Vanilla"), ("fast", "Fast"), ("slow", "Slow")],
+                tier="standard",
+                section="World & Bowser's Castle",
+            ),
+            SettingField(
+                key="bowser_castle_rooms",
+                label="Bowser's Castle Rooms:",
+                kind="choice",
+                default="random_two_room",
+                choices=[
+                    ("vanilla", "Vanilla"),
+                    ("random_two_room", "Random 2 Rooms"),
+                    ("random_five_room", "Random 5 Rooms"),
+                    ("gauntlet", "Gauntlet"),
+                    ("labyrinth", "Labyrinth"),
+                ],
+                tier="standard",
+                section="World & Bowser's Castle",
+            ),
+            SettingField(key="autosave", label="Autosave After Levels", kind="bool", default=True, tier="standard", section="Cosmetics & QoL"),
+            SettingField(
+                key="overworld_speed",
+                label="Overworld Speed:",
+                kind="choice",
+                default="vanilla",
+                choices=[("slow", "Slow"), ("vanilla", "Vanilla"), ("fast", "Fast")],
+                tier="standard",
+                section="Cosmetics & QoL",
+            ),
+            SettingField(
+                key="mario_palette",
+                label="Mario Palette:",
+                kind="choice",
+                default="mario",
+                choices=[
+                    ("mario", "Mario"),
+                    ("luigi", "Luigi"),
+                    ("wario", "Wario"),
+                    ("waluigi", "Waluigi"),
+                    ("geno", "Geno"),
+                    ("princess", "Princess"),
+                    ("dark", "Dark"),
+                    ("sponge", "Sponge"),
+                ],
+                tier="standard",
+                section="Cosmetics & QoL",
+            ),
+            # --- Everything ---
+            SettingField(key="max_yoshi_egg_cap", label="Max Yoshi Egg Cap:", kind="int", default=50, min_val=1, max_val=255, tier="all", section="Checks & Progression"),
+            SettingField(key="percentage_of_yoshi_eggs", label="Yoshi Eggs Required (%):", kind="int", default=100, min_val=1, max_val=100, tier="all", section="Checks & Progression"),
+            SettingField(key="swap_donut_gh_exits", label="Swap Donut Ghost House Exits", kind="bool", default=False, tier="all", section="World & Bowser's Castle"),
+            SettingField(key="starting_life_count", label="Starting Lives:", kind="int", default=5, min_val=1, max_val=99, tier="all", section="Cosmetics & QoL"),
+            SettingField(key="junk_fill_percentage", label="Junk Fill (%):", kind="int", default=0, min_val=0, max_val=100, tier="all", section="Traps & Filler"),
+            SettingField(key="trap_fill_percentage", label="Trap Fill (%):", kind="int", default=0, min_val=0, max_val=100, tier="all", section="Traps & Filler"),
+            SettingField(
+                key="ice_trap_weight",
+                label="Ice Trap Weight:",
+                kind="choice",
+                default="medium",
+                choices=[("none", "None"), ("low", "Low"), ("medium", "Medium"), ("high", "High")],
+                tier="all",
+                section="Traps & Filler",
+            ),
+            SettingField(
+                key="stun_trap_weight",
+                label="Stun Trap Weight:",
+                kind="choice",
+                default="medium",
+                choices=[("none", "None"), ("low", "Low"), ("medium", "Medium"), ("high", "High")],
+                tier="all",
+                section="Traps & Filler",
+            ),
+            SettingField(
+                key="literature_trap_weight",
+                label="Literature Trap Weight:",
+                kind="choice",
+                default="medium",
+                choices=[("none", "None"), ("low", "Low"), ("medium", "Medium"), ("high", "High")],
+                tier="all",
+                section="Traps & Filler",
+            ),
+            SettingField(
+                key="timer_trap_weight",
+                label="Timer Trap Weight:",
+                kind="choice",
+                default="medium",
+                choices=[("none", "None"), ("low", "Low"), ("medium", "Medium"), ("high", "High")],
+                tier="all",
+                section="Traps & Filler",
+            ),
+            SettingField(
+                key="reverse_trap_weight",
+                label="Reverse Trap Weight:",
+                kind="choice",
+                default="medium",
+                choices=[("none", "None"), ("low", "Low"), ("medium", "Medium"), ("high", "High")],
+                tier="all",
+                section="Traps & Filler",
+            ),
+            SettingField(
+                key="thwimp_trap_weight",
+                label="Thwimp Trap Weight:",
+                kind="choice",
+                default="medium",
+                choices=[("none", "None"), ("low", "Low"), ("medium", "Medium"), ("high", "High")],
+                tier="all",
+                section="Traps & Filler",
+            ),
+            SettingField(
+                key="display_received_item_popups",
+                label="Item Popups:",
+                kind="choice",
+                default="progression_minus_yoshi_eggs",
+                choices=[
+                    ("none", "None"),
+                    ("all", "All"),
+                    ("progression", "Progression"),
+                    ("progression_minus_yoshi_eggs", "Progression (No Eggs)"),
+                ],
+                tier="all",
+                section="Cosmetics & QoL",
+            ),
+            SettingField(
+                key="music_shuffle",
+                label="Music Shuffle:",
+                kind="choice",
+                default="none",
+                choices=[("none", "None"), ("consistent", "Consistent"), ("full", "Full"), ("singularity", "Singularity")],
+                tier="all",
+                section="Cosmetics & QoL",
+            ),
+            SettingField(
+                key="sfx_shuffle",
+                label="SFX Shuffle:",
+                kind="choice",
+                default="none",
+                choices=[("none", "None"), ("full", "Full"), ("singularity", "Singularity")],
+                tier="all",
+                section="Cosmetics & QoL",
+            ),
+            SettingField(
+                key="level_palette_shuffle",
+                label="Level Palette Shuffle:",
+                kind="choice",
+                default="off",
+                choices=[("off", "Off"), ("on_legacy", "On (Legacy)"), ("on_curated", "On (Curated)")],
+                tier="all",
+                section="Cosmetics & QoL",
+            ),
+            SettingField(
+                key="overworld_palette_shuffle",
+                label="Overworld Palette Shuffle:",
+                kind="choice",
+                default="off",
+                choices=[("off", "Off"), ("on_legacy", "On (Legacy)"), ("on_curated", "On (Curated)")],
+                tier="all",
+                section="Cosmetics & QoL",
+            ),
+            SettingField(key="death_link", label="Death Link", kind="bool", default=False, tier="all", section="Multiplayer & Links"),
+            SettingField(key="ring_link", label="Ring Link", kind="bool", default=False, tier="all", section="Multiplayer & Links"),
+            SettingField(key="trap_link", label="Trap Link", kind="bool", default=False, tier="all", section="Multiplayer & Links"),
         ],
     ),
     "soul_blazer": GameRollerSpec(
@@ -429,6 +1156,8 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
                 kind="choice",
                 default="deathtoll",
                 choices=[("deathtoll", "Defeat Deathtoll"), ("emblem_hunt", "Emblem Hunt")],
+                tier="basic",
+                section="Core",
             ),
             SettingField(
                 key="act_progression",
@@ -436,6 +1165,8 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
                 kind="choice",
                 default="vanilla",
                 choices=[("vanilla", "Vanilla"), ("open", "Open")],
+                tier="basic",
+                section="Core",
             ),
             SettingField(
                 key="stones_placement",
@@ -447,6 +1178,8 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
                     ("bosses", "Bosses"),
                     ("totally_random", "Totally Random"),
                 ],
+                tier="basic",
+                section="Core",
             ),
             SettingField(
                 key="stones_count",
@@ -455,8 +1188,10 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
                 default=6,
                 min_val=0,
                 max_val=6,
+                tier="basic",
+                section="Core",
             ),
-            SettingField(key="open_deathtoll", label="Open Deathtoll", kind="bool", default=False),
+            SettingField(key="open_deathtoll", label="Open Deathtoll", kind="bool", default=False, tier="standard", section="Progression"),
             SettingField(
                 key="starting_sword",
                 label="Starting Sword:",
@@ -473,6 +1208,8 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
                     ("recovery_sword", "Recovery Sword"),
                     ("soul_blade", "Soul Blade"),
                 ],
+                tier="standard",
+                section="Starting Gear",
             ),
             SettingField(
                 key="magician_item",
@@ -484,6 +1221,27 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
                     ("vanilla", "Vanilla"),
                     ("totally_random", "Totally Random"),
                 ],
+                tier="standard",
+                section="Starting Gear",
+            ),
+            SettingField(
+                key="accessibility",
+                label="Accessibility:",
+                kind="choice",
+                default="full",
+                choices=[("full", "Full"), ("minimal", "Minimal")],
+                tier="all",
+                section="Advanced",
+            ),
+            SettingField(
+                key="progression_balancing",
+                label="Progression Balancing:",
+                kind="int",
+                default=50,
+                min_val=0,
+                max_val=99,
+                tier="all",
+                section="Advanced",
             ),
         ],
     ),
@@ -509,6 +1267,8 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
                 kind="choice",
                 default="knautilus",
                 choices=[("knautilus", "Knautilus"), ("banana_bird_hunt", "Banana Bird Hunt")],
+                tier="basic",
+                section="Core",
             ),
             SettingField(
                 key="difficulty",
@@ -516,9 +1276,11 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
                 kind="choice",
                 default="norml",
                 choices=[("norml", "Normal"), ("hardr", "Hard (HARDR)"), ("tufst", "Toughest (TUFST)")],
+                tier="basic",
+                section="Core",
             ),
-            SettingField(key="level_shuffle", label="Shuffle Levels", kind="bool", default=False),
-            SettingField(key="kongsanity", label="Kongsanity (K-O-N-G Letters)", kind="bool", default=False),
+            SettingField(key="level_shuffle", label="Shuffle Levels", kind="bool", default=False, tier="basic", section="Core"),
+            SettingField(key="kongsanity", label="Kongsanity (K-O-N-G Letters)", kind="bool", default=False, tier="basic", section="Core"),
             SettingField(
                 key="krematoa_bonus_coin_cost",
                 label="Krematoa Bonus Coin Cost:",
@@ -526,6 +1288,8 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
                 default=15,
                 min_val=1,
                 max_val=17,
+                tier="standard",
+                section="Progression",
             ),
             SettingField(
                 key="number_of_banana_birds",
@@ -534,6 +1298,39 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
                 default=15,
                 min_val=5,
                 max_val=15,
+                tier="standard",
+                section="Progression",
+            ),
+            SettingField(
+                key="percentage_of_banana_birds",
+                label="Banana Birds Required (%):",
+                kind="int",
+                default=100,
+                min_val=20,
+                max_val=100,
+                tier="standard",
+                section="Progression",
+            ),
+            SettingField(
+                key="music_shuffle",
+                label="Music Shuffle:",
+                kind="choice",
+                default="none",
+                choices=[("none", "None"), ("levels", "Levels"), ("full", "Full")],
+                tier="standard",
+                section="Cosmetics & QoL",
+            ),
+            SettingField(key="autosave", label="Autosave", kind="bool", default=True, tier="all", section="Cosmetics & QoL"),
+            SettingField(key="starting_life_count", label="Starting Lives:", kind="int", default=5, min_val=1, max_val=99, tier="all", section="Cosmetics & QoL"),
+            SettingField(key="death_link", label="Death Link", kind="bool", default=False, tier="all", section="Advanced"),
+            SettingField(
+                key="accessibility",
+                label="Accessibility:",
+                kind="choice",
+                default="full",
+                choices=[("full", "Full"), ("minimal", "Minimal")],
+                tier="all",
+                section="Advanced",
             ),
         ],
     ),
@@ -559,6 +1356,8 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
                 kind="choice",
                 default="standard",
                 choices=[("friendly", "Friendly"), ("standard", "Standard"), ("expert", "Expert")],
+                tier="basic",
+                section="Core",
             ),
             SettingField(
                 key="sky_coin_mode",
@@ -571,6 +1370,8 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
                     ("save_the_crystals", "Save the Crystals"),
                     ("shattered_sky_coin", "Shattered Sky Coin"),
                 ],
+                tier="basic",
+                section="Core",
             ),
             SettingField(
                 key="brown_boxes",
@@ -578,6 +1379,8 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
                 kind="choice",
                 default="include",
                 choices=[("include", "Include"), ("shuffle", "Shuffle"), ("exclude", "Exclude")],
+                tier="basic",
+                section="Core",
             ),
             SettingField(
                 key="starting_weapon",
@@ -591,6 +1394,8 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
                     ("cat_claw", "Cat Claw"),
                     ("bomb", "Bomb"),
                 ],
+                tier="basic",
+                section="Core",
             ),
             SettingField(
                 key="leveling_curve",
@@ -606,6 +1411,8 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
                     ("triple", "3x"),
                     ("quadruple", "4x"),
                 ],
+                tier="basic",
+                section="Core",
             ),
             SettingField(
                 key="enemies_density",
@@ -619,8 +1426,191 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
                     ("quarter", "25%"),
                     ("none", "0% (None)"),
                 ],
+                tier="basic",
+                section="Core",
             ),
-            SettingField(key="progressive_gear", label="Progressive Gear", kind="bool", default=False),
+            # --- A Bit More ---
+            SettingField(key="progressive_gear", label="Progressive Gear", kind="bool", default=False, tier="standard", section="Progression & Dungeons"),
+            SettingField(
+                key="shattered_sky_coin_quantity",
+                label="Shattered Sky Coin Qty:",
+                kind="choice",
+                default="mid_24",
+                choices=[
+                    ("low_16", "Low (16)"),
+                    ("mid_24", "Mid (24)"),
+                    ("high_32", "High (32)"),
+                    ("random_narrow", "Random Narrow"),
+                    ("random_wide", "Random Wide"),
+                ],
+                tier="standard",
+                section="Progression & Dungeons",
+            ),
+            SettingField(
+                key="doom_castle_mode",
+                label="Doom Castle Mode:",
+                kind="choice",
+                default="standard",
+                choices=[("standard", "Standard"), ("boss_rush", "Boss Rush"), ("dark_king_only", "Dark King Only")],
+                tier="standard",
+                section="Progression & Dungeons",
+            ),
+            SettingField(key="doom_castle_shortcut", label="Doom Castle Shortcut", kind="bool", default=False, tier="standard", section="Progression & Dungeons"),
+            SettingField(key="tweak_frustrating_dungeons", label="Tweak Frustrating Dungeons", kind="bool", default=False, tier="standard", section="Progression & Dungeons"),
+            SettingField(
+                key="map_shuffle",
+                label="Map Shuffle:",
+                kind="choice",
+                default="none",
+                choices=[
+                    ("none", "None"),
+                    ("overworld", "Overworld"),
+                    ("dungeons", "Dungeons"),
+                    ("overworld_and_dungeons", "Overworld & Dungeons"),
+                    ("everything", "Everything"),
+                ],
+                tier="standard",
+                section="Progression & Dungeons",
+            ),
+            SettingField(key="crest_shuffle", label="Crest Shuffle", kind="bool", default=False, tier="standard", section="Progression & Dungeons"),
+            SettingField(
+                key="starting_companion",
+                label="Starting Companion:",
+                kind="choice",
+                default="none",
+                choices=[
+                    ("none", "None"),
+                    ("kaeli", "Kaeli"),
+                    ("tristam", "Tristam"),
+                    ("phoebe", "Phoebe"),
+                    ("reuben", "Reuben"),
+                    ("random_companion", "Random Companion"),
+                    ("random_plus_none", "Random (incl. None)"),
+                ],
+                tier="standard",
+                section="Companions",
+            ),
+            SettingField(key="available_companions", label="Available Companions:", kind="int", default=4, min_val=0, max_val=4, tier="standard", section="Companions"),
+            SettingField(
+                key="companions_locations",
+                label="Companion Locations:",
+                kind="choice",
+                default="standard",
+                choices=[("standard", "Standard"), ("shuffled", "Shuffled"), ("shuffled_extended", "Shuffled Extended")],
+                tier="standard",
+                section="Companions",
+            ),
+            # --- Everything ---
+            SettingField(
+                key="companion_leveling_type",
+                label="Companion Leveling:",
+                kind="choice",
+                default="quests",
+                choices=[
+                    ("quests", "Quests"),
+                    ("quests_extended", "Quests Extended"),
+                    ("save_crystals_individual", "Save Crystals (Individual)"),
+                    ("save_crystals_all", "Save Crystals (All)"),
+                    ("benjamin_level", "Benjamin Level"),
+                    ("benjamin_level_plus_5", "Benjamin + 5"),
+                    ("benjamin_level_plus_10", "Benjamin + 10"),
+                ],
+                tier="all",
+                section="Companions",
+            ),
+            SettingField(
+                key="companion_spellbook_type",
+                label="Companion Spellbooks:",
+                kind="choice",
+                default="standard",
+                choices=[("standard", "Standard"), ("extended", "Extended"), ("random_balanced", "Random Balanced"), ("random_chaos", "Random Chaos")],
+                tier="all",
+                section="Companions",
+            ),
+            SettingField(key="kaelis_mom_fight_minotaur", label="Kaeli's Mom Fights Minotaur", kind="bool", default=False, tier="all", section="Companions"),
+            SettingField(
+                key="enemies_scaling_lower",
+                label="Enemy Scaling (Lower):",
+                kind="choice",
+                default="quarter",
+                choices=[("quarter", "25%"), ("half", "50%"), ("three_quarter", "75%"), ("normal", "100%"), ("one_and_quarter", "125%"), ("one_and_half", "150%"), ("double", "200%")],
+                tier="all",
+                section="Enemies & Battlefields",
+            ),
+            SettingField(
+                key="enemies_scaling_upper",
+                label="Enemy Scaling (Upper):",
+                kind="choice",
+                default="one_and_quarter",
+                choices=[("quarter", "25%"), ("half", "50%"), ("three_quarter", "75%"), ("normal", "100%"), ("one_and_quarter", "125%"), ("one_and_half", "150%"), ("double", "200%")],
+                tier="all",
+                section="Enemies & Battlefields",
+            ),
+            SettingField(
+                key="bosses_scaling_lower",
+                label="Boss Scaling (Lower):",
+                kind="choice",
+                default="quarter",
+                choices=[("quarter", "25%"), ("half", "50%"), ("three_quarter", "75%"), ("normal", "100%"), ("one_and_quarter", "125%"), ("one_and_half", "150%"), ("double", "200%")],
+                tier="all",
+                section="Enemies & Battlefields",
+            ),
+            SettingField(
+                key="bosses_scaling_upper",
+                label="Boss Scaling (Upper):",
+                kind="choice",
+                default="one_and_quarter",
+                choices=[("quarter", "25%"), ("half", "50%"), ("three_quarter", "75%"), ("normal", "100%"), ("one_and_quarter", "125%"), ("one_and_half", "150%"), ("double", "200%")],
+                tier="all",
+                section="Enemies & Battlefields",
+            ),
+            SettingField(
+                key="enemizer_attacks",
+                label="Enemizer Attacks:",
+                kind="choice",
+                default="normal",
+                choices=[("normal", "Normal"), ("safe", "Safe"), ("chaos", "Chaos"), ("self_destruct", "Self-Destruct"), ("simple_shuffle", "Simple Shuffle")],
+                tier="all",
+                section="Enemies & Battlefields",
+            ),
+            SettingField(
+                key="enemizer_groups",
+                label="Enemizer Groups:",
+                kind="choice",
+                default="mobs_and_bosses",
+                choices=[("mobs_only", "Mobs Only"), ("mobs_and_bosses", "Mobs & Bosses"), ("mobs_bosses_and_dark_king", "Mobs, Bosses & Dark King")],
+                tier="all",
+                section="Enemies & Battlefields",
+            ),
+            SettingField(key="shuffle_res_weak_types", label="Shuffle Resistances/Weaknesses", kind="bool", default=False, tier="all", section="Enemies & Battlefields"),
+            SettingField(key="shuffle_enemies_position", label="Shuffle Enemy Positions", kind="bool", default=True, tier="all", section="Enemies & Battlefields"),
+            SettingField(
+                key="progressive_formations",
+                label="Progressive Formations:",
+                kind="choice",
+                default="disabled",
+                choices=[("disabled", "Disabled"), ("regions_strict", "Regions Strict"), ("regions_keep_type", "Regions Keep Type")],
+                tier="all",
+                section="Enemies & Battlefields",
+            ),
+            SettingField(key="shuffle_battlefield_rewards", label="Shuffle Battlefield Rewards", kind="bool", default=False, tier="all", section="Enemies & Battlefields"),
+            SettingField(
+                key="battlefields_battles_quantities",
+                label="Battlefield Battles:",
+                kind="choice",
+                default="ten",
+                choices=[
+                    ("ten", "10"),
+                    ("seven", "7"),
+                    ("five", "5"),
+                    ("three", "3"),
+                    ("one", "1"),
+                    ("random_one_through_five", "Random 1–5"),
+                    ("random_one_through_ten", "Random 1–10"),
+                ],
+                tier="all",
+                section="Enemies & Battlefields",
+            ),
         ],
     ),
     "kdl3": GameRollerSpec(
@@ -650,6 +1640,8 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
                     ("mg5", "MG5 Minigames"),
                     ("jumping", "Jumping"),
                 ],
+                tier="basic",
+                section="Core",
             ),
             SettingField(
                 key="goal_speed",
@@ -657,6 +1649,8 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
                 kind="choice",
                 default="normal",
                 choices=[("normal", "Normal"), ("fast", "Fast")],
+                tier="basic",
+                section="Core",
             ),
             SettingField(
                 key="heart_stars_required",
@@ -665,6 +1659,8 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
                 default=50,
                 min_val=1,
                 max_val=100,
+                tier="basic",
+                section="Core",
             ),
             SettingField(
                 key="stage_shuffle",
@@ -677,9 +1673,124 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
                     ("pattern", "Pattern"),
                     ("shuffled", "Fully Shuffled"),
                 ],
+                tier="basic",
+                section="Core",
             ),
-            SettingField(key="open_world", label="Open World", kind="bool", default=True),
-            SettingField(key="strict_bosses", label="Strict Bosses", kind="bool", default=True),
+            SettingField(key="open_world", label="Open World", kind="bool", default=True, tier="basic", section="Core"),
+            SettingField(key="strict_bosses", label="Strict Bosses", kind="bool", default=True, tier="basic", section="Core"),
+            # --- A Bit More ---
+            SettingField(key="max_heart_stars", label="Max Heart Stars:", kind="int", default=30, min_val=5, max_val=99, tier="standard", section="Progression & Shuffles"),
+            SettingField(key="ow_boss_requirement", label="Open World Boss Req:", kind="int", default=3, min_val=1, max_val=6, tier="standard", section="Progression & Shuffles"),
+            SettingField(
+                key="boss_shuffle",
+                label="Boss Shuffle:",
+                kind="choice",
+                default="none",
+                choices=[("none", "None"), ("shuffled", "Shuffled"), ("full", "Full"), ("singularity", "Singularity")],
+                tier="standard",
+                section="Progression & Shuffles",
+            ),
+            SettingField(
+                key="animal_randomization",
+                label="Animal Friend Rando:",
+                kind="choice",
+                default="disabled",
+                choices=[("disabled", "Disabled"), ("shuffled", "Shuffled"), ("full", "Full")],
+                tier="standard",
+                section="Progression & Shuffles",
+            ),
+            SettingField(
+                key="copy_ability_randomization",
+                label="Copy Ability Rando:",
+                kind="choice",
+                default="disabled",
+                choices=[("disabled", "Disabled"), ("enabled", "Enabled"), ("enabled_plus_minus", "Enabled (+/-)")],
+                tier="standard",
+                section="Progression & Shuffles",
+            ),
+            SettingField(key="consumables", label="Consumables Checks", kind="bool", default=False, tier="standard", section="Progression & Shuffles"),
+            SettingField(key="starsanity", label="Starsanity", kind="bool", default=False, tier="standard", section="Progression & Shuffles"),
+            SettingField(
+                key="kirby_flavor_preset",
+                label="Kirby Color:",
+                kind="choice",
+                default="default",
+                choices=[
+                    ("default", "Default"),
+                    ("bubblegum", "Bubblegum"),
+                    ("cherry", "Cherry"),
+                    ("blueberry", "Blueberry"),
+                    ("lemon", "Lemon"),
+                    ("kiwi", "Kiwi"),
+                    ("grape", "Grape"),
+                    ("chocolate", "Chocolate"),
+                ],
+                tier="standard",
+                section="Cosmetics & QoL",
+            ),
+            SettingField(
+                key="music_shuffle",
+                label="Music Shuffle:",
+                kind="choice",
+                default="none",
+                choices=[("none", "None"), ("shuffled", "Shuffled"), ("full", "Full")],
+                tier="standard",
+                section="Cosmetics & QoL",
+            ),
+            # --- Everything ---
+            SettingField(key="jumping_target", label="Jumping Target:", kind="int", default=10, min_val=1, max_val=25, tier="all", section="Progression & Shuffles"),
+            SettingField(key="boss_requirement_random", label="Random Boss Requirements", kind="bool", default=False, tier="all", section="Progression & Shuffles"),
+            SettingField(key="filler_percentage", label="Filler (%):", kind="int", default=50, min_val=0, max_val=100, tier="all", section="Traps & Filler"),
+            SettingField(key="trap_percentage", label="Traps (%):", kind="int", default=50, min_val=0, max_val=100, tier="all", section="Traps & Filler"),
+            SettingField(key="gooey_trap_weight", label="Gooey Trap Weight:", kind="int", default=50, min_val=0, max_val=100, tier="all", section="Traps & Filler"),
+            SettingField(key="slow_trap_weight", label="Slow Trap Weight:", kind="int", default=50, min_val=0, max_val=100, tier="all", section="Traps & Filler"),
+            SettingField(key="ability_trap_weight", label="Ability Trap Weight:", kind="int", default=50, min_val=0, max_val=100, tier="all", section="Traps & Filler"),
+            SettingField(
+                key="gooey_flavor_preset",
+                label="Gooey Color:",
+                kind="choice",
+                default="default",
+                choices=[
+                    ("default", "Default"),
+                    ("bubblegum", "Bubblegum"),
+                    ("cherry", "Cherry"),
+                    ("blueberry", "Blueberry"),
+                    ("lemon", "Lemon"),
+                    ("kiwi", "Kiwi"),
+                    ("grape", "Grape"),
+                    ("chocolate", "Chocolate"),
+                ],
+                tier="all",
+                section="Cosmetics & QoL",
+            ),
+            SettingField(
+                key="allow_bb",
+                label="Boss Butch:",
+                kind="choice",
+                default="disabled",
+                choices=[("disabled", "Disabled"), ("enabled", "Enabled"), ("enforced", "Enforced")],
+                tier="all",
+                section="Advanced",
+            ),
+            SettingField(
+                key="game_language",
+                label="Game Language:",
+                kind="choice",
+                default="english",
+                choices=[("english", "English"), ("japanese", "Japanese")],
+                tier="all",
+                section="Advanced",
+            ),
+            SettingField(
+                key="virtual_console",
+                label="Virtual Console Tweaks:",
+                kind="choice",
+                default="flash_reduction",
+                choices=[("none", "None"), ("flash_reduction", "Flash Reduction"), ("color_changes", "Color Changes"), ("both", "Both")],
+                tier="all",
+                section="Cosmetics & QoL",
+            ),
+            SettingField(key="death_link", label="Death Link", kind="bool", default=False, tier="all", section="Advanced"),
         ],
     ),
     "lufia2": GameRollerSpec(
@@ -699,6 +1810,20 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
         ],
         fields=[
             SettingField(
+                key="goal",
+                label="Goal:",
+                kind="choice",
+                default="boss",
+                choices=[
+                    ("boss", "Defeat Boss"),
+                    ("iris_treasure_hunt", "Iris Treasure Hunt"),
+                    ("boss_iris_treasure_hunt", "Boss + Iris Treasures"),
+                    ("final_floor", "Reach Final Floor"),
+                ],
+                tier="basic",
+                section="Core",
+            ),
+            SettingField(
                 key="boss",
                 label="Final Boss:",
                 kind="choice",
@@ -715,6 +1840,8 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
                     ("random-high", "Random (High)"),
                     ("random-sinistral", "Random Sinistral"),
                 ],
+                tier="basic",
+                section="Core",
             ),
             SettingField(
                 key="blue_chest_count",
@@ -723,6 +1850,8 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
                 default=25,
                 min_val=10,
                 max_val=100,
+                tier="basic",
+                section="Core",
             ),
             SettingField(
                 key="default_party",
@@ -741,6 +1870,8 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
                     ("mt", "Maxim + Tia"),
                     ("ml", "Maxim + Lexis"),
                 ],
+                tier="basic",
+                section="Core",
             ),
             SettingField(
                 key="enemy_floor_numbers",
@@ -748,15 +1879,79 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
                 kind="choice",
                 default="vanilla",
                 choices=[("vanilla", "Vanilla"), ("shuffle", "Shuffle"), ("randomize", "Randomize")],
+                tier="basic",
+                section="Core",
+            ),
+            # --- A Bit More ---
+            SettingField(key="initial_floor", label="Starting Floor:", kind="int", default=1, min_val=1, max_val=98, tier="standard", section="Floors & Treasures"),
+            SettingField(key="final_floor", label="Final Floor:", kind="int", default=99, min_val=2, max_val=99, tier="standard", section="Floors & Treasures"),
+            SettingField(key="iris_treasures_required", label="Iris Treasures Required:", kind="int", default=9, min_val=1, max_val=9, tier="standard", section="Floors & Treasures"),
+            SettingField(key="iris_floor_chance", label="Iris Floor Chance:", kind="int", default=5, min_val=5, max_val=255, tier="standard", section="Floors & Treasures"),
+            SettingField(key="blue_chest_chance", label="Blue Chest Chance:", kind="int", default=25, min_val=5, max_val=75, tier="standard", section="Floors & Treasures"),
+            SettingField(key="exp_modifier", label="EXP Modifier (%):", kind="int", default=100, min_val=100, max_val=500, tier="standard", section="Party & Scaling"),
+            SettingField(key="gold_modifier", label="Gold Modifier (%):", kind="int", default=100, min_val=25, max_val=400, tier="standard", section="Party & Scaling"),
+            SettingField(
+                key="run_speed",
+                label="Run Speed:",
+                kind="choice",
+                default="disabled",
+                choices=[("disabled", "Disabled"), ("double", "2x"), ("triple", "3x"), ("quadruple", "4x")],
+                tier="standard",
+                section="Cosmetics & QoL",
+            ),
+            SettingField(key="shuffle_party_members", label="Shuffle Party Members", kind="bool", default=False, tier="standard", section="Party & Scaling"),
+            SettingField(key="shuffle_capsule_monsters", label="Shuffle Capsule Monsters", kind="bool", default=False, tier="standard", section="Party & Scaling"),
+            # --- Everything ---
+            SettingField(
+                key="default_capsule",
+                label="Default Capsule Monster:",
+                kind="choice",
+                default="jelze",
+                choices=[("jelze", "Jelze"), ("flash", "Flash"), ("gusto", "Gusto"), ("zeppy", "Zeppy"), ("darbi", "Darbi"), ("sully", "Sully"), ("blaze", "Blaze")],
+                tier="all",
+                section="Party & Scaling",
+            ),
+            SettingField(key="party_starting_level", label="Party Starting Level:", kind="int", default=1, min_val=1, max_val=99, tier="all", section="Party & Scaling"),
+            SettingField(key="master_hp", label="Master Jelly HP:", kind="int", default=9980, min_val=1, max_val=9980, tier="all", section="Floors & Treasures"),
+            SettingField(key="healing_floor_chance", label="Healing Floor Chance:", kind="int", default=16, min_val=0, max_val=255, tier="all", section="Floors & Treasures"),
+            SettingField(key="crowded_floor_chance", label="Crowded Floor Chance:", kind="int", default=16, min_val=0, max_val=255, tier="all", section="Floors & Treasures"),
+            SettingField(
+                key="inactive_exp_gain",
+                label="Inactive Party EXP:",
+                kind="choice",
+                default="disabled",
+                choices=[("disabled", "Disabled"), ("half", "Half"), ("full", "Full")],
+                tier="all",
+                section="Party & Scaling",
+            ),
+            SettingField(key="gear_variety_after_b9", label="Gear Variety After B9", kind="bool", default=False, tier="all", section="Floors & Treasures"),
+            SettingField(
+                key="enemy_movement_patterns",
+                label="Enemy Movement:",
+                kind="choice",
+                default="vanilla",
+                choices=[
+                    ("vanilla", "Vanilla"),
+                    ("shuffle_by_pattern", "Shuffle by Pattern"),
+                    ("randomize_by_pattern", "Randomize by Pattern"),
+                    ("shuffle_by_sprite", "Shuffle by Sprite"),
+                    ("randomize_by_sprite", "Randomize by Sprite"),
+                    ("singularity", "Singularity"),
+                ],
+                tier="all",
+                section="Enemies",
             ),
             SettingField(
-                key="iris_floor_chance",
-                label="Iris Treasure Floor Chance:",
-                kind="int",
-                default=5,
-                min_val=5,
-                max_val=255,
+                key="enemy_sprites",
+                label="Enemy Sprites:",
+                kind="choice",
+                default="vanilla",
+                choices=[("vanilla", "Vanilla"), ("shuffle", "Shuffle"), ("randomize", "Randomize"), ("singularity", "Singularity")],
+                tier="all",
+                section="Enemies",
             ),
+            SettingField(key="capsule_cravings_jp_style", label="JP Capsule Cravings", kind="bool", default=False, tier="all", section="Cosmetics & QoL"),
+            SettingField(key="death_link", label="Death Link", kind="bool", default=False, tier="all", section="Advanced"),
         ],
     ),
     "evermore": GameRollerSpec(
@@ -781,6 +1976,8 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
                 kind="choice",
                 default="normal",
                 choices=[("easy", "Easy"), ("normal", "Normal"), ("hard", "Hard"), ("mystery", "Mystery")],
+                tier="basic",
+                section="Core",
             ),
             SettingField(
                 key="energy_core",
@@ -788,6 +1985,8 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
                 kind="choice",
                 default="shuffle",
                 choices=[("vanilla", "Vanilla"), ("shuffle", "Shuffle"), ("fragments", "Fragments")],
+                tier="basic",
+                section="Core",
             ),
             SettingField(
                 key="required_fragments",
@@ -796,6 +1995,8 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
                 default=10,
                 min_val=1,
                 max_val=99,
+                tier="basic",
+                section="Core",
             ),
             SettingField(
                 key="money_modifier",
@@ -804,6 +2005,8 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
                 default=200,
                 min_val=1,
                 max_val=2500,
+                tier="basic",
+                section="Core",
             ),
             SettingField(
                 key="exp_modifier",
@@ -812,6 +2015,8 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
                 default=200,
                 min_val=1,
                 max_val=2500,
+                tier="basic",
+                section="Core",
             ),
             SettingField(
                 key="sequence_breaks",
@@ -819,7 +2024,76 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
                 kind="choice",
                 default="off",
                 choices=[("off", "Off"), ("on", "On"), ("logic", "In Logic")],
+                tier="basic",
+                section="Core",
             ),
+            # --- A Bit More ---
+            SettingField(key="available_fragments", label="Available Fragments:", kind="int", default=11, min_val=1, max_val=99, tier="standard", section="Progression & QoL"),
+            SettingField(key="shorter_dialogs", label="Shorter Dialogs", kind="bool", default=True, tier="standard", section="Progression & QoL"),
+            SettingField(key="short_boss_rush", label="Short Boss Rush", kind="bool", default=True, tier="standard", section="Progression & QoL"),
+            SettingField(
+                key="ingredienizer",
+                label="Ingredienizer:",
+                kind="choice",
+                default="on",
+                choices=[("off", "Off"), ("on", "On"), ("full", "Full")],
+                tier="standard",
+                section="Randomizers",
+            ),
+            SettingField(
+                key="sniffamizer",
+                label="Sniffamizer:",
+                kind="choice",
+                default="shuffle",
+                choices=[("off", "Off"), ("shuffle", "Shuffle"), ("everywhere", "Everywhere")],
+                tier="standard",
+                section="Randomizers",
+            ),
+            SettingField(
+                key="callbeadamizer",
+                label="Callbeadamizer:",
+                kind="choice",
+                default="on",
+                choices=[("off", "Off"), ("on", "On"), ("full", "Full")],
+                tier="standard",
+                section="Randomizers",
+            ),
+            SettingField(
+                key="doggomizer",
+                label="Doggomizer:",
+                kind="choice",
+                default="off",
+                choices=[("off", "Off"), ("on", "On"), ("full", "Full"), ("pupdunk", "Pupdunk")],
+                tier="standard",
+                section="Randomizers",
+            ),
+            SettingField(key="musicmizer", label="Musicmizer", kind="bool", default=False, tier="standard", section="Randomizers"),
+            # --- Everything ---
+            SettingField(
+                key="out_of_bounds",
+                label="Out of Bounds:",
+                kind="choice",
+                default="off",
+                choices=[("off", "Off"), ("on", "On"), ("logic", "In Logic")],
+                tier="all",
+                section="Glitches & Fixes",
+            ),
+            SettingField(
+                key="sniff_ingredients",
+                label="Sniff Ingredients:",
+                kind="choice",
+                default="vanilla_ingredients",
+                choices=[("vanilla_ingredients", "Vanilla"), ("random_ingredients", "Random")],
+                tier="all",
+                section="Randomizers",
+            ),
+            SettingField(key="turdo_mode", label="Turdo Mode (1-Damage Spells)", kind="bool", default=False, tier="all", section="Randomizers"),
+            SettingField(key="fix_cheats", label="Fix Cheats", kind="bool", default=True, tier="all", section="Glitches & Fixes"),
+            SettingField(key="fix_infinite_ammo", label="Fix Infinite Ammo", kind="bool", default=False, tier="all", section="Glitches & Fixes"),
+            SettingField(key="fix_atlas_glitch", label="Fix Atlas Glitch", kind="bool", default=False, tier="all", section="Glitches & Fixes"),
+            SettingField(key="fix_wings_glitch", label="Fix Wings Glitch", kind="bool", default=False, tier="all", section="Glitches & Fixes"),
+            SettingField(key="trap_count", label="Trap Count (%):", kind="int", default=0, min_val=0, max_val=100, tier="all", section="Traps & Links"),
+            SettingField(key="death_link", label="Death Link", kind="bool", default=False, tier="all", section="Traps & Links"),
         ],
     ),
     "yoshis_island": GameRollerSpec(
@@ -844,6 +2118,8 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
                 kind="choice",
                 default="bowser",
                 choices=[("bowser", "Defeat Bowser"), ("luigi_hunt", "Luigi Piece Hunt")],
+                tier="basic",
+                section="Core",
             ),
             SettingField(
                 key="starting_world",
@@ -858,6 +2134,8 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
                     ("world_5", "World 5"),
                     ("world_6", "World 6"),
                 ],
+                tier="basic",
+                section="Core",
             ),
             SettingField(
                 key="stage_logic",
@@ -865,6 +2143,8 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
                 kind="choice",
                 default="strict",
                 choices=[("strict", "Strict"), ("loose", "Loose"), ("expert", "Expert")],
+                tier="basic",
+                section="Core",
             ),
             SettingField(
                 key="luigi_pieces_required",
@@ -873,6 +2153,8 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
                 default=25,
                 min_val=1,
                 max_val=100,
+                tier="basic",
+                section="Core",
             ),
             SettingField(
                 key="minigame_checks",
@@ -885,8 +2167,90 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
                     ("bonus_games", "Bonus Games"),
                     ("both", "Both"),
                 ],
+                tier="basic",
+                section="Core",
             ),
-            SettingField(key="extras_enabled", label="Include Extra Stages", kind="bool", default=False),
+            SettingField(key="extras_enabled", label="Include Extra Stages", kind="bool", default=False, tier="basic", section="Core"),
+            # --- A Bit More ---
+            SettingField(key="luigi_pieces_in_pool", label="Luigi Pieces in Pool:", kind="int", default=50, min_val=1, max_val=100, tier="standard", section="Stages & Progression"),
+            SettingField(
+                key="level_shuffle",
+                label="Level Shuffle:",
+                kind="choice",
+                default="disabled",
+                choices=[("disabled", "Disabled"), ("bosses_guaranteed", "Bosses Guaranteed"), ("full", "Full")],
+                tier="standard",
+                section="Stages & Progression",
+            ),
+            SettingField(key="boss_shuffle", label="Boss Shuffle", kind="bool", default=False, tier="standard", section="Stages & Progression"),
+            SettingField(
+                key="bowser_door_mode",
+                label="Bowser Door Mode:",
+                kind="choice",
+                default="manual",
+                choices=[("manual", "Manual"), ("door_1", "Door 1"), ("door_2", "Door 2"), ("door_3", "Door 3"), ("door_4", "Door 4"), ("gauntlet", "Gauntlet")],
+                tier="standard",
+                section="Stages & Progression",
+            ),
+            SettingField(key="castle_open_condition", label="Castles to Open 6-8:", kind="int", default=5, min_val=0, max_val=11, tier="standard", section="Stages & Progression"),
+            SettingField(key="shuffle_midrings", label="Shuffle Middle Rings", kind="bool", default=False, tier="standard", section="Stages & Progression"),
+            SettingField(
+                key="hidden_object_visibility",
+                label="Hidden Objects:",
+                kind="choice",
+                default="coins_only",
+                choices=[("none", "None"), ("coins_only", "Coins Only"), ("clouds_only", "Clouds Only"), ("full", "Full")],
+                tier="standard",
+                section="Cosmetics & QoL",
+            ),
+            SettingField(key="disable_autoscroll", label="Disable Autoscroll", kind="bool", default=False, tier="standard", section="Cosmetics & QoL"),
+            SettingField(key="softlock_prevention", label="Softlock Prevention", kind="bool", default=True, tier="standard", section="Cosmetics & QoL"),
+            SettingField(
+                key="yoshi_colors",
+                label="Yoshi Colors:",
+                kind="choice",
+                default="normal",
+                choices=[("normal", "Normal"), ("random_order", "Random Order"), ("random_color", "Random Color"), ("singularity", "Singularity")],
+                tier="standard",
+                section="Cosmetics & QoL",
+            ),
+            # --- Everything ---
+            SettingField(key="starting_lives", label="Starting Lives:", kind="int", default=3, min_val=1, max_val=999, tier="all", section="Cosmetics & QoL"),
+            SettingField(key="split_extras", label="Split Extra Stages", kind="bool", default=False, tier="all", section="Stages & Progression"),
+            SettingField(key="split_bonus", label="Split Bonus Games", kind="bool", default=False, tier="all", section="Stages & Progression"),
+            SettingField(key="add_secretlens", label="Add Secret Lens Item", kind="bool", default=False, tier="all", section="Stages & Progression"),
+            SettingField(key="item_logic", label="Item Logic", kind="bool", default=False, tier="all", section="Stages & Progression"),
+            SettingField(key="castle_clear_condition", label="Bosses to Beat 6-8:", kind="int", default=0, min_val=0, max_val=11, tier="all", section="Stages & Progression"),
+            SettingField(
+                key="yoshi_singularity_color",
+                label="Singularity Color:",
+                kind="choice",
+                default="green",
+                choices=[
+                    ("green", "Green"),
+                    ("pink", "Pink"),
+                    ("cyan", "Cyan"),
+                    ("yellow", "Yellow"),
+                    ("purple", "Purple"),
+                    ("brown", "Brown"),
+                    ("red", "Red"),
+                    ("blue", "Blue"),
+                ],
+                tier="all",
+                section="Cosmetics & QoL",
+            ),
+            SettingField(
+                key="baby_mario_sound",
+                label="Baby Mario Sound:",
+                kind="choice",
+                default="normal",
+                choices=[("normal", "Normal"), ("disabled", "Disabled"), ("random_sound_effect", "Random SFX")],
+                tier="all",
+                section="Cosmetics & QoL",
+            ),
+            SettingField(key="traps_enabled", label="Enable Traps", kind="bool", default=False, tier="all", section="Traps & Links"),
+            SettingField(key="trap_percent", label="Trap Percentage (%):", kind="int", default=10, min_val=0, max_val=100, tier="all", section="Traps & Links"),
+            SettingField(key="death_link", label="Death Link", kind="bool", default=False, tier="all", section="Traps & Links"),
         ],
     ),
 }
@@ -1040,56 +2404,123 @@ async def _roll_alttpr_async(
         raise FileNotFoundError(f"Base ALttP JP v1.0 ROM not found: {base_rom}")
 
     starting_boots = bool(settings_values.get("starting_boots", True))
+    starting_flute = bool(settings_values.get("starting_flute", False))
+    starting_moon_pearl = bool(settings_values.get("starting_moon_pearl", False))
+    starting_flippers = bool(settings_values.get("starting_flippers", False))
+    rupee_bow = bool(settings_values.get("rupee_bow", False))
+    generic_keys = bool(settings_values.get("generic_keys", False))
+    timer_mode = str(settings_values.get("timer_mode", "off"))
+    triforce_goal = int(settings_values.get("triforce_goal", 20))
+
     mode = str(settings_values.get("mode", "open"))
     goal = str(settings_values.get("goal", "ganon"))
     dungeon_items = str(settings_values.get("dungeon_items", "full"))
     tower_open = str(settings_values.get("tower_open", 3))
     ganon_open = str(settings_values.get("ganon_open", 7))
     weapons = str(settings_values.get("weapons", "randomized"))
+    entrances = str(settings_values.get("entrances", "none"))
+    item_placement = str(settings_values.get("item_placement", "advanced"))
+    accessibility = str(settings_values.get("accessibility", "items"))
+    glitches = str(settings_values.get("glitches", "none"))
+    item_pool = str(settings_values.get("item_pool", "normal"))
+    item_functionality = str(settings_values.get("item_functionality", "normal"))
+    hints = str(settings_values.get("hints", "on"))
+    spoilers = str(settings_values.get("spoilers", "on"))
+    tournament = bool(settings_values.get("tournament", False))
+    allow_quickswap = bool(settings_values.get("allow_quickswap", True))
+
+    boss_shuffle = str(settings_values.get("boss_shuffle", "none"))
+    enemy_shuffle = str(settings_values.get("enemy_shuffle", "none"))
+    enemy_damage = str(settings_values.get("enemy_damage", "default"))
+    enemy_health = str(settings_values.get("enemy_health", "default"))
+    pot_shuffle = str(settings_values.get("pot_shuffle", "off"))
+
     sprite = str(settings_values.get("sprite", "Celes") or "Celes").strip()
     quickswap = bool(settings_values.get("quickswap", True))
     msu1_resume = bool(settings_values.get("msu1_resume", True))
+    menu_speed = str(settings_values.get("menu_speed", "normal"))
+    heart_speed = str(settings_values.get("heart_speed", "half"))
+    heart_color = str(settings_values.get("heart_color", "red"))
+    music = bool(settings_values.get("music", True))
 
-    if starting_boots:
+    needs_customizer = (
+        entrances == "none"
+        and (
+            starting_boots
+            or starting_flute
+            or starting_moon_pearl
+            or starting_flippers
+            or rupee_bow
+            or generic_keys
+            or timer_mode != "off"
+            or pot_shuffle == "on"
+            or (goal in ("triforce-hunt", "ganonhunt") and triforce_goal != 20)
+        )
+    )
+
+    if needs_customizer:
         payload = copy.deepcopy(BASE_CUSTOMIZER_PAYLOAD)
-        payload["glitches"] = "none"
-        payload["item_placement"] = "advanced"
+        payload["glitches"] = glitches
+        payload["item_placement"] = item_placement
         payload["dungeon_items"] = dungeon_items
-        payload["accessibility"] = "items"
+        payload["accessibility"] = accessibility
         payload["goal"] = goal
         payload["crystals"]["tower"] = tower_open
         payload["crystals"]["ganon"] = ganon_open
         payload["mode"] = mode
         payload["weapons"] = weapons
-        payload["hints"] = "on"
-        payload["spoilers"] = "on"
-        payload["tournament"] = False
-        if "PegasusBoots" not in payload["eq"]:
-            payload["eq"].append("PegasusBoots")
-        if "PegasusBoots" in payload["custom"]["item"]["count"]:
-            payload["custom"]["item"]["count"]["PegasusBoots"] = 0
+        payload["hints"] = hints
+        payload["spoilers"] = spoilers
+        payload["tournament"] = tournament
+        payload["allow_quickswap"] = allow_quickswap
+        payload["item"] = {"pool": item_pool, "functionality": item_functionality}
+        payload["enemizer"] = {
+            "boss_shuffle": boss_shuffle,
+            "enemy_shuffle": enemy_shuffle,
+            "enemy_damage": enemy_damage,
+            "enemy_health": enemy_health,
+            "pot_shuffle": pot_shuffle,
+        }
+        start_items = [
+            (starting_boots, "PegasusBoots"),
+            (starting_flute, "OcarinaInactive"),
+            (starting_moon_pearl, "MoonPearl"),
+            (starting_flippers, "Flippers"),
+        ]
+        for enabled, item_key in start_items:
+            if enabled:
+                if item_key not in payload["eq"]:
+                    payload["eq"].append(item_key)
+                if item_key in payload["custom"]["item"]["count"]:
+                    payload["custom"]["item"]["count"][item_key] = 0
+        payload["custom"]["rom.rupeeBow"] = rupee_bow
+        payload["custom"]["rom.genericKeys"] = generic_keys
+        payload["custom"]["rom.timerMode"] = timer_mode
+        if goal in ("triforce-hunt", "ganonhunt"):
+            payload["custom"]["item.Goal.Required"] = str(triforce_goal)
         endpoint = "/api/customizer"
     else:
         payload = {
-            "glitches": "none",
-            "item_placement": "advanced",
+            "glitches": glitches,
+            "item_placement": item_placement,
             "dungeon_items": dungeon_items,
-            "accessibility": "items",
+            "accessibility": accessibility,
             "goal": goal,
             "crystals": {"ganon": ganon_open, "tower": tower_open},
             "mode": mode,
-            "entrances": "none",
-            "hints": "on",
+            "entrances": entrances,
+            "hints": hints,
             "weapons": weapons,
-            "item": {"pool": "normal", "functionality": "normal"},
-            "tournament": False,
-            "spoilers": "on",
+            "item": {"pool": item_pool, "functionality": item_functionality},
+            "tournament": tournament,
+            "spoilers": spoilers,
+            "allow_quickswap": allow_quickswap,
             "lang": "en",
             "enemizer": {
-                "boss_shuffle": "none",
-                "enemy_shuffle": "none",
-                "enemy_damage": "default",
-                "enemy_health": "default",
+                "boss_shuffle": boss_shuffle,
+                "enemy_shuffle": enemy_shuffle,
+                "enemy_damage": enemy_damage,
+                "enemy_health": enemy_health,
             },
         }
         endpoint = "/api/randomizer"
@@ -1100,7 +2531,9 @@ async def _roll_alttpr_async(
     today = datetime.date.today().strftime("%Y-%m-%d")
     if not file_tag:
         parts = [mode.title(), dungeon_items.title() if dungeon_items != "full" else "Keysanity"]
-        if starting_boots:
+        if entrances != "none":
+            parts.append(f"ER-{entrances.title()}")
+        if starting_boots and needs_customizer:
             parts.append("Boots")
         if quickswap:
             parts.append("Quickswap")
@@ -1111,12 +2544,12 @@ async def _roll_alttpr_async(
     await game.create_patched_game(
         input_filename=base_rom,
         output_filename=str(out_path),
-        heartspeed="half",
-        heartcolor="red",
+        heartspeed=heart_speed,
+        heartcolor=heart_color,
         quickswap=quickswap,
-        menu_speed="normal",
+        menu_speed=menu_speed,
         spritename=sprite,
-        music=True,
+        music=music,
         msu1_resume=msu1_resume,
     )
 
@@ -1147,10 +2580,34 @@ async def _roll_varia_async(
     settings_preset = str(settings_values.get("settings_preset", "default"))
     race = bool(settings_values.get("race", False))
 
+    varia_override_keys = (
+        "progressionSpeed",
+        "progressionDifficulty",
+        "morphPlacement",
+        "majorsSplit",
+        "areaRandomization",
+        "bossRandomization",
+        "startLocation",
+        "energyQty",
+        "minorQty",
+        "maxDifficulty",
+        "doorsColorsRando",
+        "escapeRando",
+        "funCombat",
+        "funMovement",
+        "funSuits",
+    )
+    overrides: dict[str, Any] = {}
+    for k in varia_override_keys:
+        v = str(settings_values.get(k, "preset") or "preset")
+        if v != "preset":
+            overrides[k] = v
+
     seed = await pyz3r.SuperMetroidVaria.create(
         skills_preset=skills,
         settings_preset=settings_preset,
         race=race,
+        settings_dict=overrides or None,
     )
     if not isinstance(seed.data, dict) or "ips" not in seed.data:
         err = seed.data.get("errorMsg", str(seed.data)) if isinstance(seed.data, dict) else str(seed.data)
