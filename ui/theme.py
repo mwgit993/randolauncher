@@ -22,9 +22,11 @@ LAYOUT_OPTIONS = [
 
 EMULATOR_OPTIONS = (
     [
-        ("snes9x_nwa", "Snes9x-nwa (SNI Auto-Tracking, Recommended)"),
-        ("retroarch_bsnes_mercury", "RetroArch — bsnes-mercury"),
+        ("retroarch_bsnes_mercury", "RetroArch — bsnes-mercury (SNI Auto-Tracking, Recommended)"),
+        ("retroarch_bsnes", "RetroArch — bsnes"),
         ("retroarch_snes9x", "RetroArch — snes9x"),
+        ("snes9x_nwa", "Snes9x-nwa (Alternative)"),
+        ("bizhawk", "BizHawk"),
     ]
     if os.name == "nt"
     else [

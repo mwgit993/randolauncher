@@ -738,7 +738,7 @@ class SNESRandomizerLauncher(QWidget):
         self._save_prefs()
         # Reload prefs in case Edit Split updated layout/emu_split_ratio while launcher was open
         self.prefs = load_json_file(PREFS_PATH, self.prefs)
-        default_emu = "snes9x_nwa" if os.name == "nt" else "retroarch_bsnes_mercury"
+        default_emu = "retroarch_bsnes_mercury"
         raw_emu = override_emu or self.prefs.get("emulator", default_emu)
         emu_key = resolve_emulator_for_host(raw_emu)
         layout_key = self.prefs.get("layout", "auto")
@@ -840,20 +840,22 @@ class SNESRandomizerLauncher(QWidget):
             else:
                 core_name = core_map.get(emu_key, f"bsnes_mercury_balanced_libretro{core_ext}")
             core_path = RA_CORES_DIR / core_name
-            if os.name != "nt" and not core_path.is_file():
-                # Auto-download missing RetroArch core from Libretro buildbot
+            if not core_path.is_file():
+                # Auto-download missing RetroArch core from Libretro buildbot (Windows & Linux)
                 try:
+                    import tempfile as _tf
                     import urllib.request
                     RA_CORES_DIR.mkdir(parents=True, exist_ok=True)
-                    tmp_zip = Path("/tmp") / f"{core_name}.zip"
-                    url = f"https://buildbot.libretro.com/nightly/linux/x86_64/latest/{core_name}.zip"
+                    tmp_zip = Path(_tf.gettempdir()) / f"{core_name}.zip"
+                    plat_slug = "windows/x86_64" if os.name == "nt" else "linux/x86_64"
+                    url = f"https://buildbot.libretro.com/nightly/{plat_slug}/latest/{core_name}.zip"
                     req = urllib.request.Request(url, headers={"User-Agent": "SNES-Randomizer-Launcher"})
                     with urllib.request.urlopen(req, timeout=30) as resp:
                         tmp_zip.write_bytes(resp.read())
                     with zipfile.ZipFile(tmp_zip, "r") as zf:
                         zf.extractall(RA_CORES_DIR)
                     tmp_zip.unlink(missing_ok=True)
-                    if core_path.is_file():
+                    if os.name != "nt" and core_path.is_file():
                         os.chmod(core_path, 0o755)
                 except Exception:
                     pass

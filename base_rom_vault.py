@@ -659,17 +659,22 @@ def check_tools_status() -> list[ToolStatus]:
     ra_ok = False
     ra_detail = "Not installed"
     if os.name == "nt":
-        if SNES9X_BIN.is_file():
+        try:
+            from emulator_settings import resolve_logical_path
+            ra_exe = resolve_logical_path("retroarch")
+        except Exception:
+            ra_exe = Path(r"C:\RetroArch-Win64\retroarch.exe")
+        if ra_exe.is_file():
             ra_ok = True
-            ra_detail = f"Ready ({SNES9X_BIN.name})"
+            ra_detail = f"Ready ({ra_exe})"
         results.append(
             ToolStatus(
                 key="retroarch",
-                name="Snes9x-nwa",
+                name="RetroArch",
                 ok=ra_ok,
                 detail=ra_detail,
                 action_label="Download" if not ra_ok else "",
-                download_url="https://github.com/Skarsnik/snes9x-emunwa/releases/latest",
+                download_url="https://www.retroarch.com/?page=platforms",
             )
         )
     else:

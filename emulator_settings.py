@@ -59,13 +59,38 @@ def detect_os_profile() -> str:
     return "linux"
 
 
+def _detect_windows_retroarch_dir() -> Path:
+    """Locate RetroArch installation directory on Windows across common install paths."""
+    local_app = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local")))
+    prog_files = Path(os.environ.get("ProgramFiles", r"C:\Program Files"))
+    prog_x86 = Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"))
+    candidates = [
+        Path(r"C:\RetroArch-Win64"),
+        Path(r"C:\RetroArch"),
+        prog_files / "RetroArch",
+        local_app / "RetroArch",
+        prog_x86 / "Steam" / "steamapps" / "common" / "RetroArch",
+        BASE_DIR / "tools" / "RetroArch",
+    ]
+    which_ra = shutil.which("retroarch")
+    if which_ra:
+        candidates.insert(0, Path(which_ra).resolve().parent)
+    for d in candidates:
+        if (d / "retroarch.exe").is_file():
+            return d
+    return Path(r"C:\RetroArch-Win64")
+
+
 def _detect_default_saves_dir(profile: str) -> str:
     if profile == "windows":
+        ra_saves = _detect_windows_retroarch_dir() / "saves"
+        if ra_saves.is_dir():
+            return str(ra_saves)
         for pattern in ("tools/snes9x-*/Saves", "snes9x-*/Saves"):
             for cand in sorted(BASE_DIR.glob(pattern)):
                 if cand.is_dir():
                     return str(cand)
-        return str(BASE_DIR / "Saves")
+        return str(ra_saves)
     return str(Path.home() / ".var" / "app" / "org.libretro.RetroArch" / "config" / "retroarch" / "saves")
 
 
@@ -99,7 +124,7 @@ def default_machine_paths(profile: str | None = None) -> dict[str, str]:
     """Return auto-detected executable and directory mappings for this OS/device profile."""
     prof = profile or detect_os_profile()
     if prof == "windows":
-        ra_dir = Path(r"C:\RetroArch-Win64")
+        ra_dir = _detect_windows_retroarch_dir()
         appdata = Path(os.environ.get("APPDATA", str(Path.home() / "AppData" / "Roaming")))
         return {
             "snes9x_nwa": str(BASE_DIR / "tools" / "snes9x-1.63-nwa-win32-x64" / "snes9x-x64.exe"),
@@ -188,12 +213,9 @@ def resolve_logical_path(key: str, fallback: str | Path | None = None, path_file
 def resolve_emulator_for_host(logical_emu_key: str) -> str:
     """Map a synced logical emulator key cleanly to the best executable key for this OS."""
     key = (logical_emu_key or "").strip()
-    if os.name == "nt":
-        if key in ("retroarch_bsnes_mercury", "retroarch_bsnes", "retroarch_snes9x", ""):
-            if resolve_logical_path("snes9x_nwa").is_file():
-                return "snes9x_nwa"
-        return key or "snes9x_nwa"
-    if key in ("snes9x_nwa", ""):
+    if not key:
+        return "retroarch_bsnes_mercury"
+    if os.name != "nt" and key == "snes9x_nwa":
         return "retroarch_bsnes_mercury"
     return key
 
