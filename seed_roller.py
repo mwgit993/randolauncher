@@ -1395,6 +1395,22 @@ def _roll_archipelago_sync(
 # Unified entry point
 # ---------------------------------------------------------------------------
 
+def _normalize_base_roms(base_roms: dict[str, str]) -> dict[str, str]:
+    """Auto-strip 512-byte SNES copier headers into a cached temp .sfc before patching."""
+    normalized: dict[str, str] = {}
+    for k, rp in base_roms.items():
+        if rp and os.path.isfile(rp) and Path(rp).suffix.lower() in (".sfc", ".smc"):
+            try:
+                from base_rom_vault import ensure_unheadered_snes_rom
+                clean_path, _ = ensure_unheadered_snes_rom(rp)
+                normalized[k] = str(clean_path)
+                continue
+            except Exception:
+                pass
+        normalized[k] = rp
+    return normalized
+
+
 def roll_game_seed(
     game_id: str,
     base_roms: dict[str, str],
@@ -1406,11 +1422,12 @@ def roll_game_seed(
     if spec is None:
         raise ValueError(f"Seed rolling is not supported for '{game_id}'.")
 
+    clean_roms = _normalize_base_roms(base_roms)
     dest_dir = output_dir or (APP_DIR / spec.title)
     if spec.backend == "alttpr":
         return asyncio.run(
             _roll_alttpr_async(
-                base_rom=base_roms.get("alttp_jp", ""),
+                base_rom=clean_roms.get("alttp_jp", ""),
                 settings_values=settings_values,
                 output_dir=dest_dir,
                 file_tag=file_tag,
@@ -1419,7 +1436,7 @@ def roll_game_seed(
     if spec.backend == "varia":
         return asyncio.run(
             _roll_varia_async(
-                base_rom=base_roms.get("sm_ju", ""),
+                base_rom=clean_roms.get("sm_ju", ""),
                 settings_values=settings_values,
                 output_dir=dest_dir,
             )
@@ -1427,8 +1444,58 @@ def roll_game_seed(
     if spec.backend == "archipelago":
         return _roll_archipelago_sync(
             spec=spec,
-            base_roms=base_roms,
+            base_roms=clean_roms,
             settings_values=settings_values,
             output_dir=dest_dir,
         )
     raise ValueError(f"Unknown roller backend: {spec.backend}")
+
+
+def _cli_main() -> None:
+    """Unified CLI entry point (replaces legacy roll_alttpr.py)."""
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Roll and patch an ALTTPR seed via seed_roller.")
+    parser.add_argument("--preset", default="keysanity-3gt-boots", help="Preset key from alttpr-presets.json")
+    parser.add_argument("--sprite", default=None, help="Override sprite name (default: Celes)")
+    parser.add_argument("--config", default=str(PRESETS_TRACKED_PATH), help="Path to alttpr-presets.json")
+    parser.add_argument("--list", action="store_true", help="List available ALTTPR presets as JSON")
+    args = parser.parse_args()
+
+    cfg = json.loads(Path(args.config).read_text(encoding="utf-8-sig"))
+    presets = cfg.get("presets", {})
+    if args.list:
+        print(json.dumps(presets, indent=2))
+        return
+    if args.preset not in presets:
+        raise ValueError(f"Unknown preset '{args.preset}'. Available: {', '.join(presets.keys())}")
+
+    preset = dict(presets[args.preset])
+    settings_vals = {
+        "mode": preset.get("mode", "open"),
+        "goal": preset.get("goal", "ganon"),
+        "dungeon_items": preset.get("dungeon_items", "standard"),
+        "tower_open": preset.get("tower_open", 7),
+        "ganon_open": preset.get("ganon_open", 7),
+        "weapons": preset.get("weapons", "randomized"),
+        "starting_boots": bool(preset.get("starting_boots", False)),
+        "sprite": args.sprite or cfg.get("default_sprite", "Celes"),
+        "quickswap": bool(cfg.get("default_quickswap", True)),
+        "msu1_resume": bool(cfg.get("default_msu1_resume", True)),
+    }
+    result = roll_game_seed(
+        game_id="alttp",
+        base_roms={"alttp_jp": str(cfg.get("base_rom", ""))},
+        settings_values=settings_vals,
+        output_dir=Path(cfg.get("output_dir") or (APP_DIR / "A Link to the Past")),
+        file_tag=str(preset.get("file_tag", args.preset)),
+    )
+    print(json.dumps(result))
+
+
+if __name__ == "__main__":
+    try:
+        _cli_main()
+    except Exception as exc:
+        print(json.dumps({"error": str(exc)}), file=sys.stderr)
+        sys.exit(1)

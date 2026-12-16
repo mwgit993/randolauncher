@@ -29,7 +29,7 @@ TIMER_PATH = SCRIPT_DIR / "snes-timer.py"
 AP_OVERLAY_PATH = SCRIPT_DIR / "ap-overlay.py"
 SPLIT_EDITOR_PATH = SCRIPT_DIR / "split_editor.py"
 SNAPPER_PATH = SCRIPT_DIR / "kwin_snap.py"
-ROLLER_PATH = SCRIPT_DIR / "roll_alttpr.py"
+ROLLER_PATH = SCRIPT_DIR / "seed_roller.py"
 
 if os.name == "nt":
     POPTRACKER_CFG = Path(os.environ.get("APPDATA", str(Path.home() / "AppData" / "Roaming"))) / "PopTracker" / "PopTracker.json"

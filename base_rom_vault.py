@@ -11,6 +11,7 @@ Provides:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -223,6 +224,241 @@ def _build_default_vault_slots() -> list[VaultSlot]:
 
     slots.sort(key=lambda s: (s.console != "SNES", s.label.lower()))
     return slots
+
+
+# Canonical No-Intro unheadered MD5 / SHA-1 hashes for common randomizer base ROMs
+KNOWN_ROM_HASHES: dict[str, dict[str, set[str]]] = {
+    "alttp_jp": {
+        "md5": {"03a63945398191337e896e5771f77173"},
+        "sha1": {"6d4f10a8b10e10dbe624cb23cf03b88bb8252973"},
+    },
+    "sm_ju": {
+        "md5": {"21f3e98df4780ee1c667b84e57d88675"},
+        "sha1": {"da957f0d63d14cb441d215462904c4fa8519c613"},
+    },
+    "smw_us": {
+        "md5": {"cdd3c8c37322978ca8669b34bc89c804"},
+        "sha1": {"6b47bb75d16514b6a476aa0c73a683a2a4c18765"},
+    },
+    "soul_blazer_us": {
+        "md5": {"83cf41d53a1b94a59c2f2d215d2d2c0b"},
+        "sha1": {"c803d3c01e6b6229723681808239784839481557"},
+    },
+    "dkc2_us": {
+        "md5": {"392822f46a52041f8665f54c469a4999", "f3b0c430e04f1e2e89d2213f683a44a5"},
+        "sha1": {"8f6c504556982b15c82e78b7e9045a9e91952874", "c28c0687d434338156369951b504457350452383"},
+    },
+    "dkc3_us": {
+        "md5": {"1208297254e2715471c68c94b2d53197"},
+        "sha1": {"572191292241485c372185305749194037448905"},
+    },
+    "ffmq_us": {
+        "md5": {"f7faeae5a847c098d677070920769ca2", "65987c1a54596f715d53184995679109"},
+        "sha1": {"553314c70360341a647a912a98817c424295c488"},
+    },
+    "ff6_us": {
+        "md5": {"e986575b98300f721ce27c180264d890", "f4149a900a06f3598229785c51b269a5"},
+        "sha1": {"4f37e4274ac3b2ea1bedb08aa149d8fc5bb676e7", "a54a683566a352087353988190531521a9785966"},
+    },
+    "kdl3_us": {
+        "md5": {"485b2c59881d18414d9f1b682c816434"},
+        "sha1": {"9150275948271900244869712854994025558636"},
+    },
+    "lufia2_us": {
+        "md5": {"6efc477d6202a14d124124739a83457c"},
+        "sha1": {"0217121749272985525092466527948169087851"},
+    },
+    "evermore_us": {
+        "md5": {"6e9c94511d04fac6e0a1e582c170be3a"},
+        "sha1": {"0247228949191688891820714084699591947120"},
+    },
+    "yi_us": {
+        "md5": {"0476999c18a391811340487872665893", "7006d80c122026c0c7b405a659283610"},
+        "sha1": {"8f13143451751351477293681866944744181931"},
+    },
+    "earthbound_us": {
+        "md5": {"a864b2e5c141d2dec1c4cbed75a42a85"},
+        "sha1": {"236034c788369221849302685420312143118824"},
+    },
+    "chrono_trigger_us": {
+        "md5": {"a2bc447961e52fd2227baed164f729dc"},
+        "sha1": {"0460287518915111035681611744019804731100"},
+    },
+    "sm64_us": {
+        "md5": {"20b854b239203baf6c961b850a4a51a2"},
+        "sha1": {"9bef1128717f958171a4afac3ed78ee2bb4e86ce"},
+    },
+    "pokemon_emerald_us": {
+        "md5": {"605b89b67018abcea91e693a4dd25be3"},
+        "sha1": {"f3ae088181bf583e55daf962a92bb46f4f1d07b7"},
+    },
+    "minish_cap_eu": {
+        "md5": {"2af78edbe244b5de44471368ae2b6f0b"},
+        "sha1": {"cff2004628733071525500557181948195186910"},
+    },
+    "metroid_zm_us": {
+        "md5": {"ebbce5a54cf3dfe0907754f259217284"},
+        "sha1": {"5de8536afe1f0078ee6fe1089f890e8c7aa0a6e8"},
+    },
+    "pokemon_crystal_us": {
+        "md5": {"9f2922b235a5eeb78d65594e82ef5dde", "301899b8087289a6436b0a241fbbb474"},
+        "sha1": {"f4cd194bdee0d04ca4eac29e09b8e4e9d818c133", "f2f52230b536214ef7c9924f483392993e226cfb"},
+    },
+    "ladx_us": {
+        "md5": {"07c211479386825042efb4ad31bb525f", "7351daa3c0a91d8f6fe2fbcca6182478"},
+        "sha1": {"d90ac17e9bf17b6c61624ad9f05447bdb5efc01a", "1c091225688d966928cc74336dbef2e07d12a47c"},
+    },
+}
+
+
+@dataclass
+class RomVerification:
+    status: str  # "verified" | "headered_verified" | "headered" | "mismatch" | "present" | "missing"
+    md5: str = ""
+    sha1: str = ""
+    has_snes_header: bool = False
+    badge_text: str = "○ Not Set"
+    badge_color: str = "#6E7B96"
+    tooltip: str = ""
+
+
+_VERIFY_CACHE: dict[tuple[str, str, int, int], RomVerification] = {}
+
+
+def has_snes_copier_header(path: Path, console: str = "SNES") -> bool:
+    """Return True if a SNES .sfc/.smc file carries a 512-byte SMC copier header."""
+    if console != "SNES" and path.suffix.lower() not in (".sfc", ".smc"):
+        return False
+    try:
+        sz = path.stat().st_size
+        return sz >= 512 and (sz % 1024) == 512
+    except OSError:
+        return False
+
+
+def verify_rom_file(slot_key: str, rom_path: str | Path, console: str = "SNES") -> RomVerification:
+    """Compute MD5/SHA-1 and detect SNES 512-byte copier headers (cached by path+mtime+size)."""
+    if not rom_path:
+        return RomVerification(status="missing", badge_text="○ Not Set", badge_color="#6E7B96")
+    p = Path(rom_path)
+    if not p.is_file():
+        return RomVerification(status="missing", badge_text="⚠ Missing", badge_color="#FBBF24", tooltip=f"File not found:\n{p}")
+
+    st = p.stat()
+    cache_key = (slot_key, str(p), st.st_size, int(st.st_mtime))
+    cached = _VERIFY_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+
+    headered = has_snes_copier_header(p, console)
+    h_md5 = hashlib.md5()
+    h_sha1 = hashlib.sha1()
+    with open(p, "rb") as fh:
+        if headered:
+            fh.seek(512)
+        while True:
+            chunk = fh.read(131072)
+            if not chunk:
+                break
+            h_md5.update(chunk)
+            h_sha1.update(chunk)
+    md5_hex = h_md5.hexdigest().lower()
+    sha1_hex = h_sha1.hexdigest().lower()
+
+    expected = KNOWN_ROM_HASHES.get(slot_key)
+    hash_info = f"MD5:  {md5_hex}\nSHA1: {sha1_hex}"
+    if expected:
+        matched = (md5_hex in expected.get("md5", set())) or (sha1_hex in expected.get("sha1", set()))
+        if matched and not headered:
+            res = RomVerification(
+                status="verified",
+                md5=md5_hex,
+                sha1=sha1_hex,
+                has_snes_header=False,
+                badge_text="✓ Verified",
+                badge_color="#4ADE80",
+                tooltip=f"Hash verified (unheadered)\n{hash_info}",
+            )
+        elif matched and headered:
+            res = RomVerification(
+                status="headered_verified",
+                md5=md5_hex,
+                sha1=sha1_hex,
+                has_snes_header=True,
+                badge_text="⚠ Headered",
+                badge_color="#FBBF24",
+                tooltip=f"512-byte SNES copier header detected (unheadered hash matches!).\nAuto-stripped before patching, or click Strip 512B to save a clean .sfc.\n{hash_info}",
+            )
+        else:
+            res = RomVerification(
+                status="mismatch",
+                md5=md5_hex,
+                sha1=sha1_hex,
+                has_snes_header=headered,
+                badge_text="⚠ Hash Diff",
+                badge_color="#FB923C",
+                tooltip=f"Hash does not match expected canonical ROM for '{slot_key}'.\nCheck region/revision if patching fails.\n{hash_info}",
+            )
+    else:
+        if headered:
+            res = RomVerification(
+                status="headered",
+                md5=md5_hex,
+                sha1=sha1_hex,
+                has_snes_header=True,
+                badge_text="⚠ Headered",
+                badge_color="#FBBF24",
+                tooltip=f"512-byte SNES copier header detected.\nAuto-stripped before patching, or click Strip 512B.\n{hash_info}",
+            )
+        else:
+            res = RomVerification(
+                status="present",
+                md5=md5_hex,
+                sha1=sha1_hex,
+                has_snes_header=False,
+                badge_text="✓ Ready",
+                badge_color="#4ADE80",
+                tooltip=f"Unheadered ROM ready\n{hash_info}",
+            )
+
+    _VERIFY_CACHE[cache_key] = res
+    return res
+
+
+def ensure_unheadered_snes_rom(rom_path: str | Path) -> tuple[Path, bool]:
+    """Return an unheadered SNES ROM path. If input has a 512B copier header, strip it into a cached temp .sfc."""
+    p = Path(rom_path)
+    if not p.is_file() or not has_snes_copier_header(p, "SNES"):
+        return p, False
+    cache_dir = Path(tempfile.gettempdir()) / "rando_unheadered_roms"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    h = hashlib.sha1()
+    with open(p, "rb") as fh:
+        fh.seek(512)
+        while True:
+            chunk = fh.read(131072)
+            if not chunk:
+                break
+            h.update(chunk)
+    clean_path = cache_dir / f"{p.stem}.{h.hexdigest()[:10]}.sfc"
+    if not clean_path.is_file() or clean_path.stat().st_size != (p.stat().st_size - 512):
+        with open(p, "rb") as src, open(clean_path, "wb") as dst:
+            src.seek(512)
+            shutil.copyfileobj(src, dst, length=131072)
+    return clean_path, True
+
+
+def strip_snes_header_to_sfc(rom_path: Path) -> Path:
+    """Create a clean unheadered .sfc next to a headered .smc/.sfc ROM and return its path."""
+    if not has_snes_copier_header(rom_path, "SNES"):
+        return rom_path
+    dest = rom_path.with_name(f"{rom_path.stem} (unheadered).sfc")
+    if rom_path.suffix.lower() == ".smc" and not rom_path.with_suffix(".sfc").exists():
+        dest = rom_path.with_suffix(".sfc")
+    with open(rom_path, "rb") as src, open(dest, "wb") as dst:
+        src.seek(512)
+        shutil.copyfileobj(src, dst, length=131072)
+    return dest
 
 
 # Strict regex patterns per vault slot so Scan ROM Folder never false-matches sequels or unrelated games
@@ -956,16 +1192,12 @@ class BaseRomVaultDialog(QDialog):
         for row, slot in enumerate(filtered):
             rp = str(base_roms.get(slot.key, "")).strip()
             exists = bool(rp and os.path.isfile(rp))
+            ver = verify_rom_file(slot.key, rp, slot.console) if rp else RomVerification(status="missing")
 
-            if exists:
-                st_item = QTableWidgetItem("✓ Ready")
-                st_item.setForeground(QColor("#4ADE80"))
-            elif rp:
-                st_item = QTableWidgetItem("⚠ Missing")
-                st_item.setForeground(QColor("#FBBF24"))
-            else:
-                st_item = QTableWidgetItem("○ Not Set")
-                st_item.setForeground(QColor("#6E7B96"))
+            st_item = QTableWidgetItem(ver.badge_text)
+            st_item.setForeground(QColor(ver.badge_color))
+            if ver.tooltip:
+                st_item.setToolTip(ver.tooltip)
             st_item.setFlags(Qt.ItemFlag.ItemIsEnabled)
             self.table.setItem(row, 0, st_item)
 
@@ -977,7 +1209,7 @@ class BaseRomVaultDialog(QDialog):
 
             f_text = Path(rp).name if rp else (slot.hint or "—")
             f_item = QTableWidgetItem(f_text)
-            f_item.setToolTip(rp or f"Click Set... to link your {slot.label} base ROM")
+            f_item.setToolTip(ver.tooltip or rp or f"Click Set... to link your {slot.label} base ROM")
             f_item.setForeground(QColor("#EAECEF") if exists else QColor("#6E7B96"))
             f_item.setFlags(Qt.ItemFlag.ItemIsEnabled)
             self.table.setItem(row, 2, f_item)
@@ -986,6 +1218,12 @@ class BaseRomVaultDialog(QDialog):
             act_l = QHBoxLayout(act_w)
             act_l.setContentsMargins(4, 2, 4, 2)
             act_l.setSpacing(6)
+            if ver.has_snes_header and exists:
+                btn_strip = QPushButton("Strip 512B")
+                btn_strip.setToolTip("Create a clean unheadered .sfc copy and link it in the Vault")
+                btn_strip.setStyleSheet("padding: 3px 8px; font-size: 11px; color: #FBBF24;")
+                btn_strip.clicked.connect(lambda _=False, s=slot, p=rp: self._strip_header(s, p))
+                act_l.addWidget(btn_strip)
             btn_set = QPushButton("Change..." if exists else "Set...")
             btn_set.setStyleSheet("padding: 3px 10px; font-size: 11.5px;")
             btn_set.clicked.connect(lambda _=False, s=slot: self._set_slot(s))
@@ -997,6 +1235,19 @@ class BaseRomVaultDialog(QDialog):
                 act_l.addWidget(btn_clr)
             self.table.setCellWidget(row, 3, act_w)
             self.table.setRowHeight(row, 38)
+
+    def _strip_header(self, slot: VaultSlot, rom_path: str) -> None:
+        try:
+            clean = strip_snes_header_to_sfc(Path(rom_path))
+            save_vault_rom(slot.key, str(clean))
+            self._rebuild_table()
+            QMessageBox.information(
+                self,
+                "Header Stripped",
+                f"Created clean unheadered SNES ROM:\n{clean.name}\n\nLinked automatically in your Base ROM Vault.",
+            )
+        except Exception as exc:
+            QMessageBox.warning(self, "Strip Header Failed", str(exc))
 
     def _set_slot(self, slot: VaultSlot) -> None:
         cur = str(self.prefs.get("base_roms", {}).get(slot.key, "")).strip()
