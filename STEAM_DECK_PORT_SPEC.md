@@ -1,7 +1,7 @@
 # SNES Randomizer Launcher — Steam Deck (SteamOS) Port Spec
 
 > **How to use this file on your Steam Deck:**
-> Clone this repo (`git clone https://github.com/mwgit993/snes-randomizer-launcher.git`), open it in Antigravity on your Steam Deck (Desktop Mode), and say:
+> Clone this repo (`git clone https://github.com/mwgit993/randolauncher.git`), open it in Antigravity on your Steam Deck (Desktop Mode), and say:
 > *"Read `STEAM_DECK_PORT_SPEC.md` and build this SNES Randomizer Launcher for my Steam Deck."*
 
 ---

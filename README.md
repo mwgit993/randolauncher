@@ -10,17 +10,17 @@ Click the copy icon in the top-right corner of any box below and paste it into a
 
 ### Home Bazzite PC
 ```text
-Clone my private repo https://github.com/mwgit993/snes-randomizer-launcher.git into ~/Games/SNES Randomizers, read BAZZITE_PORT_SPEC.md and the reference Windows scripts in the repo, and build the full SNES Randomizer Launcher setup for my Bazzite PC (native Qt launcher UI with the custom SNES icon & .desktop entry, PopTracker pack auto-discovery, RetroArch or Snes9x-nwa + Linux SNI auto-tracking, KWin side-by-side window snapping for my monitor, and the transparent 00:00 floating timer with the retro SNES Close All button).
+Clone my private repo https://github.com/mwgit993/randolauncher.git into ~/Games/SNES Randomizers, read BAZZITE_PORT_SPEC.md and the reference Windows scripts in the repo, and build the full SNES Randomizer Launcher setup for my Bazzite PC (native Qt launcher UI with the custom SNES icon & .desktop entry, PopTracker pack auto-discovery, RetroArch or Snes9x-nwa + Linux SNI auto-tracking, KWin side-by-side window snapping for my monitor, and the transparent 00:00 floating timer with the retro SNES Close All button).
 ```
 
 ### Home Windows PC
 ```text
-Clone my private repo https://github.com/mwgit993/snes-randomizer-launcher.git into my Documents\SNES Randomizers folder, read WINDOWS_SETUP_SPEC.md, and set up the SNES Randomizer Launcher on this PC—detect my monitor size and existing emulator/PopTracker/SNI paths (installing any missing pieces like Snes9x-nwa, PopTracker, SNI, or the native ALTTPR pack), update the launcher & timer scripts for this machine, and compile SNES Randomizer Launcher.exe with the custom snes-rando.ico icon.
+Clone my private repo https://github.com/mwgit993/randolauncher.git into my Documents\SNES Randomizers folder, read WINDOWS_SETUP_SPEC.md, and set up the SNES Randomizer Launcher on this PC—detect my monitor size and existing emulator/PopTracker/SNI paths (installing any missing pieces like Snes9x-nwa, PopTracker, SNI, or the native ALTTPR pack), update the launcher & timer scripts for this machine, and compile SNES Randomizer Launcher.exe with the custom snes-rando.ico icon.
 ```
 
 ### Home Steam Deck
 ```text
-Clone my private repo https://github.com/mwgit993/snes-randomizer-launcher.git into ~/Games/SNES Randomizers, read STEAM_DECK_PORT_SPEC.md and the reference scripts, and build the SNES Randomizer Launcher for my Steam Deck (supporting both docked external monitor side-by-side and handheld 1280x800 layouts, RetroArch/EmuDeck + Linux SNI auto-tracking, PopTracker AppImage pack auto-discovery, KWin snapping, a .desktop launcher with the custom SNES icon, and the transparent 00:00 floating timer with tap-to-start/pause and the retro SNES Close All button).
+Clone my private repo https://github.com/mwgit993/randolauncher.git into ~/Games/SNES Randomizers, read STEAM_DECK_PORT_SPEC.md and the reference scripts, and build the SNES Randomizer Launcher for my Steam Deck (supporting both docked external monitor side-by-side and handheld 1280x800 layouts, RetroArch/EmuDeck + Linux SNI auto-tracking, PopTracker AppImage pack auto-discovery, KWin snapping, a .desktop launcher with the custom SNES icon, and the transparent 00:00 floating timer with tap-to-start/pause and the retro SNES Close All button).
 ```
 
 ---

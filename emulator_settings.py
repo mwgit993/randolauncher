@@ -28,7 +28,7 @@ from PySide6.QtWidgets import (
 APP_DIR = Path(__file__).resolve().parent
 BASE_DIR = (
     APP_DIR.parent
-    if APP_DIR.name == "snes-randomizer-launcher" and (APP_DIR.parent / "A Link to the Past").is_dir()
+    if APP_DIR.name in ("snes-randomizer-launcher", "randolauncher") and (APP_DIR.parent / "A Link to the Past").is_dir()
     else APP_DIR
 )
 MACHINE_PATHS_FILE = BASE_DIR / "machine_paths.json"

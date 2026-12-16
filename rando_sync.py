@@ -29,7 +29,7 @@ from pathlib import Path
 APP_DIR = Path(__file__).resolve().parent
 BASE_DIR = (
     APP_DIR.parent
-    if APP_DIR.name == "snes-randomizer-launcher" and (APP_DIR.parent / "A Link to the Past").is_dir()
+    if APP_DIR.name in ("snes-randomizer-launcher", "randolauncher") and (APP_DIR.parent / "A Link to the Past").is_dir()
     else APP_DIR
 )
 MANIFEST_PATH = BASE_DIR / ".sync-manifest.json"

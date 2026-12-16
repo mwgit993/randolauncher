@@ -21,7 +21,7 @@ PIN_PLUGIN_NAME = "snes_rando_timer_pin"
 _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 _BASE_DIR = (
     os.path.dirname(_SCRIPT_DIR)
-    if os.path.basename(_SCRIPT_DIR) == "snes-randomizer-launcher"
+    if os.path.basename(_SCRIPT_DIR) in ("snes-randomizer-launcher", "randolauncher")
     and os.path.isdir(os.path.join(os.path.dirname(_SCRIPT_DIR), "A Link to the Past"))
     else _SCRIPT_DIR
 )

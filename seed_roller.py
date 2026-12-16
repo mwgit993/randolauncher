@@ -31,7 +31,7 @@ from typing import Any
 SCRIPT_DIR = Path(__file__).resolve().parent
 APP_DIR = (
     SCRIPT_DIR.parent
-    if SCRIPT_DIR.name == "snes-randomizer-launcher" and (SCRIPT_DIR.parent / "A Link to the Past").is_dir()
+    if SCRIPT_DIR.name in ("snes-randomizer-launcher", "randolauncher") and (SCRIPT_DIR.parent / "A Link to the Past").is_dir()
     else SCRIPT_DIR
 )
 ROLLER_PREFS_PATH = APP_DIR / "roller-prefs.json"

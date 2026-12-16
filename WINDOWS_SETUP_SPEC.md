@@ -1,7 +1,7 @@
 # SNES Randomizer Launcher — Home Windows PC Setup Spec
 
 > **How to use this file on your home Windows PC:**
-> Clone this repo (`git clone https://github.com/mwgit993/snes-randomizer-launcher.git`), open it in Antigravity, and say:
+> Clone this repo (`git clone https://github.com/mwgit993/randolauncher.git`), open it in Antigravity, and say:
 > *"Read `WINDOWS_SETUP_SPEC.md` and set up this SNES Randomizer Launcher on my home Windows PC."*
 
 ---
