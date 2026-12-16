@@ -660,8 +660,23 @@ def check_tools_status() -> list[ToolStatus]:
     ra_detail = "Not installed"
     if os.name == "nt":
         try:
-            from emulator_settings import resolve_logical_path
+            from emulator_settings import (
+                _detect_windows_retroarch_dir,
+                load_machine_paths,
+                resolve_logical_path,
+                save_machine_paths,
+            )
             ra_exe = resolve_logical_path("retroarch")
+            if not ra_exe.is_file():
+                detected_dir = _detect_windows_retroarch_dir()
+                cand = detected_dir / "retroarch.exe"
+                if cand.is_file():
+                    ra_exe = cand
+                    mp = load_machine_paths(create_if_missing=True)
+                    mp["paths"]["retroarch"] = str(cand)
+                    mp["paths"]["retroarch_cores"] = str(detected_dir / "cores")
+                    mp["paths"]["retroarch_shaders"] = str(detected_dir / "shaders" / "shaders_slang")
+                    save_machine_paths(mp)
         except Exception:
             ra_exe = Path(r"C:\RetroArch-Win64\retroarch.exe")
         if ra_exe.is_file():
@@ -840,26 +855,38 @@ def install_tool_sync(key: str, on_progress=None) -> str:
             return f"Downloaded Windows installer to {dest} and launched it — finish setup, then click Re-Check."
 
         if key == "retroarch":
-            snes_dir = APP_DIR / "tools" / "snes9x-1.63-nwa-win32-x64"
-            tmp = _download_github_release_asset(
-                "Skarsnik/snes9x-emunwa",
-                lambda n: "win32-x64" in n.lower() and (n.lower().endswith(".7z") or n.lower().endswith(".zip")),
-                snes_dir / "snes9x.7z",
-                on_progress=on_progress,
+            dl_dir = Path.home() / "Downloads"
+            dl_dir.mkdir(parents=True, exist_ok=True)
+            req = urllib.request.Request(
+                "https://api.github.com/repos/libretro/RetroArch/releases/latest",
+                headers={"User-Agent": "Rando-Launcher"},
             )
-            snes_dir.mkdir(parents=True, exist_ok=True)
-            if tmp.suffix.lower() == ".zip":
-                with zipfile.ZipFile(tmp, "r") as zf:
-                    zf.extractall(snes_dir)
-            else:
-                subprocess.run(["tar", "-xf", str(tmp), "-C", str(snes_dir)], check=True)
-            tmp.unlink(missing_ok=True)
-            children = [p for p in snes_dir.iterdir() if p.is_dir() and (p / "snes9x-x64.exe").is_file()]
-            if children:
-                for item in children[0].iterdir():
-                    shutil.move(str(item), str(snes_dir / item.name))
-                children[0].rmdir()
-            return f"Installed Snes9x-nwa to {SNES9X_BIN}"
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                rel = json.loads(resp.read().decode("utf-8"))
+            ver = str(rel.get("tag_name", "")).lstrip("v")
+            if not ver:
+                raise RuntimeError("Could not determine latest RetroArch version.")
+            installer_url = f"https://buildbot.libretro.com/stable/{ver}/windows/x86_64/RetroArch-Win64-setup.exe"
+            dest = dl_dir / f"RetroArch-{ver}-Win64-setup.exe"
+            tmp_dl = dl_dir / f".dl_RetroArch-{ver}-Win64-setup.exe"
+            req2 = urllib.request.Request(installer_url, headers={"User-Agent": "Rando-Launcher"})
+            with urllib.request.urlopen(req2, timeout=300) as resp:
+                total = int(resp.headers.get("Content-Length") or 0)
+                done = 0
+                with open(tmp_dl, "wb") as fh:
+                    while True:
+                        chunk = resp.read(65536)
+                        if not chunk:
+                            break
+                        fh.write(chunk)
+                        done += len(chunk)
+                        if on_progress and total > 0:
+                            on_progress(int(done * 100 / total))
+            if dest.exists():
+                dest.unlink()
+            shutil.move(str(tmp_dl), str(dest))
+            os.startfile(str(dest))
+            return f"Downloaded RetroArch {ver} installer to {dest} and launched it — finish setup, then click Re-Check."
 
         raise ValueError(f"Unknown tool key: {key}")
 
