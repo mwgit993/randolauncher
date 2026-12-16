@@ -8,6 +8,7 @@ Entry point for the main launcher window. Core backend logic lives in `core/`
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import re
@@ -24,6 +25,7 @@ from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
     QComboBox,
+    QDialog,
     QFormLayout,
     QFrame,
     QHBoxLayout,
@@ -41,6 +43,7 @@ from core.backend import (
     apply_msu_pack,
     best_pack_for_game,
     cleanup_msu_links,
+    cleanup_stale_processes,
     close_all_apps,
     discover_poptracker_packs,
     ensure_deck_presets,
@@ -48,6 +51,7 @@ from core.backend import (
     infer_game_from_rom,
     list_msu_packs,
     load_json_file,
+    preflight_check_launch,
     save_json_file,
     scan_roms,
     strip_jsonc,
@@ -83,7 +87,12 @@ from core.paths import (
     _win_pythonw,
     open_path_native,
 )
-from emulator_settings import TabbedSettingsDialog, write_retroarch_rando_cfg
+from emulator_settings import (
+    TabbedSettingsDialog,
+    resolve_emulator_for_host,
+    resolve_logical_path,
+    write_retroarch_rando_cfg,
+)
 from game_catalog import (
     GameCatalogDialog,
     SNES_CATALOG,
@@ -93,7 +102,15 @@ from game_catalog import (
     rom_exts_for_game,
 )
 from kwin_snap import compute_geometries, detect_screen_size
-from rando_sync import DEFAULT_SYNC_DIR, get_syncthing_status, run_sync
+from rando_sync import (
+    DEFAULT_SYNC_DIR,
+    detect_save_conflict,
+    get_last_active_session,
+    get_syncthing_status,
+    resolve_save_conflict,
+    run_sync,
+    save_active_session_bundle,
+)
 from seed_roller import can_roll_game, get_roller_spec
 from ui.dialogs import (
     ArchipelagoDialog,
@@ -112,12 +129,13 @@ from ui.theme import (
 )
 
 class SNESRandomizerLauncher(QWidget):
-    def __init__(self) -> None:
+    def __init__(self, initial_rom: str | None = None) -> None:
         super().__init__()
         self.prefs = load_json_file(PREFS_PATH, {})
         self.packs = discover_poptracker_packs()
         self.filtered_packs: list[dict] = []
         self.roms: list[Path] = []
+        self.last_session: dict | None = None
         self.screen_w, self.screen_h = detect_screen_size()
 
         saved_game = self.prefs.get("selected_game") or self.prefs.get("game_filter") or "A Link to the Past"
@@ -128,8 +146,8 @@ class SNESRandomizerLauncher(QWidget):
         self.setWindowTitle("Rando Launcher")
         if ICON_PATH.is_file():
             self.setWindowIcon(QIcon(str(ICON_PATH)))
-        self.setMinimumSize(720, 385)
-        self.resize(760, 405)
+        self.setMinimumSize(720, 420)
+        self.resize(760, 455)
 
         self._build_ui()
         self._restore_prefs()
@@ -139,7 +157,8 @@ class SNESRandomizerLauncher(QWidget):
             except Exception:
                 pass
         self._update_selected_game_ui()
-        self._refresh_roms()
+        self._refresh_roms(select_path=initial_rom)
+        self._refresh_resume_banner()
 
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
@@ -173,6 +192,41 @@ class SNESRandomizerLauncher(QWidget):
         hdr.addWidget(btn_ap)
         hdr.addWidget(btn_hist)
         root.addLayout(hdr)
+
+        # Compact "Resume Last Run" Quick-Launch Card (hidden when no previous active seed exists)
+        self.resume_card = QFrame()
+        self.resume_card.setFixedHeight(60)
+        self.resume_card.setStyleSheet(
+            "QFrame { background-color: #141A2A; border: 1px solid #3B356B; border-radius: 10px; }"
+        )
+        rc_lay = QHBoxLayout(self.resume_card)
+        rc_lay.setContentsMargins(10, 7, 10, 7)
+        rc_lay.setSpacing(10)
+
+        self.resume_art_lbl = QLabel()
+        self.resume_art_lbl.setFixedSize(40, 40)
+        self.resume_art_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.resume_art_lbl.setStyleSheet("border: none; background: #0B0E16; border-radius: 6px;")
+        rc_lay.addWidget(self.resume_art_lbl)
+
+        rc_text = QVBoxLayout()
+        rc_text.setSpacing(1)
+        self.resume_title_lbl = QLabel("Resume Last Run")
+        self.resume_title_lbl.setStyleSheet("color: #C4BBFF; font-size: 11.5px; font-weight: 700; border: none;")
+        self.resume_sub_lbl = QLabel("")
+        self.resume_sub_lbl.setStyleSheet("color: #E2E8F0; font-size: 12.5px; font-weight: 600; border: none;")
+        rc_text.addWidget(self.resume_title_lbl)
+        rc_text.addWidget(self.resume_sub_lbl)
+        rc_lay.addLayout(rc_text, 1)
+
+        btn_resume = QPushButton("Resume ▶")
+        btn_resume.setObjectName("Primary")
+        btn_resume.setFixedHeight(34)
+        btn_resume.setToolTip("One-click resume your most recent active seed (same as --resume-last)")
+        btn_resume.clicked.connect(self._on_resume_last)
+        rc_lay.addWidget(btn_resume)
+        self.resume_card.hide()
+        root.addWidget(self.resume_card)
 
         # Main Card (clean, compact, zero wasted vertical space)
         card = QFrame()
@@ -523,6 +577,7 @@ class SNESRandomizerLauncher(QWidget):
             self.packs = discover_poptracker_packs()
             self._rebuild_pack_combo()
             self._refresh_roms()
+            self._refresh_resume_banner()
 
     def _open_base_rom_vault(self) -> None:
         BaseRomVaultDialog(parent=self).exec()
@@ -544,6 +599,115 @@ class SNESRandomizerLauncher(QWidget):
                 msu_choice=room.get("msu", "None"),
                 ap_room=room,
             )
+
+    def _refresh_resume_banner(self) -> None:
+        sync_dir = self.prefs.get("sync_dir") or DEFAULT_SYNC_DIR
+        session = get_last_active_session(sync_dir=sync_dir)
+        if not session or not session.get("resolved_rom") or not Path(session["resolved_rom"]).is_file():
+            self.last_session = None
+            self.resume_card.hide()
+            return
+        self.last_session = session
+        game = str(session.get("game") or "SNES Randomizer")
+        rom_name = str(session.get("rom_filename") or Path(session["resolved_rom"]).name)
+        is_ap = bool(session.get("ap_room"))
+        updated = str(session.get("updated") or "")
+        tag = "  ·  Archipelago" if is_ap else ""
+        ts_txt = f"  ·  {updated}" if updated else ""
+        self.resume_title_lbl.setText(f"RESUME LAST RUN{tag}{ts_txt}")
+        short_rom = rom_name if len(rom_name) <= 46 else f"{rom_name[:43]}..."
+        self.resume_sub_lbl.setText(f"{game}  —  {short_rom}")
+
+        entry = self._find_catalog_entry(game)
+        pix = None
+        if entry:
+            cached = boxart_cache_path(entry)
+            if cached.is_file():
+                from PySide6.QtGui import QPixmap
+                raw = QPixmap(str(cached))
+                if not raw.isNull():
+                    pix = raw.scaled(36, 36, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            if pix is None:
+                pix = make_fallback_boxart(entry, 36, 36)
+        if pix is None and ICON_PATH.is_file():
+            pix = QIcon(str(ICON_PATH)).pixmap(32, 32)
+        if pix is not None:
+            self.resume_art_lbl.setPixmap(pix)
+        self.resume_card.show()
+
+    def _match_pack_from_session(self, session: dict) -> dict | None:
+        uid = str(session.get("pack_uid") or "")
+        variant = str(session.get("pack_variant") or "")
+        label = str(session.get("pack_label") or "")
+        if uid:
+            for p in self.packs:
+                if p.get("uid") == uid and p.get("variant", "") == variant:
+                    return p
+            for p in self.packs:
+                if p.get("uid") == uid:
+                    return p
+        if label:
+            for p in self.packs:
+                if p.get("label") == label:
+                    return p
+        game = str(session.get("game") or self.selected_game)
+        filtered = filter_packs_for_game(game, self.packs)
+        pi = best_pack_for_game(game, filtered, self.prefs)
+        if 0 <= pi < len(filtered):
+            return filtered[pi]
+        return None
+
+    def _on_resume_last(self, headless: bool = False) -> bool:
+        sync_dir = self.prefs.get("sync_dir") or DEFAULT_SYNC_DIR
+        session = self.last_session or get_last_active_session(sync_dir=sync_dir)
+        if not session or not session.get("resolved_rom") or not Path(session["resolved_rom"]).is_file():
+            if not headless:
+                QMessageBox.information(
+                    self,
+                    "No Previous Session",
+                    "No previous active seed was found to resume. Launch a seed once and it will appear here.",
+                )
+            return False
+        rom_path = Path(session["resolved_rom"])
+        game = str(session.get("game") or infer_game_from_rom(rom_path))
+        if game and game != "All SNES Games":
+            self.selected_game = game
+        pack = self._match_pack_from_session(session)
+        msu_choice = str(session.get("msu_choice") or "None")
+        ap_room = session.get("ap_room") if isinstance(session.get("ap_room"), dict) else None
+        return self._launch_stack(
+            rom_path=rom_path,
+            pack=pack,
+            msu_choice=msu_choice,
+            ap_room=ap_room,
+            override_emu=str(session.get("emulator_key") or ""),
+            headless=headless,
+        )
+
+    def _prompt_save_conflict(self, conflict: dict) -> str | None:
+        """Ask the user whether to keep local or pull cloud SRAM when both diverged."""
+        l_ts = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(conflict["local_mtime"]))
+        r_ts = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(conflict["remote_mtime"]))
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle("Save File Conflict Detected")
+        box.setText(
+            f"Both your local save and cloud save for <b>{conflict['save_name']}</b> changed since the last sync.\n\n"
+            f"• <b>Local Save:</b>  {l_ts}  ({conflict['local_size']:,} bytes)\n"
+            f"• <b>Cloud Save:</b>  {r_ts}  ({conflict['remote_size']:,} bytes)\n\n"
+            "Choose which save to keep (a backup of the replaced file will be saved in .backups/):"
+        )
+        btn_local = box.addButton("Keep Local Save", QMessageBox.ButtonRole.AcceptRole)
+        btn_cloud = box.addButton("Pull Cloud Save", QMessageBox.ButtonRole.ActionRole)
+        btn_cancel = box.addButton("Cancel Launch", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(btn_cloud if conflict["remote_mtime"] > conflict["local_mtime"] else btn_local)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked == btn_local:
+            return "local"
+        if clicked == btn_cloud:
+            return "cloud"
+        return None
 
     def _on_close_all(self) -> None:
         close_all_apps()
@@ -568,18 +732,77 @@ class SNESRandomizerLauncher(QWidget):
         pack: dict | None,
         msu_choice: str = "None",
         ap_room: dict | None = None,
-    ) -> None:
+        override_emu: str = "",
+        headless: bool = False,
+    ) -> bool:
         self._save_prefs()
         # Reload prefs in case Edit Split updated layout/emu_split_ratio while launcher was open
         self.prefs = load_json_file(PREFS_PATH, self.prefs)
         default_emu = "snes9x_nwa" if os.name == "nt" else "retroarch_bsnes_mercury"
-        emu_key = self.prefs.get("emulator", default_emu)
-        if os.name == "nt" and emu_key == "retroarch_bsnes_mercury" and SNES9X_BIN.is_file():
-            emu_key = "snes9x_nwa"
+        raw_emu = override_emu or self.prefs.get("emulator", default_emu)
+        emu_key = resolve_emulator_for_host(raw_emu)
         layout_key = self.prefs.get("layout", "auto")
         cover_taskbar = bool(self.prefs.get("borderless", True))
         use_sni = bool(self.prefs.get("enable_sni", True))
         use_timer = bool(self.prefs.get("launch_timer", True))
+        sync_dir = self.prefs.get("sync_dir") or DEFAULT_SYNC_DIR
+        auto_sync = bool(self.prefs.get("auto_sync", True))
+
+        # 0a. Pre-flight health checks (confirm ROM, emulator, and optional tools/packs exist)
+        pf_errors, pf_warnings = preflight_check_launch(
+            rom_path=rom_path,
+            emu_key=emu_key,
+            pack=pack,
+            use_sni=use_sni,
+            ap_room=ap_room,
+        )
+        if pf_errors:
+            QMessageBox.warning(self, "Pre-Flight Check Failed", "\n\n".join(pf_errors))
+            return False
+        if pf_warnings and not headless:
+            res = QMessageBox.question(
+                self,
+                "Pre-Flight Warning",
+                "Some optional components were not found:\n\n• "
+                + "\n• ".join(pf_warnings)
+                + "\n\nContinue launching anyway?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.Yes,
+            )
+            if res != QMessageBox.StandardButton.Yes:
+                return False
+
+        # 0b. Auto-Pull on Launch + Save-Conflict Guardrail
+        if auto_sync and rom_path and rom_path.is_file():
+            try:
+                conflict = detect_save_conflict(rom_path, sync_dir=sync_dir)
+                if conflict is not None:
+                    choice = self._prompt_save_conflict(conflict)
+                    if choice is None:
+                        return False
+                    resolve_save_conflict(conflict, choice, sync_dir=sync_dir)
+                run_sync(sync_dir)
+            except Exception:
+                pass
+
+        # 0c. Clean up any leftover zombie SNI / Archipelago / timer / overlay / snapper processes
+        cleanup_stale_processes()
+
+        # 0d. Save Active Session Bundle (using portable logical keys for cross-device resume)
+        if rom_path and rom_path.is_file():
+            try:
+                sess_game = self.selected_game or infer_game_from_rom(rom_path)
+                save_active_session_bundle(
+                    rom_path=rom_path,
+                    game=sess_game,
+                    emulator_key=emu_key,
+                    pack=pack,
+                    msu_choice=msu_choice,
+                    ap_room=ap_room,
+                    sync_dir=sync_dir,
+                )
+            except Exception:
+                pass
 
         # 1. Apply MSU-1 symlinks/hardlinks if requested
         if rom_path and rom_path.is_file():
@@ -596,25 +819,28 @@ class SNESRandomizerLauncher(QWidget):
         if os.name == "nt" and emu_key == "snes9x_nwa":
             if not SNES9X_BIN.is_file():
                 QMessageBox.warning(self, "Snes9x-nwa Not Found", f"Snes9x-nwa not found at:\n{SNES9X_BIN}")
-                return
+                return False
             emu_cmd = [str(SNES9X_BIN)]
             if rom_path and rom_path.is_file():
                 emu_cmd.append(str(rom_path))
             subprocess.Popen(emu_cmd, cwd=str(SNES9X_BIN.parent))
         elif emu_key.startswith("retroarch"):
             write_retroarch_rando_cfg(RA_APPEND_CFG, self.prefs)
+            core_ext = ".dll" if os.name == "nt" else ".so"
             core_map = {
-                "retroarch_bsnes_mercury": "bsnes_mercury_balanced_libretro.so",
-                "retroarch_bsnes": "bsnes_libretro.so",
-                "retroarch_snes9x": "snes9x_libretro.so",
+                "retroarch_bsnes_mercury": f"bsnes_mercury_balanced_libretro{core_ext}",
+                "retroarch_bsnes": f"bsnes_libretro{core_ext}",
+                "retroarch_snes9x": f"snes9x_libretro{core_ext}",
             }
             entry = self._find_catalog_entry(self.selected_game)
             if entry and entry.console != "SNES":
                 core_name = default_core_for_game(entry)
+                if os.name == "nt" and core_name.endswith(".so"):
+                    core_name = core_name[:-3] + ".dll"
             else:
-                core_name = core_map.get(emu_key, "bsnes_mercury_balanced_libretro.so")
+                core_name = core_map.get(emu_key, f"bsnes_mercury_balanced_libretro{core_ext}")
             core_path = RA_CORES_DIR / core_name
-            if not core_path.is_file():
+            if os.name != "nt" and not core_path.is_file():
                 # Auto-download missing RetroArch core from Libretro buildbot
                 try:
                     import urllib.request
@@ -631,22 +857,32 @@ class SNESRandomizerLauncher(QWidget):
                         os.chmod(core_path, 0o755)
                 except Exception:
                     pass
-            ra_cmd = ["flatpak", "run"]
-            if self.prefs.get("bg_gamepad_input", True):
-                ra_cmd.append("--env=SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS=1")
-            ra_cmd.append("org.libretro.RetroArch")
+            if os.name == "nt":
+                ra_exe = resolve_logical_path("retroarch")
+                ra_cmd = [str(ra_exe)]
+            else:
+                ra_cmd = ["flatpak", "run"]
+                if self.prefs.get("bg_gamepad_input", True):
+                    ra_cmd.append("--env=SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS=1")
+                ra_cmd.append("org.libretro.RetroArch")
             if RA_APPEND_CFG.is_file() and layout_key != "handheld_fullscreen":
                 ra_cmd.extend(["--appendconfig", str(RA_APPEND_CFG)])
             if core_path.is_file():
                 ra_cmd.extend(["-L", str(core_path)])
             if rom_path and rom_path.is_file():
                 ra_cmd.append(str(rom_path))
-            subprocess.Popen(ra_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            if os.name == "nt":
+                subprocess.Popen(ra_cmd, cwd=str(Path(ra_cmd[0]).parent))
+            else:
+                subprocess.Popen(ra_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         else:
             bh_cmd = list(BIZHAWK_CMD)
             if rom_path and rom_path.is_file():
                 bh_cmd.append(str(rom_path))
-            subprocess.Popen(bh_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            if os.name == "nt":
+                subprocess.Popen(bh_cmd, cwd=str(Path(bh_cmd[0]).parent))
+            else:
+                subprocess.Popen(bh_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
         # 4. Hide launcher immediately, wait ~1.5s for RetroArch UDP 55355 to open,
         # then restart SNI fresh + launch PopTracker + Timer + KWin Snapper before exiting.
@@ -759,9 +995,42 @@ class SNESRandomizerLauncher(QWidget):
             QApplication.instance().quit()
 
         QTimer.singleShot(1500, _finish_launch)
+        return True
+
+
+def _parse_cli_args(argv: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="snes-rando-launcher",
+        description="Rando Launcher — Cross-Platform Multi-Console Randomizer Suite",
+    )
+    parser.add_argument(
+        "--resume-last",
+        action="store_true",
+        help="Immediately launch your most recent active seed (ideal for Steam Deck / couch shortcuts)",
+    )
+    parser.add_argument(
+        "--close-all",
+        action="store_true",
+        help="Close emulator, tracker, SNI, overlay, and timer, wait 500ms for SRAM flush, sync saves, and exit",
+    )
+    parser.add_argument(
+        "rom_path",
+        nargs="?",
+        default=None,
+        help="Optional ROM file path to pre-select in the launcher",
+    )
+    args, _ = parser.parse_known_args(argv)
+    return args
 
 
 def main() -> None:
+    cli = _parse_cli_args(sys.argv[1:])
+
+    # Fast headless controller/chord teardown (--close-all)
+    if cli.close_all:
+        close_all_apps()
+        sys.exit(0)
+
     if os.name == "nt":
         try:
             import ctypes
@@ -785,7 +1054,12 @@ def main() -> None:
     app.setStyleSheet(DARK_QSS)
     if ICON_PATH.is_file():
         app.setWindowIcon(QIcon(str(ICON_PATH)))
-    win = SNESRandomizerLauncher()
+
+    win = SNESRandomizerLauncher(initial_rom=cli.rom_path)
+    if cli.resume_last:
+        if win._on_resume_last(headless=True):
+            sys.exit(app.exec())
+        # Fall back to showing launcher if no previous active session exists
     win.show()
     sys.exit(app.exec())
 

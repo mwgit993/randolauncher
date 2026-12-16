@@ -15,16 +15,22 @@ from pathlib import Path
 
 from core.paths import (
     APP_DIR,
+    ARCHIPELAGO_BIN,
     BIN_DIR,
+    BIZHAWK_BIN,
     MSU_ACTIVE_PATH,
     MSU_DIR,
+    POPTRACKER_BIN,
     POPTRACKER_CFG,
+    PREFS_PATH,
     PRESETS_DECK_PATH,
     PRESETS_TRACKED_PATH,
     SCRIPT_DIR,
+    SNES9X_BIN,
+    SNI_BIN,
 )
 from game_catalog import SNES_CATALOG
-from rando_sync import run_sync
+from rando_sync import DEFAULT_SYNC_DIR, run_sync
 
 GAME_FILTERS = [
     "All SNES Games",
@@ -340,23 +346,150 @@ def update_poptracker_config(pack: dict | None, at_uri: str | None = None, at_sl
     save_json_file(POPTRACKER_CFG, cfg)
 
 
-def close_all_apps() -> None:
+def _kill_windows_helper_scripts(script_names: tuple[str, ...]) -> None:
+    """Terminate leftover Windows python/pythonw processes running any of the given helper scripts."""
+    if os.name != "nt" or not script_names:
+        return
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    my_pid = os.getpid()
+    conds = " -or ".join(f"$_.CommandLine -like '*{name}*'" for name in script_names)
+    ps_cmd = (
+        f"Get-CimInstance Win32_Process | "
+        f"Where-Object {{ $_.ProcessId -ne {my_pid} -and $_.CommandLine -and ({conds}) }} | "
+        f"ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }}"
+    )
+    try:
+        subprocess.run(
+            ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_cmd],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=flags,
+            timeout=4,
+        )
+    except Exception:
+        pass
+
+
+def preflight_check_launch(
+    rom_path: Path | None,
+    emu_key: str,
+    pack: dict | None = None,
+    use_sni: bool = True,
+    ap_room: dict | None = None,
+) -> tuple[list[str], list[str]]:
+    """Run pre-flight health checks before launching the emulator stack.
+
+    Returns (errors, warnings):
+      - errors: blocking issues (missing/empty ROM, missing emulator binary)
+      - warnings: non-blocking issues (missing PopTracker pack/binary, missing SNI/AP client)
+    """
+    errors: list[str] = []
+    warnings: list[str] = []
+
+    if rom_path is None:
+        errors.append("No ROM file is selected.")
+    elif not rom_path.is_file():
+        errors.append(f"ROM file not found:\n{rom_path}")
+    else:
+        try:
+            if rom_path.stat().st_size == 0:
+                errors.append(f"ROM file is empty (0 bytes):\n{rom_path}")
+        except OSError as exc:
+            errors.append(f"ROM file cannot be read:\n{rom_path}\n({exc})")
+
+    if os.name == "nt":
+        if emu_key == "snes9x_nwa":
+            if not SNES9X_BIN.is_file():
+                errors.append(f"Snes9x-nwa executable not found:\n{SNES9X_BIN}")
+        elif emu_key.startswith("retroarch"):
+            try:
+                from emulator_settings import resolve_logical_path
+                ra_exe = resolve_logical_path("retroarch")
+            except Exception:
+                ra_exe = Path(r"C:\RetroArch-Win64\retroarch.exe")
+            if not ra_exe.is_file():
+                errors.append(f"RetroArch executable not found:\n{ra_exe}")
+        elif emu_key == "bizhawk":
+            if not BIZHAWK_BIN.is_file():
+                errors.append(f"BizHawk executable not found:\n{BIZHAWK_BIN}")
+    else:
+        if emu_key.startswith("retroarch"):
+            if not shutil.which("flatpak") and not shutil.which("retroarch"):
+                errors.append("RetroArch not found (neither Flatpak nor native retroarch is installed).")
+        elif emu_key == "bizhawk":
+            if not BIZHAWK_BIN.is_file():
+                errors.append(f"BizHawk script not found:\n{BIZHAWK_BIN}")
+
+    if pack:
+        pack_path = Path(str(pack.get("path", "")))
+        if not str(pack.get("path", "")).strip() or not pack_path.exists():
+            warnings.append(f"Selected PopTracker pack is missing on disk:\n{pack.get('label', pack_path)}")
+        if not POPTRACKER_BIN.is_file():
+            warnings.append(f"PopTracker executable not found:\n{POPTRACKER_BIN}")
+
+    if use_sni and not SNI_BIN.is_file():
+        warnings.append(f"SNI auto-tracking executable not found:\n{SNI_BIN}")
+
+    if ap_room and not ARCHIPELAGO_BIN.is_file():
+        warnings.append(f"Archipelago client not found:\n{ARCHIPELAGO_BIN}")
+
+    return errors, warnings
+
+
+def cleanup_stale_processes() -> None:
+    """Terminate leftover zombie SNI, Archipelago, timer, overlay, and snapper processes before launch."""
+    if os.name == "nt":
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        for img in ("sni.exe", "ArchipelagoSNIClient.exe"):
+            subprocess.run(
+                ["taskkill", "/F", "/IM", img],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=flags,
+            )
+        _kill_windows_helper_scripts(("snes-timer.py", "ap-overlay.py", "kwin_snap.py"))
+        return
+
+    for pat in (
+        "[k]win_snap.py",
+        "[s]nes-timer.py",
+        "[a]p-overlay.py",
+        "[A]rchipelago",
+        "[s]ni",
+    ):
+        subprocess.run(["pkill", "-fi", pat], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.run(
+        ["qdbus6", "org.kde.KWin", "/Scripting", "unloadScript", "snes_rando_timer_pin"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+
+def close_all_apps(sync_dir: Path | str | None = None) -> None:
+    prefs = load_json_file(PREFS_PATH, {})
+    target_sync = sync_dir or prefs.get("sync_dir") or DEFAULT_SYNC_DIR
+    auto_sync = bool(prefs.get("auto_sync", True))
+
     if os.name == "nt":
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         for img in ("snes9x-x64.exe", "snes9x.exe", "retroarch.exe", "EmuHawk.exe", "poptracker.exe", "ArchipelagoSNIClient.exe"):
             subprocess.run(["taskkill", "/IM", img], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
         time.sleep(0.35)
-        for img in ("snes9x-x64.exe", "snes9x.exe", "retroarch.exe", "poptracker.exe", "sni.exe"):
+        for img in ("snes9x-x64.exe", "snes9x.exe", "retroarch.exe", "EmuHawk.exe", "poptracker.exe", "sni.exe"):
             subprocess.run(["taskkill", "/F", "/IM", img], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
+        _kill_windows_helper_scripts(("snes-timer.py", "ap-overlay.py", "kwin_snap.py"))
+        # Wait ~500ms after emulator termination so SRAM flushes cleanly to disk before pushing saves
+        time.sleep(0.5)
         try:
             from kwin_snap import restore_plasma_panel
             restore_plasma_panel()
         except Exception:
             pass
-        try:
-            run_sync()
-        except Exception:
-            pass
+        if auto_sync:
+            try:
+                run_sync(target_sync)
+            except Exception:
+                pass
         return
     # Close PopTracker gracefully via KWin first so SDL2/OpenGL exits cleanly without a crash dialog
     import tempfile
@@ -424,6 +557,13 @@ def close_all_apps() -> None:
         try:
             marker.unlink()
         except OSError:
+            pass
+    # Wait ~500ms after emulator termination so SRAM flushes cleanly to disk before pushing saves
+    time.sleep(0.5)
+    if auto_sync:
+        try:
+            run_sync(target_sync)
+        except Exception:
             pass
 
 

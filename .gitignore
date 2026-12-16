@@ -9,6 +9,9 @@
 *.pcm
 launcher-prefs.json
 roller-prefs.json
+machine_paths.json
+.sync-manifest.json
+last-session.json
 runs.json
 ap-rooms.json
 timer-state.json

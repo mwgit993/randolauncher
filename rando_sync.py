@@ -17,6 +17,7 @@ Safety guarantees:
   completed on different devices never clobber each other
 """
 
+import hashlib
 import json
 import os
 import shutil
@@ -31,14 +32,42 @@ BASE_DIR = (
     if APP_DIR.name == "snes-randomizer-launcher" and (APP_DIR.parent / "A Link to the Past").is_dir()
     else APP_DIR
 )
-DEFAULT_SYNC_DIR = (
-    (Path.home() / "Documents" / "SNES Rando Sync")
-    if os.name == "nt"
-    else (Path.home() / "Games" / "SNES Rando Sync")
-)
+MANIFEST_PATH = BASE_DIR / ".sync-manifest.json"
+LAST_SESSION_PATH = BASE_DIR / "last-session.json"
+
+
+def _read_machine_path(key: str) -> Path | None:
+    mp = BASE_DIR / "machine_paths.json"
+    if not mp.is_file():
+        return None
+    try:
+        data = json.loads(mp.read_text(encoding="utf-8-sig"))
+        val = (data.get("paths") or {}).get(key)
+        if isinstance(val, str) and val.strip():
+            return Path(val).expanduser()
+    except Exception:
+        pass
+    return None
+
+
+def _detect_default_sync_dir() -> Path:
+    custom = _read_machine_path("sync_dir")
+    if custom is not None:
+        return custom
+    return (
+        (Path.home() / "Documents" / "SNES Rando Sync")
+        if os.name == "nt"
+        else (Path.home() / "Games" / "SNES Rando Sync")
+    )
+
+
+DEFAULT_SYNC_DIR = _detect_default_sync_dir()
 
 
 def _detect_saves_dir() -> Path:
+    custom = _read_machine_path("saves_dir")
+    if custom is not None:
+        return custom
     if os.name == "nt":
         for pattern in ("tools/snes9x-*/Saves", "snes9x-*/Saves"):
             for cand in sorted(BASE_DIR.glob(pattern)):
@@ -49,6 +78,9 @@ def _detect_saves_dir() -> Path:
 
 
 def _detect_poptracker_packs_dir() -> Path:
+    custom = _read_machine_path("poptracker_packs")
+    if custom is not None:
+        return custom
     if os.name == "nt":
         local_tools = BASE_DIR / "tools" / "poptracker" / "packs"
         if local_tools.is_dir():
@@ -110,6 +142,292 @@ def ensure_sync_layout(sync_dir: Path) -> None:
     (sync_dir / "Saves").mkdir(parents=True, exist_ok=True)
     (sync_dir / "Launcher Data").mkdir(parents=True, exist_ok=True)
     (sync_dir / "PopTracker Packs").mkdir(parents=True, exist_ok=True)
+    (sync_dir / "Active Sessions").mkdir(parents=True, exist_ok=True)
+
+
+def _sha1_file(path: Path) -> str:
+    h = hashlib.sha1()
+    with path.open("rb") as f:
+        while True:
+            chunk = f.read(65536)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _load_manifest(manifest_path: Path | None = None) -> dict:
+    p = manifest_path or MANIFEST_PATH
+    data = _load_json(p, {})
+    if not isinstance(data, dict):
+        data = {}
+    if not isinstance(data.get("saves"), dict):
+        data["saves"] = {}
+    return data
+
+
+def _save_manifest(data: dict, manifest_path: Path | None = None) -> None:
+    _save_json(manifest_path or MANIFEST_PATH, data)
+
+
+def _record_synced_save(save_name: str, file_path: Path, manifest_path: Path | None = None) -> None:
+    if not file_path.is_file():
+        return
+    try:
+        st = file_path.stat()
+        manifest = _load_manifest(manifest_path)
+        manifest["saves"][save_name] = {
+            "sha1": _sha1_file(file_path),
+            "mtime": st.st_mtime,
+            "size": st.st_size,
+            "synced_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        }
+        _save_manifest(manifest, manifest_path)
+    except Exception:
+        pass
+
+
+def find_local_save_for_rom(rom_path: Path, saves_dir: Path | None = None) -> Path:
+    """Locate the local .srm/.sav file for a ROM (checking saves_dir and beside ROM)."""
+    sdir = saves_dir or _detect_saves_dir()
+    stem = rom_path.stem
+    for ext in (".srm", ".sav"):
+        cand = sdir / f"{stem}{ext}"
+        if cand.is_file():
+            return cand
+    for ext in (".srm", ".sav"):
+        beside = rom_path.parent / f"{stem}{ext}"
+        if beside.is_file():
+            return beside
+    return sdir / f"{stem}.srm"
+
+
+def detect_save_conflict(
+    rom_path: Path,
+    sync_dir: Path | str = DEFAULT_SYNC_DIR,
+    saves_dir: Path | None = None,
+    manifest_path: Path | None = None,
+) -> dict | None:
+    """Check if both local and cloud .srm saves diverged since last sync.
+
+    Returns a conflict descriptor dict when user input is needed, or None when
+    automatic sync is safe.
+    """
+    sync_root = Path(sync_dir).expanduser()
+    local_save = find_local_save_for_rom(rom_path, saves_dir=saves_dir)
+    remote_save = sync_root / "Saves" / local_save.name
+    if not remote_save.is_file():
+        bundle_save = sync_root / "Active Sessions" / rom_path.stem / local_save.name
+        if bundle_save.is_file():
+            remote_save = bundle_save
+
+    if not local_save.is_file() or not remote_save.is_file():
+        return None
+
+    local_sha1 = _sha1_file(local_save)
+    remote_sha1 = _sha1_file(remote_save)
+    if local_sha1 == remote_sha1:
+        _record_synced_save(local_save.name, local_save, manifest_path=manifest_path)
+        return None
+
+    manifest = _load_manifest(manifest_path)
+    base_entry = manifest.get("saves", {}).get(local_save.name)
+    base_sha1 = str(base_entry.get("sha1", "")) if isinstance(base_entry, dict) else ""
+
+    # If one side matches the last synced hash, only the other side changed -> safe auto-sync!
+    if base_sha1 and (local_sha1 == base_sha1 or remote_sha1 == base_sha1):
+        return None
+
+    l_stat = local_save.stat()
+    r_stat = remote_save.stat()
+    return {
+        "save_name": local_save.name,
+        "local_path": local_save,
+        "remote_path": remote_save,
+        "local_mtime": l_stat.st_mtime,
+        "remote_mtime": r_stat.st_mtime,
+        "local_size": l_stat.st_size,
+        "remote_size": r_stat.st_size,
+        "local_sha1": local_sha1,
+        "remote_sha1": remote_sha1,
+        "base_sha1": base_sha1,
+        "reason": "both_modified" if base_sha1 else "untracked_divergence",
+    }
+
+
+def resolve_save_conflict(
+    conflict: dict,
+    choice: str,
+    sync_dir: Path | str = DEFAULT_SYNC_DIR,
+    manifest_path: Path | None = None,
+) -> str:
+    """Resolve a save conflict with automatic .bak backup.
+
+    choice: 'local' (keep local and overwrite cloud) or 'cloud' (pull cloud and overwrite local).
+    """
+    sync_root = Path(sync_dir).expanduser()
+    backup_dir = sync_root / ".backups"
+    local_path = Path(conflict["local_path"])
+    remote_path = Path(conflict["remote_path"])
+    save_name = str(conflict.get("save_name") or local_path.name)
+
+    if choice == "local":
+        _copy_with_backup(local_path, remote_path, backup_dir=backup_dir)
+        # Also mirror into <SyncDir>/Saves/ if remote_path was inside Active Sessions
+        std_remote = sync_root / "Saves" / save_name
+        if std_remote.resolve() != remote_path.resolve():
+            _copy_with_backup(local_path, std_remote, backup_dir=backup_dir)
+        _record_synced_save(save_name, local_path, manifest_path=manifest_path)
+        return "pushed"
+    if choice == "cloud":
+        _copy_with_backup(remote_path, local_path, backup_dir=backup_dir)
+        _record_synced_save(save_name, local_path, manifest_path=manifest_path)
+        return "pulled"
+    raise ValueError(f"Unknown conflict resolution choice: {choice!r}")
+
+
+def _sanitize_ap_room(ap_room: dict | None) -> dict | None:
+    """Return a portable Archipelago room dict (no hardcoded OS paths)."""
+    if not isinstance(ap_room, dict):
+        return None
+    return {
+        "name": str(ap_room.get("name", "")),
+        "host": str(ap_room.get("host", "")),
+        "slot": str(ap_room.get("slot", "")),
+        "password": str(ap_room.get("password", "")),
+        "url": str(ap_room.get("url", "")),
+        "overlay": bool(ap_room.get("overlay", True)),
+        "overlay_filter": str(ap_room.get("overlay_filter", "mine")),
+        "pack_label": str(ap_room.get("pack_label", "")),
+        "msu": str(ap_room.get("msu", "None")),
+    }
+
+
+def save_active_session_bundle(
+    rom_path: Path,
+    game: str,
+    emulator_key: str,
+    pack: dict | None = None,
+    msu_choice: str = "None",
+    ap_room: dict | None = None,
+    sync_dir: Path | str = DEFAULT_SYNC_DIR,
+    saves_dir: Path | None = None,
+    last_session_path: Path | None = None,
+) -> dict:
+    """Bundle patched ROM + patch + AP room config + SRAM save + logical keys for cross-device resume."""
+    sync_root = Path(sync_dir).expanduser()
+    ensure_sync_layout(sync_root)
+
+    seed_stem = rom_path.stem
+    bundle_dir = sync_root / "Active Sessions" / seed_stem
+    bundle_dir.mkdir(parents=True, exist_ok=True)
+
+    # Copy patched ROM into bundle (newest-wins)
+    if rom_path.is_file():
+        try:
+            _sync_pair_newest(rom_path, bundle_dir / rom_path.name)
+        except Exception:
+            pass
+        # Copy matching .archipelago / .apsnes / .bps patch beside ROM if present
+        for ext in (".archipelago", ".apsnes", ".bps", ".ips"):
+            patch_file = rom_path.with_suffix(ext)
+            if patch_file.is_file():
+                try:
+                    _sync_pair_newest(patch_file, bundle_dir / patch_file.name)
+                except Exception:
+                    pass
+
+    # Copy current SRAM save into bundle if present
+    local_save = find_local_save_for_rom(rom_path, saves_dir=saves_dir)
+    if local_save.is_file():
+        try:
+            _sync_pair_newest(local_save, bundle_dir / local_save.name, backup_dir=sync_root / ".backups")
+        except Exception:
+            pass
+
+    now_ts = time.time()
+    session = {
+        "seed_stem": seed_stem,
+        "rom_filename": rom_path.name,
+        "game": game,
+        "emulator_key": emulator_key,
+        "pack_uid": str(pack.get("uid", "")) if isinstance(pack, dict) else "",
+        "pack_variant": str(pack.get("variant", "")) if isinstance(pack, dict) else "",
+        "pack_label": str(pack.get("label", "")) if isinstance(pack, dict) else "",
+        "msu_choice": msu_choice or "None",
+        "ap_room": _sanitize_ap_room(ap_room),
+        "updated": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now_ts)),
+        "updated_ts": now_ts,
+    }
+    _save_json(bundle_dir / "session.json", session)
+    _save_json(sync_root / "Launcher Data" / "latest-session.json", session)
+    _save_json(last_session_path or LAST_SESSION_PATH, session)
+    return session
+
+
+def resolve_session_rom_path(
+    session: dict,
+    sync_dir: Path | str = DEFAULT_SYNC_DIR,
+    base_dir: Path | None = None,
+) -> Path | None:
+    """Locate (or pull from Active Sessions bundle) the local ROM for a synced session."""
+    if not isinstance(session, dict):
+        return None
+    rom_name = str(session.get("rom_filename", "")).strip()
+    game = str(session.get("game", "")).strip()
+    seed_stem = str(session.get("seed_stem", "")).strip() or Path(rom_name).stem
+    if not rom_name:
+        return None
+
+    bdir = base_dir or BASE_DIR
+    sync_root = Path(sync_dir).expanduser()
+
+    # 1. Check local game folder
+    if game:
+        cand = bdir / game / rom_name
+        if cand.is_file():
+            return cand
+
+    # 2. Check any local game folder
+    for g in GAME_FOLDERS:
+        cand = bdir / g / rom_name
+        if cand.is_file():
+            return cand
+
+    # 3. Check synced Active Sessions bundle or Sync/ROMs and pull into local game folder
+    bundle_rom = sync_root / "Active Sessions" / seed_stem / rom_name
+    sync_rom = (sync_root / "ROMs" / game / rom_name) if game else None
+    src = bundle_rom if bundle_rom.is_file() else (sync_rom if (sync_rom and sync_rom.is_file()) else None)
+    if src is not None:
+        dst_dir = bdir / (game or "A Link to the Past")
+        dst_dir.mkdir(parents=True, exist_ok=True)
+        dst = dst_dir / rom_name
+        try:
+            shutil.copy2(src, dst)
+            return dst
+        except Exception:
+            return src
+    return None
+
+
+def get_last_active_session(
+    sync_dir: Path | str = DEFAULT_SYNC_DIR,
+    last_session_path: Path | None = None,
+    base_dir: Path | None = None,
+) -> dict | None:
+    """Return the most recent active session metadata (merging local + synced), with resolved_rom."""
+    sync_root = Path(sync_dir).expanduser()
+    local_meta = _load_json(last_session_path or LAST_SESSION_PATH, None)
+    remote_meta = _load_json(sync_root / "Launcher Data" / "latest-session.json", None)
+
+    cands = [m for m in (local_meta, remote_meta) if isinstance(m, dict) and m.get("rom_filename")]
+    if not cands:
+        return None
+    cands.sort(key=lambda m: float(m.get("updated_ts", 0.0)), reverse=True)
+    best = dict(cands[0])
+    resolved = resolve_session_rom_path(best, sync_dir=sync_root, base_dir=base_dir)
+    best["resolved_rom"] = str(resolved) if resolved else ""
+    return best
 
 
 def _copy_with_backup(src: Path, dst: Path, backup_dir: Path | None = None) -> None:
@@ -228,8 +546,15 @@ def _merge_ap_rooms(local_path: Path, remote_path: Path) -> bool:
     return False
 
 
-def run_sync(sync_dir: Path | str = DEFAULT_SYNC_DIR) -> SyncReport:
+def run_sync(
+    sync_dir: Path | str = DEFAULT_SYNC_DIR,
+    skip_saves: set[str] | None = None,
+    saves_dir: Path | None = None,
+    manifest_path: Path | None = None,
+) -> SyncReport:
     sync_root = Path(sync_dir).expanduser()
+    local_saves_dir = saves_dir or _detect_saves_dir()
+    skip_set = set(skip_saves or ())
     report = SyncReport()
     ensure_sync_layout(sync_root)
     backup_dir = sync_root / ".backups"
@@ -261,29 +586,39 @@ def run_sync(sync_dir: Path | str = DEFAULT_SYNC_DIR) -> SyncReport:
             except Exception as exc:
                 report.errors.append(f"ROM {name}: {exc}")
 
-    # 2. Sync RetroArch .srm/.sav saves matching any synced/local SNES randomizer ROM
+    # 2. Sync RetroArch / Snes9x .srm/.sav saves matching any synced/local SNES randomizer ROM
     remote_saves_dir = sync_root / "Saves"
     save_names: set[str] = set()
     if remote_saves_dir.is_dir():
         for f in remote_saves_dir.iterdir():
             if f.is_file() and f.suffix.lower() in (".srm", ".sav"):
                 save_names.add(f.name)
-    if RA_SAVES_DIR.is_dir():
-        for f in RA_SAVES_DIR.iterdir():
+    if local_saves_dir.is_dir():
+        for f in local_saves_dir.iterdir():
             if f.is_file() and f.suffix.lower() in (".srm", ".sav") and f.stem in all_rom_stems:
                 save_names.add(f.name)
 
     for sname in sorted(save_names):
+        if sname in skip_set:
+            continue
         try:
-            res = _sync_pair_newest(RA_SAVES_DIR / sname, remote_saves_dir / sname, backup_dir=backup_dir)
+            local_f = local_saves_dir / sname
+            remote_f = remote_saves_dir / sname
+            res = _sync_pair_newest(local_f, remote_f, backup_dir=backup_dir)
             if res == "pushed":
                 report.saves_pushed += 1
             elif res == "pulled":
                 report.saves_pulled += 1
+            if local_f.is_file():
+                _record_synced_save(sname, local_f, manifest_path=manifest_path)
+                # Keep Active Session bundle .srm in sync too if a bundle exists for this seed
+                bundle_dir = sync_root / "Active Sessions" / local_f.stem
+                if bundle_dir.is_dir():
+                    _sync_pair_newest(local_f, bundle_dir / sname, backup_dir=backup_dir)
         except Exception as exc:
             report.errors.append(f"Save {sname}: {exc}")
 
-    # 3. Smart-merge Launcher Data (runs.json, timer-state.json, ap-rooms.json)
+    # 3. Smart-merge Launcher Data (runs.json, timer-state.json, ap-rooms.json, latest-session.json)
     data_dir = sync_root / "Launcher Data"
     try:
         if _merge_runs(BASE_DIR / "runs.json", data_dir / "runs.json"):
@@ -300,6 +635,19 @@ def run_sync(sync_dir: Path | str = DEFAULT_SYNC_DIR) -> SyncReport:
             report.data_merged.append("ap-rooms.json")
     except Exception as exc:
         report.errors.append(f"ap-rooms.json: {exc}")
+    try:
+        l_sess = _load_json(LAST_SESSION_PATH, None)
+        r_sess = _load_json(data_dir / "latest-session.json", None)
+        l_ts = float(l_sess.get("updated_ts", 0.0)) if isinstance(l_sess, dict) else 0.0
+        r_ts = float(r_sess.get("updated_ts", 0.0)) if isinstance(r_sess, dict) else 0.0
+        if l_ts > r_ts and isinstance(l_sess, dict):
+            _save_json(data_dir / "latest-session.json", l_sess)
+            report.data_merged.append("latest-session.json")
+        elif r_ts > l_ts and isinstance(r_sess, dict):
+            _save_json(LAST_SESSION_PATH, r_sess)
+            report.data_merged.append("latest-session.json")
+    except Exception as exc:
+        report.errors.append(f"latest-session.json: {exc}")
 
     # 4. Sync .zip PopTracker packs
     remote_packs_dir = sync_root / "PopTracker Packs"

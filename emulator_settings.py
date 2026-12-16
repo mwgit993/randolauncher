@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Tabbed Settings Dialog & Live Video Filter Preview for SNES Randomizer Launcher."""
 
+import json
+import os
+import shutil
 import subprocess
 import urllib.request
 from pathlib import Path
@@ -23,9 +26,179 @@ from PySide6.QtWidgets import (
 )
 
 APP_DIR = Path(__file__).resolve().parent
+BASE_DIR = (
+    APP_DIR.parent
+    if APP_DIR.name == "snes-randomizer-launcher" and (APP_DIR.parent / "A Link to the Past").is_dir()
+    else APP_DIR
+)
+MACHINE_PATHS_FILE = BASE_DIR / "machine_paths.json"
 LINK_SPRITE_PATH = APP_DIR / "assets" / "link-preview.png"
 LINK_SPRITE_URL = "https://alttpr-assets.s3.us-east-2.amazonaws.com/001.link.1.zspr.png"
-RA_SHADERS_DIR = Path.home() / ".var" / "app" / "org.libretro.RetroArch" / "config" / "retroarch" / "shaders" / "shaders_slang"
+
+LOGICAL_EMULATOR_KEYS = (
+    "snes9x_nwa",
+    "retroarch_bsnes_mercury",
+    "retroarch_bsnes",
+    "retroarch_snes9x",
+    "bizhawk",
+)
+
+
+def detect_os_profile() -> str:
+    """Return the logical OS/device profile: 'windows', 'steamos', 'bazzite', or 'linux'."""
+    if os.name == "nt":
+        return "windows"
+    try:
+        os_rel = Path("/etc/os-release").read_text(encoding="utf-8", errors="ignore").lower()
+    except OSError:
+        os_rel = ""
+    if "bazzite" in os_rel:
+        return "bazzite"
+    if "steamos" in os_rel or "steamdeck" in os_rel or os.environ.get("USER") == "deck":
+        return "steamos"
+    return "linux"
+
+
+def _detect_default_saves_dir(profile: str) -> str:
+    if profile == "windows":
+        for pattern in ("tools/snes9x-*/Saves", "snes9x-*/Saves"):
+            for cand in sorted(BASE_DIR.glob(pattern)):
+                if cand.is_dir():
+                    return str(cand)
+        return str(BASE_DIR / "Saves")
+    return str(Path.home() / ".var" / "app" / "org.libretro.RetroArch" / "config" / "retroarch" / "saves")
+
+
+def _detect_default_packs_dir(profile: str) -> str:
+    if profile == "windows":
+        local_tools = BASE_DIR / "tools" / "poptracker" / "packs"
+        if local_tools.is_dir():
+            return str(local_tools)
+        return str(Path.home() / "Documents" / "My Games" / "emu" / "poptracker" / "packs")
+    return str(Path.home() / "PopTracker" / "packs")
+
+
+def _detect_default_archipelago(profile: str) -> str:
+    if profile == "windows":
+        cands = [
+            Path(r"C:\ProgramData\Archipelago\ArchipelagoSNIClient.exe"),
+            Path(r"C:\ProgramData\Archipelago\ArchipelagoLauncher.exe"),
+        ]
+    else:
+        cands = [
+            Path.home() / "Games" / "Archipelago.AppImage",
+            Path.home() / "Applications" / "Archipelago_0.6.6_linux-x86_64.AppImage",
+            *sorted((Path.home() / "Applications").glob("Archipelago*.AppImage")),
+            *sorted((Path.home() / "Games").glob("Archipelago*.AppImage")),
+        ]
+    found = next((p for p in cands if p.is_file()), cands[0])
+    return str(found)
+
+
+def default_machine_paths(profile: str | None = None) -> dict[str, str]:
+    """Return auto-detected executable and directory mappings for this OS/device profile."""
+    prof = profile or detect_os_profile()
+    if prof == "windows":
+        ra_dir = Path(r"C:\RetroArch-Win64")
+        appdata = Path(os.environ.get("APPDATA", str(Path.home() / "AppData" / "Roaming")))
+        return {
+            "snes9x_nwa": str(BASE_DIR / "tools" / "snes9x-1.63-nwa-win32-x64" / "snes9x-x64.exe"),
+            "retroarch": str(ra_dir / "retroarch.exe"),
+            "retroarch_cores": str(ra_dir / "cores"),
+            "retroarch_shaders": str(ra_dir / "shaders" / "shaders_slang"),
+            "bizhawk": str(BASE_DIR / "tools" / "BizHawk" / "EmuHawk.exe"),
+            "poptracker": str(BASE_DIR / "tools" / "poptracker" / "poptracker.exe"),
+            "poptracker_packs": _detect_default_packs_dir(prof),
+            "poptracker_cfg": str(appdata / "PopTracker" / "PopTracker.json"),
+            "sni": str(BASE_DIR / "tools" / "sni" / "sni.exe"),
+            "archipelago": _detect_default_archipelago(prof),
+            "saves_dir": _detect_default_saves_dir(prof),
+            "sync_dir": str(Path.home() / "Documents" / "SNES Rando Sync"),
+        }
+    ra_cfg_root = Path.home() / ".var" / "app" / "org.libretro.RetroArch" / "config" / "retroarch"
+    bin_dir = BASE_DIR / "bin"
+    return {
+        "snes9x_nwa": str(bin_dir / "snes9x"),
+        "retroarch": shutil.which("retroarch") or "flatpak:org.libretro.RetroArch",
+        "retroarch_cores": str(ra_cfg_root / "cores"),
+        "retroarch_shaders": str(ra_cfg_root / "shaders" / "shaders_slang"),
+        "bizhawk": str(Path.home() / "Games" / "BizHawk" / "EmuHawkMono.sh"),
+        "poptracker": str(bin_dir / "PopTracker.AppImage"),
+        "poptracker_packs": _detect_default_packs_dir(prof),
+        "poptracker_cfg": str(Path.home() / ".config" / "PopTracker" / "PopTracker.json"),
+        "sni": str(bin_dir / "sni"),
+        "archipelago": _detect_default_archipelago(prof),
+        "saves_dir": _detect_default_saves_dir(prof),
+        "sync_dir": str(Path.home() / "Games" / "SNES Rando Sync"),
+    }
+
+
+def load_machine_paths(create_if_missing: bool = True, path_file: Path | None = None) -> dict:
+    """Load local git-ignored machine_paths.json, populating any missing logical keys."""
+    target = path_file or MACHINE_PATHS_FILE
+    profile = detect_os_profile()
+    defaults = default_machine_paths(profile)
+    data: dict = {}
+    if target.is_file():
+        try:
+            loaded = json.loads(target.read_text(encoding="utf-8-sig"))
+            if isinstance(loaded, dict):
+                data = loaded
+        except Exception:
+            data = {}
+
+    paths = data.get("paths")
+    if not isinstance(paths, dict):
+        paths = {}
+
+    changed = not target.is_file() or data.get("profile") != profile
+    merged_paths = dict(defaults)
+    for k, v in paths.items():
+        if isinstance(v, str) and v.strip():
+            merged_paths[k] = v
+    if set(merged_paths.keys()) != set(paths.keys()):
+        changed = True
+
+    result = {"profile": profile, "paths": merged_paths}
+    if create_if_missing and changed:
+        try:
+            save_machine_paths(result, path_file=target)
+        except Exception:
+            pass
+    return result
+
+
+def save_machine_paths(data: dict, path_file: Path | None = None) -> None:
+    target = path_file or MACHINE_PATHS_FILE
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+
+def resolve_logical_path(key: str, fallback: str | Path | None = None, path_file: Path | None = None) -> Path:
+    """Resolve a logical tool/directory key (e.g. 'poptracker', 'sni', 'saves_dir') to a local Path."""
+    data = load_machine_paths(create_if_missing=True, path_file=path_file)
+    val = data.get("paths", {}).get(key)
+    if val:
+        return Path(val).expanduser()
+    if fallback is not None:
+        return Path(fallback).expanduser()
+    return BASE_DIR
+
+
+def resolve_emulator_for_host(logical_emu_key: str) -> str:
+    """Map a synced logical emulator key cleanly to the best executable key for this OS."""
+    key = (logical_emu_key or "").strip()
+    if os.name == "nt":
+        if key in ("retroarch_bsnes_mercury", "retroarch_bsnes", "retroarch_snes9x", ""):
+            if resolve_logical_path("snes9x_nwa").is_file():
+                return "snes9x_nwa"
+        return key or "snes9x_nwa"
+    if key in ("snes9x_nwa", ""):
+        return "retroarch_bsnes_mercury"
+    return key
+
+
+RA_SHADERS_DIR = resolve_logical_path("retroarch_shaders")
 
 VIDEO_FILTERS = [
     ("smooth", "Clean Smooth (Bilinear — Soft, No Scanlines)", "Gentle bilinear smoothing with zero scanlines. Crisp & easy on the eyes.", None),
@@ -449,14 +622,19 @@ class TabbedSettingsDialog(QDialog):
         i_lay.addWidget(hk_box)
 
         btn_ra_in = QPushButton("Open RetroArch for Custom Button Remapping...")
-        btn_ra_in.clicked.connect(
-            lambda: subprocess.Popen(
-                ["flatpak", "run", "org.libretro.RetroArch"],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                start_new_session=True,
-            )
-        )
+        def _open_ra_remap() -> None:
+            if os.name == "nt":
+                ra_exe = resolve_logical_path("retroarch")
+                if ra_exe.is_file():
+                    subprocess.Popen([str(ra_exe)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            else:
+                subprocess.Popen(
+                    ["flatpak", "run", "org.libretro.RetroArch"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                )
+        btn_ra_in.clicked.connect(_open_ra_remap)
         i_lay.addWidget(btn_ra_in)
         i_lay.addStretch(1)
         tabs.addTab(t_in, "Input")

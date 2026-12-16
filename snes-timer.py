@@ -13,13 +13,13 @@ Features:
 
 import argparse
 import datetime
+import glob
+import json
+import os
 if os.name != "nt":
     import fcntl
 else:
     fcntl = None
-import glob
-import json
-import os
 import select
 import struct
 import subprocess
@@ -161,6 +161,8 @@ def close_all_stack() -> None:
         time.sleep(0.35)
         for img in ("snes9x-x64.exe", "snes9x.exe", "retroarch.exe", "poptracker.exe", "sni.exe"):
             subprocess.run(["taskkill", "/F", "/IM", img], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
+        # Wait ~500ms so emulator flushes SRAM to disk before pushing saves
+        time.sleep(0.5)
         try:
             from kwin_snap import restore_plasma_panel
             restore_plasma_panel()
@@ -218,6 +220,19 @@ def close_all_stack() -> None:
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
+    # Wait ~500ms so emulator flushes SRAM to disk, then auto-push updated save + timer state
+    time.sleep(0.5)
+    sync_py = APP_DIR / "rando_sync.py"
+    if sync_py.is_file():
+        try:
+            subprocess.Popen(
+                [sys.executable, str(sync_py)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+        except Exception:
+            pass
 
 
 class DeckGripListener(QObject):
