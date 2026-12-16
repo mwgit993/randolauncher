@@ -378,6 +378,56 @@ QHeaderView::section {
     border-bottom: 1px solid #263044;
     font-weight: 600;
 }
+QScrollBar:vertical {
+    background: #0E1118;
+    width: 10px;
+    margin: 2px 0px 2px 0px;
+    border-radius: 5px;
+}
+QScrollBar::handle:vertical {
+    background: #2C3752;
+    min-height: 36px;
+    border-radius: 5px;
+}
+QScrollBar::handle:vertical:hover {
+    background: #7C6CF6;
+}
+QScrollBar::handle:vertical:pressed {
+    background: #9B8CFF;
+}
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
+    height: 0px;
+    background: none;
+    border: none;
+}
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {
+    background: transparent;
+}
+QScrollBar:horizontal {
+    background: #0E1118;
+    height: 10px;
+    margin: 0px 2px 0px 2px;
+    border-radius: 5px;
+}
+QScrollBar::handle:horizontal {
+    background: #2C3752;
+    min-width: 36px;
+    border-radius: 5px;
+}
+QScrollBar::handle:horizontal:hover {
+    background: #7C6CF6;
+}
+QScrollBar::handle:horizontal:pressed {
+    background: #9B8CFF;
+}
+QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {
+    width: 0px;
+    background: none;
+    border: none;
+}
+QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {
+    background: transparent;
+}
 QDialog {
     background-color: #0E1118;
 }
