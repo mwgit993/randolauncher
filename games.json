@@ -1,0 +1,763 @@
+{
+  "console_filters": [
+    "All",
+    "SNES",
+    "N64",
+    "GBA",
+    "NES",
+    "GB/GBC",
+    "Genesis",
+    "PS1"
+  ],
+  "consoles": {
+    "SNES": {
+      "repo": "Nintendo_-_Super_Nintendo_Entertainment_System",
+      "core": "bsnes_mercury_balanced_libretro.so",
+      "exts": [
+        ".sfc",
+        ".smc"
+      ]
+    },
+    "N64": {
+      "repo": "Nintendo_-_Nintendo_64",
+      "core": "mupen64plus_next_libretro.so",
+      "exts": [
+        ".z64",
+        ".n64",
+        ".v64"
+      ]
+    },
+    "GBA": {
+      "repo": "Nintendo_-_Game_Boy_Advance",
+      "core": "mgba_libretro.so",
+      "exts": [
+        ".gba"
+      ]
+    },
+    "NES": {
+      "repo": "Nintendo_-_Nintendo_Entertainment_System",
+      "core": "mesen_libretro.so",
+      "exts": [
+        ".nes"
+      ]
+    },
+    "GB/GBC": {
+      "repo": "Nintendo_-_Game_Boy_Color",
+      "core": "gambatte_libretro.so",
+      "exts": [
+        ".gbc",
+        ".gb"
+      ]
+    },
+    "Genesis": {
+      "repo": "Sega_-_Mega_Drive_-_Genesis",
+      "core": "genesis_plus_gx_libretro.so",
+      "exts": [
+        ".md",
+        ".gen",
+        ".bin"
+      ]
+    },
+    "PS1": {
+      "repo": "Sony_-_PlayStation",
+      "core": "swanstation_libretro.so",
+      "exts": [
+        ".chd",
+        ".cue",
+        ".bin",
+        ".iso",
+        ".pbp"
+      ]
+    }
+  },
+  "games": [
+    {
+      "id": "alttp",
+      "title": "The Legend of Zelda: A Link to the Past",
+      "category": "A Link to the Past",
+      "tagline": "The classic Zelda rando — built-in 1-click seed roller!",
+      "web_url": "https://alttpr.com/en/start",
+      "web_label": "Open alttpr.com",
+      "boxart_name": "Legend of Zelda, The - A Link to the Past (USA)",
+      "accent": "#4ADE80",
+      "has_builtin_roller": true,
+      "pack_keywords": [
+        "alttp",
+        "ap_alltp",
+        "link to the past"
+      ],
+      "poptracker_uid": "ap_alltp",
+      "github_pack_repo": "StripesOO7/alttp-ap-poptracker-pack"
+    },
+    {
+      "id": "super_metroid",
+      "title": "Super Metroid",
+      "category": "Super Metroid",
+      "tagline": "VARIA & Map Randomizer — explore Zebes in any order.",
+      "web_url": "https://randommetroidsolver.pythonanywhere.com/randomizer",
+      "web_label": "Open VARIA Randomizer",
+      "boxart_name": "Super Metroid (Japan, USA) (En,Ja)",
+      "accent": "#F97316",
+      "pack_keywords": [
+        "super metroid",
+        "smrando",
+        "sm_ap",
+        "varia"
+      ],
+      "poptracker_uid": "smrando_ap_cyb3r",
+      "github_pack_repo": "Cyb3RGER/sm_ap_tracker"
+    },
+    {
+      "id": "smz3",
+      "title": "Super Metroid + A Link to the Past",
+      "category": "SMZ3",
+      "tagline": "Super Metroid + A Link to the Past linked in one world!",
+      "web_url": "https://samus.link",
+      "web_label": "Open samus.link",
+      "boxart_name": "Super Metroid (USA, Europe)",
+      "accent": "#A78BFA",
+      "pack_keywords": [
+        "smz3",
+        "combo"
+      ],
+      "pack_browse_url": "https://github.com/search?q=smz3+poptracker&type=repositories"
+    },
+    {
+      "id": "smw",
+      "title": "Super Mario World",
+      "category": "Super Mario World",
+      "tagline": "Randomized exits, switches, and abilities across Dinosaur Land.",
+      "web_url": "https://archipelago.gg/games/Super%20Mario%20World/info/en",
+      "web_label": "Open SMW Archipelago",
+      "boxart_name": "Super Mario World (USA)",
+      "accent": "#FACC15",
+      "pack_keywords": [
+        "mario world",
+        "smw"
+      ],
+      "poptracker_uid": "super_mario_world_randomizer_porygone"
+    },
+    {
+      "id": "smrpg",
+      "title": "Super Mario RPG: Legend of the Seven Stars",
+      "category": "Super Mario RPG",
+      "tagline": "Shuffled Star Pieces, bosses, spells, and party members.",
+      "web_url": "https://randomizer.smrpgspeedruns.com",
+      "web_label": "Open SMRPG Randomizer",
+      "boxart_name": "Super Mario RPG - Legend of the Seven Stars (USA)",
+      "accent": "#38BDF8",
+      "pack_keywords": [
+        "mario rpg",
+        "smrpg"
+      ],
+      "github_pack_repo": "seto10987/SMRPG-AP-Tracker"
+    },
+    {
+      "id": "chrono_trigger",
+      "title": "Chrono Trigger",
+      "category": "Other SNES",
+      "tagline": "Open-world time travel with randomized characters & key items.",
+      "web_url": "https://ctjot.com",
+      "web_label": "Open ctjot.com",
+      "boxart_name": "Chrono Trigger (USA)",
+      "accent": "#60A5FA",
+      "pack_keywords": [
+        "chrono",
+        "ctjot"
+      ],
+      "pack_browse_url": "https://github.com/topics/poptracker-pack?q=chrono+trigger"
+    },
+    {
+      "id": "ff6",
+      "title": "Final Fantasy VI",
+      "category": "Other SNES",
+      "tagline": "Open-world FF6 — recruit heroes & espers to take on Kefka.",
+      "web_url": "https://ff6worldscollide.com",
+      "web_label": "Open ff6worldscollide.com",
+      "boxart_name": "Final Fantasy III (USA)",
+      "accent": "#C084FC",
+      "pack_keywords": [
+        "ff6",
+        "worlds collide",
+        "final fantasy"
+      ],
+      "github_pack_repo": "Llisandur/FF6-Worlds-Collide-PopTracker-pack"
+    },
+    {
+      "id": "soul_blazer",
+      "title": "Soul Blazer",
+      "category": "Soul Blazer",
+      "tagline": "Action-RPG lair & soul randomizer with full map auto-tracking.",
+      "web_url": "https://github.com/Orphis/SoulBlazerRandomizer/releases",
+      "web_label": "Open Soul Blazer Rando",
+      "boxart_name": "Soul Blazer (USA)",
+      "accent": "#F472B6",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "soul blazer",
+        "soulblazer"
+      ],
+      "poptracker_uid": "soulblazer-wolfman"
+    },
+    {
+      "id": "iogr",
+      "title": "Illusion of Gaia",
+      "category": "Illusion of Gaia",
+      "tagline": "Shuffled Red Jewels, dark spaces, and abilities across the globe.",
+      "web_url": "https://iogr.net",
+      "web_label": "Open iogr.net",
+      "boxart_name": "Illusion of Gaia (USA)",
+      "accent": "#2DD4BF",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "illusion of gaia",
+        "iogr",
+        "gaia"
+      ],
+      "pack_browse_url": "https://github.com/topics/poptracker-pack?q=illusion+of+gaia"
+    },
+    {
+      "id": "som",
+      "title": "Secret of Mana",
+      "category": "Secret of Mana",
+      "tagline": "Open-world Mana Seeds, weapons, and magic spirits randomized.",
+      "web_url": "https://secretofmana.randomizer.app",
+      "web_label": "Open Secret of Mana Rando",
+      "boxart_name": "Secret of Mana (USA)",
+      "accent": "#34D399",
+      "pack_keywords": [
+        "secret of mana",
+        "som_open"
+      ],
+      "poptracker_uid": "som_open_mode_map"
+    },
+    {
+      "id": "earthbound",
+      "title": "EarthBound",
+      "category": "Other SNES",
+      "tagline": "Quirky RPG randomizer with shuffled sanctuaries & key items.",
+      "web_url": "https://archipelago.gg/games/EarthBound/info/en",
+      "web_label": "Open EarthBound AP",
+      "boxart_name": "EarthBound (USA)",
+      "accent": "#FB7185",
+      "pack_keywords": [
+        "earthbound",
+        "ebpoptracker"
+      ],
+      "github_pack_repo": "PinkSwitch/earthbound_poptracker"
+    },
+    {
+      "id": "mmx",
+      "title": "Mega Man X",
+      "category": "Mega Man X",
+      "tagline": "Shuffled Maverick weapons, armor capsules, and Heart Tanks.",
+      "web_url": "https://archipelago.gg/games/Mega%20Man%20X/info/en",
+      "web_label": "Open Mega Man X AP",
+      "boxart_name": "Mega Man X (USA)",
+      "accent": "#3B82F6",
+      "pack_keywords": [
+        "mega man x",
+        "megamanx-",
+        "mmx1",
+        "mmx_"
+      ],
+      "github_pack_repo": "BrianCumminger/megamanx-ap-poptracker"
+    },
+    {
+      "id": "mmx2",
+      "title": "Mega Man X2",
+      "category": "Mega Man X",
+      "tagline": "X-Hunters, Zero parts, and armor upgrades randomized across stages.",
+      "web_url": "https://archipelago.gg/games/Mega%20Man%20X2/info/en",
+      "web_label": "Open Mega Man X2 AP",
+      "boxart_name": "Mega Man X2 (USA)",
+      "accent": "#2563EB",
+      "pack_keywords": [
+        "mega man x2",
+        "megamanx2",
+        "mmx2"
+      ],
+      "github_pack_repo": "BrianCumminger/megamanx2-ap-poptracker"
+    },
+    {
+      "id": "mmx3",
+      "title": "Mega Man X3",
+      "category": "Mega Man X",
+      "tagline": "Ride Armors, Hyper Chips, and Maverick stages shuffled in AP.",
+      "web_url": "https://archipelago.gg/games/Mega%20Man%20X3/info/en",
+      "web_label": "Open Mega Man X3 AP",
+      "boxart_name": "Mega Man X3 (USA)",
+      "accent": "#60A5FA",
+      "pack_keywords": [
+        "mega man x3",
+        "megamanx3",
+        "mmx3"
+      ],
+      "github_pack_repo": "BrianCumminger/megamanx3-ap-poptracker"
+    },
+    {
+      "id": "ff4fe",
+      "title": "Final Fantasy IV",
+      "category": "Other SNES",
+      "tagline": "Open-world FF4 — find key items, party members, and beat Zeromus.",
+      "web_url": "https://ff4fe.com",
+      "web_label": "Open ff4fe.com",
+      "boxart_name": "Final Fantasy II (USA)",
+      "accent": "#818CF8",
+      "pack_keywords": [
+        "ff4",
+        "free enterprise",
+        "ff4fe"
+      ],
+      "pack_browse_url": "https://github.com/topics/poptracker-pack?q=ff4fe"
+    },
+    {
+      "id": "ffmq",
+      "title": "Final Fantasy Mystic Quest",
+      "category": "Other SNES",
+      "tagline": "Fast, approachable RPG randomizer with shuffled Focus Towers & gear.",
+      "web_url": "https://ffmqrando.net",
+      "web_label": "Open ffmqrando.net",
+      "boxart_name": "Final Fantasy - Mystic Quest (USA)",
+      "accent": "#A3E635",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "mystic quest",
+        "ffmq"
+      ],
+      "github_pack_repo": "D-Skye/ffmq-ap-poptracker"
+    },
+    {
+      "id": "dkc1",
+      "title": "Donkey Kong Country",
+      "category": "Donkey Kong Country",
+      "tagline": "Shuffled Kong buddies, animal crates, and levels across DK Island.",
+      "web_url": "https://archipelago.gg/games",
+      "web_label": "Open Archipelago Games",
+      "boxart_name": "Donkey Kong Country (USA)",
+      "accent": "#EAB308",
+      "pack_keywords": [
+        "dkc1",
+        "donkey kong country ("
+      ],
+      "pack_browse_url": "https://github.com/topics/poptracker-pack?q=donkey+kong+country"
+    },
+    {
+      "id": "dkc2",
+      "title": "Donkey Kong Country 2: Diddy's Kong Quest",
+      "category": "Donkey Kong Country",
+      "tagline": "Randomized Kremkoins, DK Coins, and Crocodile Isle stages.",
+      "web_url": "https://archipelago.gg/games",
+      "web_label": "Open Archipelago Games",
+      "boxart_name": "Donkey Kong Country 2 - Diddy's Kong Quest (USA) (En,Fr)",
+      "accent": "#F97316",
+      "pack_keywords": [
+        "dkc2",
+        "diddy"
+      ],
+      "pack_browse_url": "https://github.com/topics/poptracker-pack?q=dkc2"
+    },
+    {
+      "id": "dkc3",
+      "title": "Donkey Kong Country 3: Dixie Kong's Double Trouble!",
+      "category": "Donkey Kong Country",
+      "tagline": "Shuffled Bonus Coins, Banana Birds, and boss worlds in Archipelago.",
+      "web_url": "https://archipelago.gg/games/Donkey%20Kong%20Country%203/info/en",
+      "web_label": "Open DKC3 Archipelago",
+      "boxart_name": "Donkey Kong Country 3 - Dixie Kong's Double Trouble! (USA) (En,Fr)",
+      "accent": "#F59E0B",
+      "pack_keywords": [
+        "donkey kong country 3",
+        "dkc3"
+      ],
+      "github_pack_repo": "PoryGone/DKC3_AP_Tracker"
+    },
+    {
+      "id": "yoshis_island",
+      "title": "Super Mario World 2: Yoshi's Island",
+      "category": "Super Mario World",
+      "tagline": "Randomized stages, castles, and collectibles across all 6 worlds.",
+      "web_url": "https://archipelago.gg/games/Yoshi's%20Island/info/en",
+      "web_label": "Open Yoshi's Island AP",
+      "boxart_name": "Super Mario World 2 - Yoshi's Island (USA)",
+      "accent": "#4ADE80",
+      "pack_keywords": [
+        "yoshi"
+      ],
+      "github_pack_repo": "Radagast81/yoshis-island-tracker"
+    },
+    {
+      "id": "lufia2",
+      "title": "Lufia II: Rise of the Sinistrals",
+      "category": "Other SNES",
+      "tagline": "Endless 99-floor roguelike dungeon randomizer with Iris Treasures.",
+      "web_url": "https://archipelago.gg/games/Lufia%20II%20Ancient%20Cave/info/en",
+      "web_label": "Open Lufia II AP",
+      "boxart_name": "Lufia II - Rise of the Sinistrals (USA)",
+      "accent": "#38BDF8",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "lufia",
+        "ancient cave"
+      ],
+      "pack_browse_url": "https://github.com/topics/poptracker-pack?q=lufia"
+    },
+    {
+      "id": "evermore",
+      "title": "Secret of Evermore",
+      "category": "Secret of Mana",
+      "tagline": "Evermizer — randomized Alchemy formulas, bosses, and call beads.",
+      "web_url": "https://evermizer.com",
+      "web_label": "Open evermizer.com",
+      "boxart_name": "Secret of Evermore (USA)",
+      "accent": "#FB923C",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "evermore",
+        "evermizer"
+      ],
+      "poptracker_uid": "evermizer"
+    },
+    {
+      "id": "kss",
+      "title": "Kirby Super Star",
+      "category": "Other SNES",
+      "tagline": "Shuffled Copy Abilities, Treasures, and sub-games across Dream Land.",
+      "web_url": "https://archipelago.gg/games",
+      "web_label": "Open Archipelago Games",
+      "boxart_name": "Kirby Super Star (USA)",
+      "accent": "#F472B6",
+      "pack_keywords": [
+        "kirby super star",
+        "kss"
+      ],
+      "pack_browse_url": "https://github.com/topics/poptracker-pack?q=kirby+super+star"
+    },
+    {
+      "id": "kdl3",
+      "title": "Kirby's Dream Land 3",
+      "category": "Other SNES",
+      "tagline": "Official Archipelago rando — Heart Stars, animal friends & stages.",
+      "web_url": "https://archipelago.gg/games/Kirby's%20Dream%20Land%203/info/en",
+      "web_label": "Open Kirby DL3 AP",
+      "boxart_name": "Kirby's Dream Land 3 (USA)",
+      "accent": "#EC4899",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "dream land 3",
+        "kirbydl3",
+        "kdl3"
+      ],
+      "github_pack_repo": "ZobeePlays/KirbyDL3-Archipelago-Tracker"
+    },
+    {
+      "id": "sm64",
+      "title": "Super Mario 64",
+      "category": "Super Mario 64",
+      "tagline": "Randomized Power Stars, caps, cannons, and castle doors.",
+      "web_url": "https://archipelago.gg/games/Super%20Mario%2064/info/en",
+      "web_label": "Open SM64 Archipelago",
+      "boxart_name": "Super Mario 64 (USA)",
+      "accent": "#EF4444",
+      "console": "N64",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "super mario 64",
+        "sm64"
+      ],
+      "pack_browse_url": "https://github.com/topics/poptracker-pack?q=super+mario+64"
+    },
+    {
+      "id": "paper_mario",
+      "title": "Paper Mario",
+      "category": "Paper Mario",
+      "tagline": "Shuffled Star Spirits, partners, badges, and key items across Mushroom Kingdom.",
+      "web_url": "https://pm64randomizer.com",
+      "web_label": "Open pm64randomizer.com",
+      "boxart_name": "Paper Mario (USA)",
+      "accent": "#F97316",
+      "console": "N64",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "paper mario",
+        "pm64"
+      ],
+      "pack_browse_url": "https://github.com/topics/poptracker-pack?q=paper+mario"
+    },
+    {
+      "id": "banjo_kazooie",
+      "title": "Banjo-Kazooie",
+      "category": "Banjo-Kazooie",
+      "tagline": "Randomized Jiggies, Notes, Mumbo tokens, and moves in Spiral Mountain.",
+      "web_url": "https://archipelago.gg/games",
+      "web_label": "Open Archipelago Games",
+      "boxart_name": "Banjo-Kazooie (USA)",
+      "accent": "#FACC15",
+      "console": "N64",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "banjo",
+        "kazooie"
+      ],
+      "pack_browse_url": "https://github.com/topics/poptracker-pack?q=banjo+kazooie"
+    },
+    {
+      "id": "pokemon_emerald",
+      "title": "Pokémon Emerald",
+      "category": "Pokémon Emerald",
+      "tagline": "Massive Archipelago & standalone rando — gyms, HMs, and wild encounters.",
+      "web_url": "https://archipelago.gg/games/Pokemon%20Emerald/info/en",
+      "web_label": "Open Pokémon Emerald AP",
+      "boxart_name": "Pokemon - Emerald Version (USA, Europe)",
+      "accent": "#10B981",
+      "console": "GBA",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "emerald",
+        "pokeemerald"
+      ],
+      "pack_browse_url": "https://github.com/topics/poptracker-pack?q=pokemon+emerald"
+    },
+    {
+      "id": "minish_cap",
+      "title": "The Legend of Zelda: The Minish Cap",
+      "category": "The Minish Cap",
+      "tagline": "Shuffled Elements, Kinstones, and dungeon items across Hyrule.",
+      "web_url": "https://tmcr.app",
+      "web_label": "Open Minish Cap Rando",
+      "boxart_name": "Legend of Zelda, The - The Minish Cap (USA)",
+      "accent": "#4ADE80",
+      "console": "GBA",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "minish cap",
+        "tmc"
+      ],
+      "pack_browse_url": "https://github.com/topics/poptracker-pack?q=minish+cap"
+    },
+    {
+      "id": "metroid_zm",
+      "title": "Metroid: Zero Mission",
+      "category": "Metroid Zero Mission",
+      "tagline": "Fast-paced GBA Metroid item & area randomizer.",
+      "web_url": "https://archipelago.gg/games",
+      "web_label": "Open Zero Mission AP",
+      "boxart_name": "Metroid - Zero Mission (USA)",
+      "accent": "#FB923C",
+      "console": "GBA",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "zero mission",
+        "mzm"
+      ],
+      "pack_browse_url": "https://github.com/topics/poptracker-pack?q=zero+mission"
+    },
+    {
+      "id": "metroid_fusion",
+      "title": "Metroid Fusion",
+      "category": "Metroid Fusion",
+      "tagline": "Open-sector BSL Station randomizer with shuffled beam & suit upgrades.",
+      "web_url": "https://archipelago.gg/games",
+      "web_label": "Open Metroid Fusion AP",
+      "boxart_name": "Metroid Fusion (USA)",
+      "accent": "#38BDF8",
+      "console": "GBA",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "metroid fusion",
+        "mars"
+      ],
+      "pack_browse_url": "https://github.com/topics/poptracker-pack?q=metroid+fusion"
+    },
+    {
+      "id": "aria_of_sorrow",
+      "title": "Castlevania: Aria of Sorrow",
+      "category": "Aria of Sorrow",
+      "tagline": "Shuffled Tactical Souls, weapons, and boss relics across Dracula's Castle.",
+      "web_url": "https://aosrando.surge.sh",
+      "web_label": "Open Aria of Sorrow Rando",
+      "boxart_name": "Castlevania - Aria of Sorrow (USA)",
+      "accent": "#A855F7",
+      "console": "GBA",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "aria of sorrow",
+        "aos"
+      ],
+      "pack_browse_url": "https://github.com/topics/poptracker-pack?q=aria+of+sorrow"
+    },
+    {
+      "id": "mlss",
+      "title": "Mario & Luigi: Superstar Saga",
+      "category": "Superstar Saga",
+      "tagline": "Randomized Beanstar pieces, Bros. Moves, and Beanbean Kingdom treasures.",
+      "web_url": "https://archipelago.gg/games/Mario%20&%20Luigi%20Superstar%20Saga/info/en",
+      "web_label": "Open Superstar Saga AP",
+      "boxart_name": "Mario _ Luigi - Superstar Saga (USA)",
+      "accent": "#22C55E",
+      "console": "GBA",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "superstar saga",
+        "mlss"
+      ],
+      "pack_browse_url": "https://github.com/topics/poptracker-pack?q=superstar+saga"
+    },
+    {
+      "id": "zelda_nes",
+      "title": "The Legend of Zelda",
+      "category": "Zelda 1 (NES)",
+      "tagline": "The original 8-bit Zelda randomizer — overworld & 9 dungeons shuffled.",
+      "web_url": "https://archipelago.gg/games/The%20Legend%20of%20Zelda/info/en",
+      "web_label": "Open Zelda 1 AP",
+      "boxart_name": "Legend of Zelda, The (USA)",
+      "accent": "#EAB308",
+      "console": "NES",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "zelda 1",
+        "z1r",
+        "the legend of zelda"
+      ],
+      "pack_browse_url": "https://github.com/topics/poptracker-pack?q=zelda+1"
+    },
+    {
+      "id": "ff1_nes",
+      "title": "Final Fantasy",
+      "category": "Final Fantasy (NES)",
+      "tagline": "Classic 4-Light-Warriors randomizer — shuffled key items, shops, and orbs.",
+      "web_url": "https://finalfantasyrandomizer.com",
+      "web_label": "Open finalfantasyrandomizer.com",
+      "boxart_name": "Final Fantasy (USA)",
+      "accent": "#60A5FA",
+      "console": "NES",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "final fantasy 1",
+        "ff1",
+        "ffr"
+      ],
+      "pack_browse_url": "https://github.com/topics/poptracker-pack?q=final+fantasy+randomizer"
+    },
+    {
+      "id": "smb3",
+      "title": "Super Mario Bros. 3",
+      "category": "Super Mario Bros. 3",
+      "tagline": "Shuffled stages, world maps, power-ups, and fortress keys.",
+      "web_url": "https://archipelago.gg/games",
+      "web_label": "Open SMB3 Archipelago",
+      "boxart_name": "Super Mario Bros. 3 (USA)",
+      "accent": "#F59E0B",
+      "console": "NES",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "smb3",
+        "mario bros. 3",
+        "mario bros 3"
+      ],
+      "pack_browse_url": "https://github.com/topics/poptracker-pack?q=smb3"
+    },
+    {
+      "id": "mm2_nes",
+      "title": "Mega Man 2",
+      "category": "Mega Man 2",
+      "tagline": "Randomized Robot Master weapons, items 1-3, and Wily Fortress stages.",
+      "web_url": "https://archipelago.gg/games/Mega%20Man%202/info/en",
+      "web_label": "Open Mega Man 2 AP",
+      "boxart_name": "Mega Man 2 (USA)",
+      "accent": "#3B82F6",
+      "console": "NES",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "mega man 2",
+        "mm2"
+      ],
+      "pack_browse_url": "https://github.com/topics/poptracker-pack?q=mega+man+2"
+    },
+    {
+      "id": "ladx",
+      "title": "The Legend of Zelda: Link's Awakening DX",
+      "category": "Link's Awakening DX",
+      "tagline": "Shuffled Instruments of the Sirens, dungeon keys, and Koholint treasures.",
+      "web_url": "https://ladxr.daid.eu",
+      "web_label": "Open ladxr.daid.eu",
+      "boxart_name": "Legend of Zelda, The - Link's Awakening DX (USA, Europe) (SGB Enhanced) (GB Compatible)",
+      "accent": "#34D399",
+      "console": "GB/GBC",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "awakening",
+        "ladx"
+      ],
+      "pack_browse_url": "https://github.com/topics/poptracker-pack?q=links+awakening"
+    },
+    {
+      "id": "pokemon_crystal",
+      "title": "Pokémon Crystal",
+      "category": "Pokémon Crystal",
+      "tagline": "Johto & Kanto randomized — badges, HMs, trainers, and Pokégear cards.",
+      "web_url": "https://archipelago.gg/games",
+      "web_label": "Open Pokémon Crystal AP",
+      "boxart_name": "Pokemon - Crystal Version (USA)",
+      "accent": "#38BDF8",
+      "console": "GB/GBC",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "crystal",
+        "pokecrystal"
+      ],
+      "pack_browse_url": "https://github.com/topics/poptracker-pack?q=pokemon+crystal"
+    },
+    {
+      "id": "sonic1",
+      "title": "Sonic the Hedgehog",
+      "category": "Sonic the Hedgehog",
+      "tagline": "Shuffled Chaos Emeralds, zones, and acts across South Island.",
+      "web_url": "https://archipelago.gg/games",
+      "web_label": "Open Archipelago Games",
+      "boxart_name": "Sonic The Hedgehog (USA, Europe)",
+      "accent": "#2563EB",
+      "console": "Genesis",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "sonic 1",
+        "sonic the hedgehog"
+      ],
+      "pack_browse_url": "https://github.com/topics/poptracker-pack?q=sonic"
+    },
+    {
+      "id": "landstalker",
+      "title": "Landstalker: The Treasures of King Nole",
+      "category": "Landstalker",
+      "tagline": "Randstalker — isometric Genesis action-RPG randomizer with Archipelago.",
+      "web_url": "https://randstalker.com",
+      "web_label": "Open randstalker.com",
+      "boxart_name": "Landstalker (USA)",
+      "accent": "#2DD4BF",
+      "console": "Genesis",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "landstalker",
+        "randstalker"
+      ],
+      "pack_browse_url": "https://github.com/topics/poptracker-pack?q=landstalker"
+    },
+    {
+      "id": "sotn",
+      "title": "Castlevania: Symphony of the Night",
+      "category": "Symphony of the Night",
+      "tagline": "Classic Metroidvania randomizer — shuffled relics, equipment, and bosses.",
+      "web_url": "https://sotn.io",
+      "web_label": "Open sotn.io",
+      "boxart_name": "Castlevania - Symphony of the Night (USA)",
+      "accent": "#C084FC",
+      "console": "PS1",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "symphony of the night",
+        "sotn"
+      ],
+      "pack_browse_url": "https://github.com/topics/poptracker-pack?q=symphony+of+the+night"
+    }
+  ]
+}

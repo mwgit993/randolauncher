@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""Cross-platform path constants and detached process helpers for Rando Launcher."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+SCRIPT_DIR = Path(__file__).resolve().parent.parent
+APP_DIR = (
+    SCRIPT_DIR.parent
+    if SCRIPT_DIR.name == "snes-randomizer-launcher" and (SCRIPT_DIR.parent / "A Link to the Past").is_dir()
+    else SCRIPT_DIR
+)
+BIN_DIR = APP_DIR / "bin"
+PREFS_PATH = APP_DIR / "launcher-prefs.json"
+RUNS_PATH = APP_DIR / "runs.json"
+STATE_PATH = APP_DIR / "timer-state.json"
+AP_ROOMS_PATH = APP_DIR / "ap-rooms.json"
+MSU_DIR = APP_DIR / "MSU-1 Packs"
+MSU_ACTIVE_PATH = APP_DIR / ".msu-active.json"
+PRESETS_TRACKED_PATH = SCRIPT_DIR / "alttpr-presets.json"
+PRESETS_DECK_PATH = APP_DIR / "alttpr-presets-deck.json"
+RA_APPEND_CFG = APP_DIR / "retroarch-rando.cfg"
+ICON_PATH = SCRIPT_DIR / ("snes-rando.ico" if os.name == "nt" else "snes-rando.png")
+TIMER_PATH = SCRIPT_DIR / "snes-timer.py"
+AP_OVERLAY_PATH = SCRIPT_DIR / "ap-overlay.py"
+SPLIT_EDITOR_PATH = SCRIPT_DIR / "split_editor.py"
+SNAPPER_PATH = SCRIPT_DIR / "kwin_snap.py"
+ROLLER_PATH = SCRIPT_DIR / "roll_alttpr.py"
+
+if os.name == "nt":
+    POPTRACKER_CFG = Path(os.environ.get("APPDATA", str(Path.home() / "AppData" / "Roaming"))) / "PopTracker" / "PopTracker.json"
+    POPTRACKER_BIN = APP_DIR / "tools" / "poptracker" / "poptracker.exe"
+    SNI_BIN = APP_DIR / "tools" / "sni" / "sni.exe"
+    SNES9X_BIN = APP_DIR / "tools" / "snes9x-1.63-nwa-win32-x64" / "snes9x-x64.exe"
+    _AP_CANDIDATES = [
+        Path(r"C:\ProgramData\Archipelago\ArchipelagoSNIClient.exe"),
+        Path(r"C:\ProgramData\Archipelago\ArchipelagoLauncher.exe"),
+    ]
+    ARCHIPELAGO_BIN = next((p for p in _AP_CANDIDATES if p.is_file()), _AP_CANDIDATES[0])
+    RA_CORES_DIR = Path(r"C:\RetroArch-Win64\cores")
+else:
+    POPTRACKER_CFG = Path.home() / ".config" / "PopTracker" / "PopTracker.json"
+    POPTRACKER_BIN = BIN_DIR / "PopTracker.AppImage"
+    SNI_BIN = BIN_DIR / "sni"
+    SNES9X_BIN = BIN_DIR / "snes9x"
+    _AP_CANDIDATES = [
+        Path.home() / "Games" / "Archipelago.AppImage",
+        Path.home() / "Applications" / "Archipelago_0.6.6_linux-x86_64.AppImage",
+        *sorted((Path.home() / "Applications").glob("Archipelago*.AppImage")),
+        *sorted((Path.home() / "Games").glob("Archipelago*.AppImage")),
+    ]
+    ARCHIPELAGO_BIN = next((p for p in _AP_CANDIDATES if p.is_file()), _AP_CANDIDATES[0])
+    RA_CORES_DIR = Path.home() / ".var" / "app" / "org.libretro.RetroArch" / "config" / "retroarch" / "cores"
+
+BIZHAWK_CMD = [
+    str(Path.home() / ".local" / "bin" / "distrobox-enter"),
+    "BizHawkDistro",
+    "--",
+    str(Path.home() / "Games" / "BizHawk" / "EmuHawkMono.sh"),
+]
+
+
+def _win_pythonw() -> str:
+    if os.name == "nt":
+        pw = Path(sys.executable).with_name("pythonw.exe")
+        if pw.is_file():
+            return str(pw)
+    return sys.executable
+
+
+def _popen_detached(cmd: list[str], **extra) -> subprocess.Popen:
+    kwargs = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+    kwargs.update(extra)
+    if os.name == "nt":
+        kwargs.setdefault("creationflags", getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    else:
+        kwargs.setdefault("start_new_session", True)
+    return subprocess.Popen(cmd, **kwargs)
+
+
+def open_path_native(target: str) -> None:
+    if os.name == "nt":
+        os.startfile(target)
+    else:
+        subprocess.Popen(["xdg-open", target], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+

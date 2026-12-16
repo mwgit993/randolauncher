@@ -1,0 +1,465 @@
+#!/usr/bin/env python3
+"""Headless backend logic: JSON/JSONC I/O, PopTracker discovery, ROM scanning, MSU-1, and process control."""
+
+from __future__ import annotations
+
+import json
+import os
+import random
+import re
+import shutil
+import subprocess
+import time
+import zipfile
+from pathlib import Path
+
+from core.paths import (
+    APP_DIR,
+    BIN_DIR,
+    MSU_ACTIVE_PATH,
+    MSU_DIR,
+    POPTRACKER_CFG,
+    PRESETS_DECK_PATH,
+    PRESETS_TRACKED_PATH,
+    SCRIPT_DIR,
+)
+from game_catalog import SNES_CATALOG
+from rando_sync import run_sync
+
+GAME_FILTERS = [
+    "All SNES Games",
+    "A Link to the Past",
+    "Super Metroid",
+    "SMZ3",
+    "Super Mario World",
+    "Super Mario RPG",
+    "Soul Blazer",
+    "Mega Man X",
+    "Illusion of Gaia",
+    "Secret of Mana",
+]
+
+
+def strip_jsonc(raw: str) -> str:
+    """Strip // and /* */ comments and trailing commas from JSONC manifests."""
+    # Remove block comments
+    raw = re.sub(r"/\*.*?\*/", "", raw, flags=re.DOTALL)
+    # Remove // comments not inside quotes
+    lines = []
+    for line in raw.splitlines():
+        in_str = False
+        esc = False
+        out = []
+        i = 0
+        while i < len(line):
+            ch = line[i]
+            if esc:
+                out.append(ch)
+                esc = False
+            elif ch == "\\" and in_str:
+                out.append(ch)
+                esc = True
+            elif ch == '"':
+                in_str = not in_str
+                out.append(ch)
+            elif not in_str and ch == "/" and i + 1 < len(line) and line[i + 1] == "/":
+                break
+            else:
+                out.append(ch)
+            i += 1
+        lines.append("".join(out))
+    cleaned = "\n".join(lines)
+    cleaned = re.sub(r",\s*([}\]])", r"\1", cleaned)
+    return cleaned
+
+
+def load_json_file(path: Path, default):
+    if not path.is_file():
+        return default
+    try:
+        return json.loads(path.read_text(encoding="utf-8-sig"))
+    except Exception:
+        return default
+
+
+def save_json_file(path: Path, data) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+
+def discover_poptracker_packs() -> list[dict]:
+    """Auto-discover PopTracker packs (.zip and directories) across standard locations."""
+    search_dirs = [
+        APP_DIR / "tools" / "poptracker" / "packs",
+        Path.home() / "Documents" / "My Games" / "emu" / "poptracker" / "packs",
+        Path.home() / "PopTracker" / "packs",
+        Path.home() / ".local" / "share" / "PopTracker" / "packs",
+        BIN_DIR / "packs",
+    ]
+    found: list[dict] = []
+    seen_keys: set[tuple[str, str]] = set()
+
+    def parse_manifest(raw_bytes: bytes, pack_path: Path) -> None:
+        try:
+            text = strip_jsonc(raw_bytes.decode("utf-8-sig", errors="replace"))
+            m = json.loads(text)
+        except Exception:
+            return
+        name = m.get("name") or pack_path.stem
+        uid = m.get("package_uid") or m.get("uid") or pack_path.stem
+        version = str(m.get("package_version") or m.get("version") or "")
+        variants = m.get("variants") or {}
+        if isinstance(variants, dict) and variants:
+            for vkey, vmeta in variants.items():
+                disp = vmeta.get("display_name", vkey) if isinstance(vmeta, dict) else str(vkey)
+                dedup = (str(pack_path.resolve()), vkey)
+                if dedup in seen_keys:
+                    continue
+                seen_keys.add(dedup)
+                label = f"{name} — {disp}" if disp != name else name
+                found.append({
+                    "label": label,
+                    "name": name,
+                    "path": str(pack_path),
+                    "uid": uid,
+                    "variant": vkey,
+                    "version": version,
+                })
+        else:
+            dedup = (str(pack_path.resolve()), "")
+            if dedup not in seen_keys:
+                seen_keys.add(dedup)
+                found.append({
+                    "label": name,
+                    "name": name,
+                    "path": str(pack_path),
+                    "uid": uid,
+                    "variant": "",
+                    "version": version,
+                })
+
+    for d in search_dirs:
+        if not d.is_dir():
+            continue
+        for entry in sorted(d.iterdir()):
+            if entry.is_file() and entry.suffix.lower() == ".zip":
+                try:
+                    with zipfile.ZipFile(entry, "r") as z:
+                        manifests = [n for n in z.namelist() if n.endswith("manifest.json")]
+                        if manifests:
+                            manifests.sort(key=len)
+                            parse_manifest(z.read(manifests[0]), entry)
+                except Exception:
+                    continue
+            elif entry.is_dir():
+                mf = entry / "manifest.json"
+                if mf.is_file():
+                    parse_manifest(mf.read_bytes(), entry)
+
+    found.sort(key=lambda p: p["label"].lower())
+    return found
+
+
+def infer_game_from_rom(rom_path: Path) -> str:
+    low = str(rom_path).lower()
+    if any(k in low for k in ("link to the past", "alttp", "keysanity", "ganon", "zelda")):
+        return "A Link to the Past"
+    if "soul blazer" in low or "soulblazer" in low:
+        return "Soul Blazer"
+    if "mega man" in low or "megaman" in low or "mmx" in low:
+        return "Mega Man X"
+    if "mario" in low or "smw" in low:
+        return "Super Mario World"
+    if "gaia" in low:
+        return "Illusion of Gaia"
+    return "All SNES Games"
+
+
+def best_pack_for_game(game: str, packs: list[dict], prefs: dict) -> int:
+    if not packs:
+        return -1
+    # Check remembered preference first
+    saved = prefs.get("game_packs", {}).get(game)
+    if saved:
+        for i, p in enumerate(packs):
+            if p["path"] == saved.get("path") and p["variant"] == saved.get("variant"):
+                return i
+
+    # Smart auto-match
+    g = game.lower()
+    keywords = {
+        "a link to the past": ["link to the past", "alttp"],
+        "soul blazer": ["soul blazer", "soulblazer"],
+        "mega man x": ["mega man", "mmx"],
+        "super mario world": ["mario world", "smw"],
+        "illusion of gaia": ["gaia"],
+    }.get(g, [])
+
+    candidates = []
+    for i, p in enumerate(packs):
+        hay = f"{p['label']} {p['uid']} {p['path']}".lower()
+        if any(k in hay for k in keywords):
+            score = 10
+            if g == "a link to the past" and "snes" in p["variant"].lower() and "race" not in p["variant"].lower():
+                score += 20
+            if g == "soul blazer" and "items_equipment-map_simple" == p["variant"]:
+                score += 15
+            candidates.append((score, i))
+    if candidates:
+        candidates.sort(reverse=True)
+        return candidates[0][1]
+    return 0
+
+
+
+def scan_roms(game_filter: str) -> list[Path]:
+    exts = {".sfc", ".smc", ".nes", ".gb", ".gbc", ".gba", ".z64", ".n64", ".v64", ".md", ".gen", ".chd", ".cue", ".iso", ".pbp"}
+    dirs: list[Path] = []
+    if game_filter == "All SNES Games":
+        for g in GAME_FILTERS[1:]:
+            d = APP_DIR / g
+            if d.is_dir():
+                dirs.append(d)
+        # Also include Desktop ALttP folder if present
+        desk_alttp = Path.home() / "Desktop" / "Emulation & Randomizers" / "A Link to the Past Randomizer ROMs"
+        if desk_alttp.is_dir():
+            dirs.append(desk_alttp)
+    else:
+        cand_names = [game_filter]
+        for entry in SNES_CATALOG:
+            if entry.title.lower() == game_filter.lower() or entry.category.lower() == game_filter.lower():
+                if entry.category not in cand_names:
+                    cand_names.append(entry.category)
+                if entry.title not in cand_names:
+                    cand_names.append(entry.title)
+        for cname in cand_names:
+            d = APP_DIR / cname
+            if d.is_dir() and d not in dirs:
+                dirs.append(d)
+        if any("link to the past" in c.lower() for c in cand_names):
+            desk_alttp = Path.home() / "Desktop" / "Emulation & Randomizers" / "A Link to the Past Randomizer ROMs"
+            if desk_alttp.is_dir():
+                dirs.append(desk_alttp)
+
+    roms: list[Path] = []
+    seen: set[str] = set()
+    for d in dirs:
+        for root_dir, _, files in os.walk(d):
+            for fn in files:
+                p = Path(root_dir) / fn
+                if p.suffix.lower() in exts:
+                    key = str(p.resolve())
+                    if key not in seen:
+                        seen.add(key)
+                        roms.append(p)
+    roms.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    return roms
+
+
+def list_msu_packs() -> list[Path]:
+    if not MSU_DIR.is_dir():
+        return []
+    packs = []
+    for d in sorted(MSU_DIR.iterdir()):
+        if d.is_dir() and any(f.suffix.lower() == ".pcm" for f in d.iterdir() if f.is_file()):
+            packs.append(d)
+    return packs
+
+
+def cleanup_msu_links() -> None:
+    active = load_json_file(MSU_ACTIVE_PATH, [])
+    for p_str in active:
+        p = Path(p_str)
+        try:
+            if p.is_symlink() or p.is_file():
+                p.unlink()
+        except OSError:
+            pass
+    try:
+        if MSU_ACTIVE_PATH.is_file():
+            MSU_ACTIVE_PATH.unlink()
+    except OSError:
+        pass
+
+
+def apply_msu_pack(rom_path: Path, msu_choice: str) -> None:
+    cleanup_msu_links()
+    if not msu_choice or msu_choice == "None":
+        return
+    packs = list_msu_packs()
+    if not packs:
+        return
+    if msu_choice == "Random Installed Pack":
+        pack_dir = random.choice(packs)
+    else:
+        pack_dir = MSU_DIR / msu_choice
+        if not pack_dir.is_dir():
+            return
+
+    rom_dir = rom_path.parent
+    rom_base = rom_path.stem
+    created: list[str] = []
+
+    # Create empty <RomBase>.msu if pack has one or touch a marker
+    msu_target = rom_dir / f"{rom_base}.msu"
+    src_msus = [f for f in pack_dir.iterdir() if f.is_file() and f.suffix.lower() == ".msu"]
+    if not msu_target.exists():
+        if src_msus:
+            os.symlink(src_msus[0], msu_target)
+        else:
+            msu_target.write_bytes(b"")
+        created.append(str(msu_target))
+
+    for f in pack_dir.iterdir():
+        if f.is_file() and f.suffix.lower() == ".pcm":
+            m = re.search(r"-(\d+)\.pcm$", f.name, re.IGNORECASE)
+            if not m:
+                continue
+            track_num = m.group(1)
+            dst = rom_dir / f"{rom_base}-{track_num}.pcm"
+            if not dst.exists():
+                os.symlink(f, dst)
+                created.append(str(dst))
+
+    save_json_file(MSU_ACTIVE_PATH, created)
+
+
+def update_poptracker_config(pack: dict | None, at_uri: str | None = None, at_slot: str | None = None) -> None:
+    cfg = load_json_file(POPTRACKER_CFG, {})
+    if pack:
+        cfg["pack"] = {
+            "path": pack["path"],
+            "uid": pack["uid"],
+            "variant": pack["variant"],
+            "version": pack["version"],
+        }
+    if at_uri is not None:
+        cfg["at_uri"] = at_uri
+    if at_slot is not None:
+        cfg["at_slot"] = at_slot
+    save_json_file(POPTRACKER_CFG, cfg)
+
+
+def close_all_apps() -> None:
+    if os.name == "nt":
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        for img in ("snes9x-x64.exe", "snes9x.exe", "retroarch.exe", "EmuHawk.exe", "poptracker.exe", "ArchipelagoSNIClient.exe"):
+            subprocess.run(["taskkill", "/IM", img], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
+        time.sleep(0.35)
+        for img in ("snes9x-x64.exe", "snes9x.exe", "retroarch.exe", "poptracker.exe", "sni.exe"):
+            subprocess.run(["taskkill", "/F", "/IM", img], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
+        try:
+            from kwin_snap import restore_plasma_panel
+            restore_plasma_panel()
+        except Exception:
+            pass
+        try:
+            run_sync()
+        except Exception:
+            pass
+        return
+    # Close PopTracker gracefully via KWin first so SDL2/OpenGL exits cleanly without a crash dialog
+    import tempfile
+    js = """
+(function() {
+    const wins = workspace.windowList();
+    for (let i = 0; i < wins.length; i++) {
+        const w = wins[i];
+        if (!w) continue;
+        const cls = String(w.resourceClass || "").toLowerCase();
+        const cap = String(w.caption || "").toLowerCase();
+        if (cls.indexOf("poptracker") !== -1 || cap.indexOf("poptracker") !== -1) {
+            w.closeWindow();
+        }
+    }
+})();
+"""
+    tmp = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".js", prefix="kwin_close_pt_", delete=False) as f:
+            f.write(js)
+            tmp = f.name
+        subprocess.run(["qdbus6", "org.kde.KWin", "/Scripting", "unloadScript", "snes_close_pt"],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
+        subprocess.run(["qdbus6", "org.kde.KWin", "/Scripting", "loadScript", tmp, "snes_close_pt"],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
+        subprocess.run(["qdbus6", "org.kde.KWin", "/Scripting", "start"],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
+        time.sleep(0.45)
+        subprocess.run(["qdbus6", "org.kde.KWin", "/Scripting", "unloadScript", "snes_close_pt"],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
+    except Exception:
+        pass
+    finally:
+        if tmp and os.path.exists(tmp):
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+
+    for pat in (
+        "[k]win_snap.py",
+        "[s]nes-timer.py",
+        "[a]p-overlay.py",
+        "[r]etroarch",
+        "[E]muHawk.exe",
+        "[s]nes9x",
+        "[A]rchipelago",
+        "[s]ni",
+    ):
+        subprocess.run(["pkill", "-fi", pat], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if subprocess.run(["pgrep", "-fi", "[p]optracker"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
+        time.sleep(0.3)
+        subprocess.run(["pkill", "-fi", "[p]optracker"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.run(["flatpak", "kill", "org.libretro.RetroArch"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.run(["qdbus6", "org.kde.KWin", "/Scripting", "unloadScript", "snes_rando_timer_pin"],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    marker = APP_DIR / ".taskbar-restore"
+    if marker.is_file():
+        subprocess.run(
+            ["qdbus6", "org.kde.plasmashell", "/PlasmaShell", "evaluateScript",
+             "for (var i = 0; i < panelIds.length; i++) panelById(panelIds[i]).hiding = 'none';"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        try:
+            marker.unlink()
+        except OSError:
+            pass
+
+
+def ensure_deck_presets() -> dict:
+    """Load Steam Deck ALTTPR presets (falling back to tracked alttpr-presets.json with Linux paths)."""
+    if PRESETS_DECK_PATH.is_file():
+        return load_json_file(PRESETS_DECK_PATH, {})
+    base = load_json_file(PRESETS_TRACKED_PATH, {})
+    base["output_dir"] = str(APP_DIR / "A Link to the Past")
+    if ":\\" in str(base.get("base_rom", "")):
+        base["base_rom"] = ""
+    save_json_file(PRESETS_DECK_PATH, base)
+    return base
+
+
+
+def filter_packs_for_game(game: str, all_packs: list[dict]) -> list[dict]:
+    """Return only PopTracker packs relevant to the selected SNES game."""
+    if not all_packs or not game or game == "All SNES Games":
+        return list(all_packs)
+    g = game.lower()
+    # Check catalog keywords first
+    cat_keywords: list[str] = []
+    for entry in SNES_CATALOG:
+        if entry.title.lower() == g or entry.category.lower() == g:
+            cat_keywords.extend(entry.pack_keywords)
+            if entry.poptracker_uid:
+                cat_keywords.append(entry.poptracker_uid.lower())
+    if not cat_keywords:
+        cat_keywords = [g]
+
+    matched = []
+    for p in all_packs:
+        hay = f"{p.get('uid', '')} {p.get('name', '')} {p.get('label', '')} {p.get('path', '')}".lower()
+        if any(k in hay for k in cat_keywords):
+            matched.append(p)
+    return matched
+
+
