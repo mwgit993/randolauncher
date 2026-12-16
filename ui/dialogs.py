@@ -203,9 +203,9 @@ class RollSeedDialog(QDialog):
         self.tier_group.setExclusive(True)
         self.tier_buttons: dict[str, QPushButton] = {}
         for tkey, tlabel in (
-            ("basic", f"Few Options ({cnt_basic})"),
-            ("standard", f"A Bit More ({cnt_std})"),
-            ("all", f"Everything ({cnt_all})"),
+            ("basic", f"Simple ({cnt_basic})"),
+            ("standard", f"More Options ({cnt_std})"),
+            ("all", f"All Options ({cnt_all})"),
         ):
             btn = QPushButton(tlabel)
             btn.setCheckable(True)

@@ -45,6 +45,12 @@ AP_DATA_DIR = (
 AP_HOST_YAML = AP_DATA_DIR / "host.yaml"
 AP_TEMPLATES_DIR = AP_DATA_DIR / "Players" / "Templates"
 AP_WORLDS_DIR = AP_DATA_DIR / "worlds"
+AP_CUSTOM_WORLDS_DIR = AP_DATA_DIR / "custom_worlds"
+AP_LIB_WORLDS_DIR = AP_DATA_DIR / "lib" / "worlds"
+
+CUSTOM_APWORLD_URLS: dict[str, str] = {
+    "soulblazer": "https://github.com/Tranquilite0/Archipelago-SoulBlazer/releases/download/v0.7.0/soulblazer.apworld",
+}
 
 
 @dataclass
@@ -119,14 +125,38 @@ def _ap_world_available(spec: GameRollerSpec) -> bool:
         return False
     if not spec.ap_requires_world:
         return True
-    # Check custom .apworld or generated template
+    # Check custom_worlds, worlds, lib/worlds, or generated template
     if (AP_TEMPLATES_DIR / f"{spec.ap_game_name}.yaml").is_file():
         return True
-    if AP_WORLDS_DIR.is_dir():
-        for f in AP_WORLDS_DIR.iterdir():
-            if f.name.lower().startswith(spec.ap_requires_world.lower()):
-                return True
+    for wdir in (AP_CUSTOM_WORLDS_DIR, AP_WORLDS_DIR, AP_LIB_WORLDS_DIR):
+        if wdir.is_dir():
+            for f in wdir.iterdir():
+                if f.name.lower().startswith(spec.ap_requires_world.lower()):
+                    return True
+    # Also allow rolling if we know how to auto-download the custom .apworld on demand
+    if spec.ap_requires_world.lower() in CUSTOM_APWORLD_URLS:
+        return True
     return False
+
+
+def _ensure_custom_apworld(world_prefix: str) -> None:
+    """Download a required custom .apworld into Archipelago's custom_worlds/ if missing."""
+    if not world_prefix:
+        return
+    for wdir in (AP_CUSTOM_WORLDS_DIR, AP_WORLDS_DIR, AP_LIB_WORLDS_DIR):
+        if wdir.is_dir():
+            for f in wdir.iterdir():
+                if f.name.lower().startswith(world_prefix.lower()):
+                    return
+    url = CUSTOM_APWORLD_URLS.get(world_prefix.lower())
+    if not url:
+        return
+    import urllib.request
+    AP_CUSTOM_WORLDS_DIR.mkdir(parents=True, exist_ok=True)
+    dst = AP_CUSTOM_WORLDS_DIR / f"{world_prefix.lower()}.apworld"
+    req = urllib.request.Request(url, headers={"User-Agent": "RandoLauncher"})
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        dst.write_bytes(resp.read())
 
 
 # ---------------------------------------------------------------------------
@@ -1150,6 +1180,7 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
             )
         ],
         fields=[
+            # --- Simple ---
             SettingField(
                 key="goal",
                 label="Goal:",
@@ -1157,7 +1188,7 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
                 default="deathtoll",
                 choices=[("deathtoll", "Defeat Deathtoll"), ("emblem_hunt", "Emblem Hunt")],
                 tier="basic",
-                section="Core",
+                section="World Options",
             ),
             SettingField(
                 key="act_progression",
@@ -1166,7 +1197,7 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
                 default="vanilla",
                 choices=[("vanilla", "Vanilla"), ("open", "Open")],
                 tier="basic",
-                section="Core",
+                section="World Options",
             ),
             SettingField(
                 key="stones_placement",
@@ -1179,7 +1210,7 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
                     ("totally_random", "Totally Random"),
                 ],
                 tier="basic",
-                section="Core",
+                section="World Options",
             ),
             SettingField(
                 key="stones_count",
@@ -1189,16 +1220,17 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
                 min_val=0,
                 max_val=6,
                 tier="basic",
-                section="Core",
+                section="World Options",
             ),
-            SettingField(key="open_deathtoll", label="Open Deathtoll", kind="bool", default=False, tier="standard", section="Progression"),
+            SettingField(key="open_deathtoll", label="Open Deathtoll", kind="bool", default=False, tier="basic", section="World Options"),
+            # --- More Options ---
             SettingField(
                 key="starting_sword",
                 label="Starting Sword:",
                 kind="choice",
                 default="vanilla",
                 choices=[
-                    ("vanilla", "Vanilla (None)"),
+                    ("vanilla", "Vanilla (Sword of Life)"),
                     ("randomized", "Randomized"),
                     ("psycho_sword", "Psycho Sword"),
                     ("critical_sword", "Critical Sword"),
@@ -1209,21 +1241,99 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
                     ("soul_blade", "Soul Blade"),
                 ],
                 tier="standard",
-                section="Starting Gear",
+                section="World Options",
             ),
             SettingField(
                 key="magician_item",
-                label="Magician Item:",
+                label="Magician's Item:",
                 kind="choice",
                 default="random_spell",
                 choices=[
                     ("random_spell", "Random Spell"),
-                    ("vanilla", "Vanilla"),
+                    ("vanilla", "Vanilla (Flame Ball)"),
                     ("totally_random", "Totally Random"),
                 ],
                 tier="standard",
-                section="Starting Gear",
+                section="World Options",
             ),
+            SettingField(
+                key="magician_soul",
+                label="Magician's Soul:",
+                kind="choice",
+                default="vanilla",
+                choices=[
+                    ("vanilla", "Vanilla (Soul of Magician)"),
+                    ("random_soul", "Random Progression Soul"),
+                    ("totally_random", "Totally Random"),
+                ],
+                tier="standard",
+                section="World Options",
+            ),
+            SettingField(
+                key="text_speed",
+                label="Text Speed:",
+                kind="choice",
+                default="instant",
+                choices=[("instant", "Instant"), ("fast", "Fast (JP Speed)")],
+                tier="standard",
+                section="QoL Options",
+            ),
+            SettingField(
+                key="release_cutscenes",
+                label="Release Cutscenes:",
+                kind="choice",
+                default="show",
+                choices=[("show", "Show"), ("skip", "Skip")],
+                tier="standard",
+                section="QoL Options",
+            ),
+            SettingField(
+                key="equipment_stats",
+                label="Equipment Stats:",
+                kind="choice",
+                default="semi_progressive",
+                choices=[
+                    ("vanilla", "Vanilla"),
+                    ("semi_progressive", "Semi-Progressive"),
+                    ("shuffle", "Shuffle"),
+                ],
+                tier="standard",
+                section="QoL Options",
+            ),
+            SettingField(
+                key="equipment_scaling",
+                label="Equipment Scaling:",
+                kind="choice",
+                default="vanilla",
+                choices=[
+                    ("vanilla", "Vanilla"),
+                    ("improved", "Improved"),
+                    ("strong", "Strong"),
+                    ("weak", "Weak"),
+                    ("broken", "Broken (All 1s)"),
+                ],
+                tier="standard",
+                section="QoL Options",
+            ),
+            SettingField(
+                key="gem_exp_pool",
+                label="Gem / EXP Pool:",
+                kind="choice",
+                default="random_range",
+                choices=[
+                    ("vanilla", "Vanilla"),
+                    ("improved", "Improved (2x Gems / 10x EXP)"),
+                    ("random_range", "Random Range"),
+                ],
+                tier="standard",
+                section="QoL Options",
+            ),
+            # --- All Options (Enemizer & Advanced) ---
+            SettingField(key="randomize_lair_enemies", label="Randomize Lair Enemies", kind="bool", default=False, tier="all", section="Enemizer"),
+            SettingField(key="randomize_lair_type", label="Randomize Lair Type", kind="bool", default=False, tier="all", section="Enemizer"),
+            SettingField(key="randomize_lair_number_of_enemies", label="Randomize Lair Enemy Count", kind="bool", default=False, tier="all", section="Enemizer"),
+            SettingField(key="randomize_lair_spawn_rate", label="Randomize Lair Spawn Rate", kind="bool", default=False, tier="all", section="Enemizer"),
+            SettingField(key="randomize_pre_spawned_enemies", label="Randomize Pre-Spawned Enemies", kind="bool", default=False, tier="all", section="Enemizer"),
             SettingField(
                 key="accessibility",
                 label="Accessibility:",
@@ -2696,7 +2806,10 @@ def _roll_archipelago_sync(
 ) -> dict[str, Any]:
     ap_bin = find_archipelago_appimage()
     if ap_bin is None:
-        raise FileNotFoundError("Archipelago AppImage not found in ~/Applications/ or ~/Games/.")
+        raise FileNotFoundError("Archipelago is not installed (checked C:\\ProgramData\\Archipelago and ~/Applications/).")
+
+    if spec.ap_requires_world:
+        _ensure_custom_apworld(spec.ap_requires_world)
 
     for req in spec.rom_requirements:
         rp = base_roms.get(req.key, "").strip()
@@ -2727,10 +2840,22 @@ def _roll_archipelago_sync(
 
         env = os.environ.copy()
         env.pop("VIRTUAL_ENV", None)
+        win_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
 
-        # 1. Generate seed
-        gen = subprocess.run(
-            [
+        # 1. Generate seed (Windows uses ArchipelagoGenerate.exe directly; Linux uses AppImage subcommand)
+        if os.name == "nt":
+            gen_exe = ap_bin.parent / "ArchipelagoGenerate.exe"
+            if not gen_exe.is_file():
+                gen_exe = ap_bin
+            gen_cmd = [
+                str(gen_exe),
+                "--player_files_path",
+                str(players_dir),
+                "--outputpath",
+                str(out_zip_dir),
+            ]
+        else:
+            gen_cmd = [
                 str(ap_bin),
                 "Generate",
                 "--",
@@ -2738,11 +2863,14 @@ def _roll_archipelago_sync(
                 str(players_dir),
                 "--outputpath",
                 str(out_zip_dir),
-            ],
+            ]
+        gen = subprocess.run(
+            gen_cmd,
             env=env,
             capture_output=True,
             text=True,
             timeout=90,
+            creationflags=win_flags,
         )
         zips = sorted(out_zip_dir.glob("AP_*.zip"))
         if gen.returncode != 0 or not zips:
@@ -2766,23 +2894,30 @@ def _roll_archipelago_sync(
         patch_file = patch_files[0]
 
         # 2. Patch ROM using Archipelago SNI Client in --nogui mode, stopping right after ROM is written
-        # Prepend a no-op xdg-open shim on PATH so Archipelago doesn't try to auto-launch the temp .sfc
-        # via KDE's kio-client right as we clean up the temp folder.
-        noop_bin = tmp / "noop_bin"
-        noop_bin.mkdir(exist_ok=True)
-        for cmd_name in ("xdg-open", "kde-open", "kde-open5", "kioclient", "kioclient5", "kioclient6"):
-            shim = noop_bin / cmd_name
-            shim.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-            os.chmod(shim, 0o755)
         patch_env = dict(env)
-        patch_env["PATH"] = f"{noop_bin}:{env.get('PATH', '')}"
+        if os.name == "nt":
+            sni_client = ap_bin.parent / "ArchipelagoSNIClient.exe"
+            if not sni_client.is_file():
+                sni_client = ap_bin
+            patch_cmd = [str(sni_client), "--nogui", str(patch_file)]
+        else:
+            # Prepend a no-op xdg-open shim on PATH so Archipelago doesn't try to auto-launch the temp .sfc
+            noop_bin = tmp / "noop_bin"
+            noop_bin.mkdir(exist_ok=True)
+            for cmd_name in ("xdg-open", "kde-open", "kde-open5", "kioclient", "kioclient5", "kioclient6"):
+                shim = noop_bin / cmd_name
+                shim.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+                os.chmod(shim, 0o755)
+            patch_env["PATH"] = f"{noop_bin}:{env.get('PATH', '')}"
+            patch_cmd = [str(ap_bin), "SNI Client", "--", "--nogui", str(patch_file)]
 
         proc = subprocess.Popen(
-            [str(ap_bin), "SNI Client", "--", "--nogui", str(patch_file)],
+            patch_cmd,
             env=patch_env,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
+            creationflags=win_flags,
         )
         patched_rom_path: Path | None = None
         captured_lines: list[str] = []
