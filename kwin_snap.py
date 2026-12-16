@@ -71,161 +71,6 @@ def _win32_set_taskbar_autohide(auto_hide: bool) -> None:
     ctypes.windll.shell32.SHAppBarMessage(0x0000000A, ctypes.byref(abd))
 
 
-def _win32_configure_user32():
-    """Return user32 with 64-bit safe argtypes so HWND_TOPMOST (-1) and HWND_NOTOPMOST (-2) never fail."""
-    import ctypes
-    from ctypes import wintypes
-
-    user32 = ctypes.windll.user32
-    user32.SetWindowPos.argtypes = [
-        wintypes.HWND,
-        wintypes.HWND,
-        ctypes.c_int,
-        ctypes.c_int,
-        ctypes.c_int,
-        ctypes.c_int,
-        wintypes.UINT,
-    ]
-    user32.SetWindowPos.restype = wintypes.BOOL
-    user32.SetLayeredWindowAttributes.argtypes = [
-        wintypes.HWND,
-        wintypes.COLORREF,
-        ctypes.c_ubyte,
-        wintypes.DWORD,
-    ]
-    user32.SetLayeredWindowAttributes.restype = wintypes.BOOL
-    return user32
-
-
-def _win32_make_borderless_fullscreen(hwnd: int, x: int, y: int, width: int, height: int) -> None:
-    """Turn a windowed PC/Steam game into borderless fullscreen behind topmost overlays."""
-    import ctypes
-    from ctypes import wintypes
-
-    user32 = _win32_configure_user32()
-    GWL_STYLE = -16
-    GWL_EXSTYLE = -20
-    WS_CAPTION = 0x00C00000
-    WS_THICKFRAME = 0x00040000
-    WS_MINIMIZEBOX = 0x00020000
-    WS_MAXIMIZEBOX = 0x00010000
-    WS_BORDER = 0x00800000
-    WS_DLGFRAME = 0x00400000
-    WS_EX_DLGMODALFRAME = 0x00000001
-    WS_EX_WINDOWEDGE = 0x00000100
-    WS_EX_CLIENTEDGE = 0x00000200
-
-    style = user32.GetWindowLongW(hwnd, GWL_STYLE)
-    new_style = style & ~(WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_BORDER | WS_DLGFRAME)
-    if new_style != style:
-        user32.SetWindowLongW(hwnd, GWL_STYLE, new_style)
-
-    ex = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
-    new_ex = ex & ~(WS_EX_DLGMODALFRAME | WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE)
-    if new_ex != ex:
-        user32.SetWindowLongW(hwnd, GWL_EXSTYLE, new_ex)
-
-    HWND_NOTOPMOST = wintypes.HWND(-2)
-    SWP_FRAMECHANGED = 0x0020
-    SWP_SHOWWINDOW = 0x0040
-    user32.SetWindowPos(hwnd, HWND_NOTOPMOST, x, y, width, height, SWP_FRAMECHANGED | SWP_SHOWWINDOW)
-
-
-def _win32_find_overlay_windows() -> tuple[int | None, int | None, int | None]:
-    """Return (pc_game_hwnd, poptracker_hwnd, timer_hwnd) on Windows."""
-    import ctypes
-    from ctypes import wintypes
-
-    user32 = _win32_configure_user32()
-    kernel32 = ctypes.windll.kernel32
-    psapi = ctypes.windll.psapi
-    game_hwnd = trk_hwnd = timer_hwnd = None
-
-    WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
-
-    def _cb(hwnd, _lparam):
-        nonlocal game_hwnd, trk_hwnd, timer_hwnd
-        if not user32.IsWindowVisible(hwnd):
-            return True
-        length = user32.GetWindowTextLengthW(hwnd)
-        if length <= 0:
-            return True
-        title_buf = ctypes.create_unicode_buffer(length + 1)
-        user32.GetWindowTextW(hwnd, title_buf, length + 1)
-        title_low = title_buf.value.lower().strip()
-        if timer_hwnd is None and title_low == "snes_rando_timer":
-            timer_hwnd = hwnd
-            return True
-        if game_hwnd is None and title_low == "celeste":
-            game_hwnd = hwnd
-            return True
-        if trk_hwnd is None and title_low.startswith("poptracker"):
-            trk_hwnd = hwnd
-            return True
-        pid = wintypes.DWORD()
-        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-        proc_name = ""
-        hproc = kernel32.OpenProcess(0x0410, False, pid.value)
-        if hproc:
-            try:
-                buf = ctypes.create_unicode_buffer(260)
-                if psapi.GetModuleBaseNameW(hproc, None, buf, 260):
-                    proc_name = buf.value.lower()
-            finally:
-                kernel32.CloseHandle(hproc)
-        if trk_hwnd is None and proc_name == "poptracker.exe":
-            trk_hwnd = hwnd
-        elif game_hwnd is None and proc_name in ("celeste.exe",):
-            game_hwnd = hwnd
-        return True
-
-    user32.EnumWindows(WNDENUMPROC(_cb), 0)
-    return game_hwnd, trk_hwnd, timer_hwnd
-
-
-def _win32_snap_overlay_tracker(hwnd: int, x: int, y: int, width: int, height: int, alpha: int = 210) -> None:
-    """Float PopTracker on top of a borderless fullscreen game with translucent opacity."""
-    import ctypes
-    from ctypes import wintypes
-
-    user32 = _win32_configure_user32()
-    dwmapi = ctypes.windll.dwmapi
-    user32.ShowWindow(hwnd, 9)  # SW_RESTORE
-
-    # Enable WS_EX_LAYERED (0x00080000) and apply alpha transparency (0..255)
-    GWL_EXSTYLE = -20
-    WS_EX_LAYERED = 0x00080000
-    LWA_ALPHA = 0x00000002
-    ex_style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
-    if not (ex_style & WS_EX_LAYERED):
-        user32.SetWindowLongW(hwnd, GWL_EXSTYLE, ex_style | WS_EX_LAYERED)
-    user32.SetLayeredWindowAttributes(hwnd, 0, max(80, min(255, int(alpha))), LWA_ALPHA)
-
-    win_rect = wintypes.RECT()
-    ext_rect = wintypes.RECT()
-    pad_l = pad_t = pad_r = pad_b = 0
-    if user32.GetWindowRect(hwnd, ctypes.byref(win_rect)) and dwmapi.DwmGetWindowAttribute(
-        hwnd, 9, ctypes.byref(ext_rect), ctypes.sizeof(ext_rect)
-    ) == 0:
-        pad_l = max(0, ext_rect.left - win_rect.left)
-        pad_t = max(0, ext_rect.top - win_rect.top)
-        pad_r = max(0, win_rect.right - ext_rect.right)
-        pad_b = max(0, win_rect.bottom - ext_rect.bottom)
-
-    HWND_TOPMOST = wintypes.HWND(-1)
-    SWP_SHOWWINDOW = 0x0040
-    SWP_NOACTIVATE = 0x0010
-    user32.SetWindowPos(
-        hwnd,
-        HWND_TOPMOST,
-        x - pad_l,
-        y - pad_t,
-        width + pad_l + pad_r,
-        height + pad_t + pad_b,
-        SWP_SHOWWINDOW | SWP_NOACTIVATE,
-    )
-
-
 def _win32_snap_window(hwnd: int, x: int, y: int, width: int, height: int) -> None:
     import ctypes
     from ctypes import wintypes
@@ -569,19 +414,6 @@ def _build_kwin_js(layout: str, cover_taskbar: bool = True) -> str:
         const hw = Math.floor(sw / 2);
         trkG = {{ x: ax, y: ay, width: hw, height: sh }};
         emuG = {{ x: ax + hw, y: ay, width: sw - hw, height: sh }};
-    }} else if (layout === "overlay_tracker_left") {{
-        const tw = Math.min(360, Math.round(sw * 0.22));
-        const th = Math.min(sh - 32, 1080);
-        emuG = {{ x: ax, y: ay, width: sw, height: sh }};
-        trkG = {{ x: ax + 12, y: ay + 16, width: tw, height: th }};
-        if (trkWin) {{
-            trkWin.minimized = false;
-            trkWin.keepAbove = true;
-            trkWin.opacity = 0.82;
-            trkWin.frameGeometry = trkG;
-            workspace.raiseWindow(trkWin);
-        }}
-        return;
     }} else if (layout === "handheld_fullscreen") {{
         emuG = {{ x: ax, y: ay, width: sw, height: sh }};
         trkG = {{ x: ax, y: ay, width: sw, height: sh }};
@@ -673,24 +505,8 @@ def _build_kwin_js(layout: str, cover_taskbar: bool = True) -> str:
 def snap_once(layout: str = "auto", cover_taskbar: bool = True) -> bool:
     if os.name == "nt":
         sx, sy, sw, sh = _win32_screen_rect(cover_taskbar)
-        emu_hwnd, trk_hwnd = _win32_find_windows()
-        if layout == "overlay_tracker_left":
-            import ctypes
-            from ctypes import wintypes
-            user32 = _win32_configure_user32()
-            game_hwnd, trk_hwnd, timer_hwnd = _win32_find_overlay_windows()
-            if game_hwnd:
-                fs_w = user32.GetSystemMetrics(0)
-                fs_h = user32.GetSystemMetrics(1)
-                _win32_make_borderless_fullscreen(game_hwnd, 0, 0, fs_w, fs_h)
-            if trk_hwnd:
-                tw = min(340, max(260, int(round(sw * 0.16))))
-                th = min(sh - 32, 1080)
-                _win32_snap_overlay_tracker(trk_hwnd, sx + 12, sy + 16, tw, th, alpha=210)
-            if timer_hwnd:
-                user32.SetWindowPos(timer_hwnd, wintypes.HWND(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x0040)
-            return bool(game_hwnd or trk_hwnd)
         geo = compute_geometries(sw, sh, layout)
+        emu_hwnd, trk_hwnd = _win32_find_windows()
         if emu_hwnd:
             ex, ey, ew, eh = geo["emu"]
             _win32_snap_window(emu_hwnd, sx + ex, sy + ey, ew, eh)
