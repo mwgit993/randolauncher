@@ -90,7 +90,19 @@ def load_json_file(path: Path, default):
 
 def save_json_file(path: Path, data) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    payload = data
+    # Never let a stale in-memory prefs dict clobber favorite_games saved by GameCatalogDialog
+    try:
+        if isinstance(data, dict) and path.resolve() == PREFS_PATH.resolve() and path.is_file():
+            disk = json.loads(path.read_text(encoding="utf-8-sig"))
+            if isinstance(disk, dict) and "favorite_games" in disk:
+                payload = dict(data)
+                payload["favorite_games"] = disk["favorite_games"]
+    except Exception:
+        pass
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
 
 
 def discover_poptracker_packs() -> list[dict]:

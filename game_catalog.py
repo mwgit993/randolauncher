@@ -73,7 +73,10 @@ def save_favorite_ids(favs: set[str]) -> None:
     if not isinstance(data, dict):
         data = {}
     data["favorite_games"] = sorted(favs)
-    PREFS_PATH.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    PREFS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    tmp = PREFS_PATH.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, PREFS_PATH)
 if os.name == "nt":
     POPTRACKER_BIN = APP_DIR / "tools" / "poptracker" / "poptracker.exe"
     POPTRACKER_PACKS_DIR = APP_DIR / "tools" / "poptracker" / "packs"

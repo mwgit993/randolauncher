@@ -569,6 +569,8 @@ class SNESRandomizerLauncher(QWidget):
             parent=self,
         )
         dlg.exec()
+        from game_catalog import load_favorite_ids
+        self.prefs["favorite_games"] = sorted(load_favorite_ids())
 
     def _open_sync(self) -> None:
         dlg = SyncDialog(self.prefs, self)
