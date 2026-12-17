@@ -2957,8 +2957,8 @@ def _roll_archipelago_sync(
 
         PATCHED_ROM_EXTS = (
             ".sfc", ".smc", ".z64", ".n64", ".v64",
-            ".gba", ".nes", ".gbc", ".gb",
-            ".md", ".gen", ".bin", ".cue",
+            ".gba", ".nds", ".nes", ".gbc", ".gb",
+            ".md", ".gen", ".sms", ".bin", ".cue",
         )
 
         def _find_patched_roms(folder: Path) -> list[Path]:

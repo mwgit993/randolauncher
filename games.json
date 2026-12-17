@@ -7,7 +7,9 @@
     "NES",
     "GB/GBC",
     "Genesis",
-    "PS1"
+    "PS1",
+    "DS",
+    "Master System"
   ],
   "consoles": {
     "SNES": {
@@ -67,6 +69,20 @@
         ".bin",
         ".iso",
         ".pbp"
+      ]
+    },
+    "DS": {
+      "repo": "Nintendo_-_Nintendo_DS",
+      "core": "melonds_libretro.so",
+      "exts": [
+        ".nds"
+      ]
+    },
+    "Master System": {
+      "repo": "Sega_-_Master_System_-_Mark_III",
+      "core": "genesis_plus_gx_libretro.so",
+      "exts": [
+        ".sms"
       ]
     }
   },
@@ -758,6 +774,651 @@
         "sotn"
       ],
       "pack_browse_url": "https://github.com/topics/poptracker-pack?q=symphony+of+the+night"
+    },
+    {
+      "id": "oot",
+      "title": "The Legend of Zelda: Ocarina of Time",
+      "category": "Ocarina of Time",
+      "tagline": "Iconic 3D Zelda randomizer — built-in Archipelago roller!",
+      "web_url": "https://ootrandomizer.com/",
+      "web_label": "Open OoTR",
+      "boxart_name": "Legend of Zelda, The - Ocarina of Time (USA)",
+      "accent": "#22C55E",
+      "console": "N64",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "oot",
+        "ocarina"
+      ]
+    },
+    {
+      "id": "banjo_tooie",
+      "title": "Banjo-Tooie",
+      "category": "Banjo-Tooie",
+      "tagline": "Collect Jiggies, Notes, and Jinjos across the Isle o' Hags!",
+      "web_url": "https://archipelago.gg/",
+      "web_label": "Archipelago",
+      "boxart_name": "Banjo-Tooie (USA)",
+      "accent": "#F59E0B",
+      "console": "N64",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "banjo-tooie",
+        "banjo_tooie",
+        "tooie"
+      ]
+    },
+    {
+      "id": "diddy_kong_racing",
+      "title": "Diddy Kong Racing",
+      "category": "Diddy Kong Racing",
+      "tagline": "Randomized tracks, balloons, and boss races across Timber's Island.",
+      "web_url": "https://archipelago.gg/",
+      "web_label": "Archipelago",
+      "boxart_name": "Diddy Kong Racing (USA) (En,Fr)",
+      "accent": "#EF4444",
+      "console": "N64",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "dkr",
+        "diddy kong"
+      ]
+    },
+    {
+      "id": "star_fox_64",
+      "title": "Star Fox 64",
+      "category": "Star Fox 64",
+      "tagline": "Shuffled Lylat System routes, medals, and Venom approaches!",
+      "web_url": "https://archipelago.gg/",
+      "web_label": "Archipelago",
+      "boxart_name": "Star Fox 64 (USA)",
+      "accent": "#38BDF8",
+      "console": "N64",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "starfox",
+        "star_fox",
+        "sf64"
+      ]
+    },
+    {
+      "id": "cv64",
+      "title": "Castlevania 64",
+      "category": "Castlevania 64",
+      "tagline": "3D gothic action-adventure randomizer with key & jewel shuffles.",
+      "web_url": "https://archipelago.gg/games/Castlevania%2064/info/en",
+      "web_label": "Archipelago Info",
+      "boxart_name": "Castlevania (USA)",
+      "accent": "#DC2626",
+      "console": "N64",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "cv64",
+        "castlevania 64"
+      ]
+    },
+    {
+      "id": "cvlod",
+      "title": "Castlevania: Legacy of Darkness",
+      "category": "Castlevania Legacy of Darkness",
+      "tagline": "Expanded N64 Castlevania prequel with Cornell, Reinhardt, Carrie & Henry.",
+      "web_url": "https://archipelago.gg/",
+      "web_label": "Archipelago",
+      "boxart_name": "Castlevania - Legacy of Darkness (USA)",
+      "accent": "#991B1B",
+      "console": "N64",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "cvlod",
+        "legacy of darkness"
+      ]
+    },
+    {
+      "id": "gauntlet_legends",
+      "title": "Gauntlet Legends",
+      "category": "Gauntlet Legends",
+      "tagline": "Arcade dungeon-crawler with randomized realms, runestones & bosses.",
+      "web_url": "https://archipelago.gg/games/Gauntlet%20Legends/info/en",
+      "web_label": "Archipelago Info",
+      "boxart_name": "Gauntlet Legends (USA)",
+      "accent": "#F97316",
+      "console": "N64",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "gauntlet"
+      ]
+    },
+    {
+      "id": "bomberman_64",
+      "title": "Bomberman 64",
+      "category": "Bomberman 64",
+      "tagline": "Hunt Gold Cards and custom parts across Planet Bomber!",
+      "web_url": "https://archipelago.gg/",
+      "web_label": "Archipelago",
+      "boxart_name": "Bomberman 64 (USA)",
+      "accent": "#60A5FA",
+      "console": "N64",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "bomberman 64",
+        "bomberman64"
+      ]
+    },
+    {
+      "id": "glover",
+      "title": "Glover",
+      "category": "Glover",
+      "tagline": "Bounce, roll, and collect Garibs across randomized N64 worlds!",
+      "web_url": "https://archipelago.gg/",
+      "web_label": "Archipelago",
+      "boxart_name": "Glover (USA)",
+      "accent": "#A78BFA",
+      "console": "N64",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "glover"
+      ]
+    },
+    {
+      "id": "pokemon_frlg",
+      "title": "Pokémon FireRed & LeafGreen",
+      "category": "Pokemon FireRed and LeafGreen",
+      "tagline": "Classic Kanto GBA randomizer — gyms, HMs, trainers & Sevii Islands!",
+      "web_url": "https://archipelago.gg/",
+      "web_label": "Archipelago",
+      "boxart_name": "Pokemon - FireRed Version (USA)",
+      "accent": "#EF4444",
+      "console": "GBA",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "firered",
+        "leafgreen",
+        "frlg"
+      ]
+    },
+    {
+      "id": "cvcotm",
+      "title": "Castlevania: Circle of the Moon",
+      "category": "Castlevania Circle of the Moon",
+      "tagline": "DSS cards, magic items, and Dracula's Castle fully randomized.",
+      "web_url": "https://archipelago.gg/games/Castlevania%20-%20Circle%20of%20the%20Moon/info/en",
+      "web_label": "Archipelago Info",
+      "boxart_name": "Castlevania - Circle of the Moon (USA)",
+      "accent": "#7C3AED",
+      "console": "GBA",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "cotm",
+        "circle of the moon"
+      ]
+    },
+    {
+      "id": "cvhodis",
+      "title": "Castlevania: Harmony of Dissonance",
+      "category": "Castlevania Harmony of Dissonance",
+      "tagline": "Dual-castle GBA Metroidvania with randomized relics & spellbooks.",
+      "web_url": "https://archipelago.gg/",
+      "web_label": "Archipelago",
+      "boxart_name": "Castlevania - Harmony of Dissonance (USA)",
+      "accent": "#C084FC",
+      "console": "GBA",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "hod",
+        "harmony of dissonance"
+      ]
+    },
+    {
+      "id": "mmbn3",
+      "title": "Mega Man Battle Network 3 (Blue)",
+      "category": "MegaMan Battle Network 3",
+      "tagline": "Jack into the Net with randomized chips, NaviCust parts & keys!",
+      "web_url": "https://archipelago.gg/games/MegaMan%20Battle%20Network%203/info/en",
+      "web_label": "Archipelago Info",
+      "boxart_name": "Mega Man Battle Network 3 - Blue Version (USA)",
+      "accent": "#3B82F6",
+      "console": "GBA",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "mmbn3",
+        "battle network 3"
+      ]
+    },
+    {
+      "id": "fe8",
+      "title": "Fire Emblem: The Sacred Stones",
+      "category": "Fire Emblem Sacred Stones",
+      "tagline": "Tactical GBA RPG with randomized units, weapons, chests & chapters.",
+      "web_url": "https://archipelago.gg/",
+      "web_label": "Archipelago",
+      "boxart_name": "Fire Emblem - The Sacred Stones (USA, Australia)",
+      "accent": "#6366F1",
+      "console": "GBA",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "fe8",
+        "sacred stones"
+      ]
+    },
+    {
+      "id": "gstla",
+      "title": "Golden Sun: The Lost Age",
+      "category": "Golden Sun The Lost Age",
+      "tagline": "Psynergy, Djinn, summons, and Weyard treasures shuffled!",
+      "web_url": "https://archipelago.gg/",
+      "web_label": "Archipelago",
+      "boxart_name": "Golden Sun - The Lost Age (USA, Europe)",
+      "accent": "#FBBF24",
+      "console": "GBA",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "gstla",
+        "golden sun"
+      ]
+    },
+    {
+      "id": "ffta",
+      "title": "Final Fantasy Tactics Advance",
+      "category": "Final Fantasy Tactics Advance",
+      "tagline": "Shuffled missions, totemas, gear, and jobs across Ivalice!",
+      "web_url": "https://archipelago.gg/",
+      "web_label": "Archipelago",
+      "boxart_name": "Final Fantasy Tactics Advance (USA, Australia)",
+      "accent": "#14B8A6",
+      "console": "GBA",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "ffta",
+        "tactics advance"
+      ]
+    },
+    {
+      "id": "pokemon_pinball_rs",
+      "title": "Pokémon Pinball: Ruby & Sapphire",
+      "category": "Pokemon Pinball RS",
+      "tagline": "Catch 'em all on randomized Ruby & Sapphire pinball tables!",
+      "web_url": "https://archipelago.gg/",
+      "web_label": "Archipelago",
+      "boxart_name": "Pokemon Pinball - Ruby & Sapphire (USA)",
+      "accent": "#F43F5E",
+      "console": "GBA",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "pinball",
+        "pokemon pinball"
+      ]
+    },
+    {
+      "id": "yugioh06",
+      "title": "Yu-Gi-Oh! Ultimate Masters: WCT 2006",
+      "category": "Yu-Gi-Oh 2006",
+      "tagline": "Randomized booster packs, duelists, banlists & tournament progression.",
+      "web_url": "https://archipelago.gg/games/Yu-Gi-Oh!%202006/info/en",
+      "web_label": "Archipelago Info",
+      "boxart_name": "Yu-Gi-Oh! - Ultimate Masters - World Championship Tournament 2006 (USA)",
+      "accent": "#EAB308",
+      "console": "GBA",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "yugioh",
+        "ygo06"
+      ]
+    },
+    {
+      "id": "khcom",
+      "title": "Kingdom Hearts: Chain of Memories",
+      "category": "Kingdom Hearts Chain of Memories",
+      "tagline": "Climb Castle Oblivion with randomized world cards & sleights!",
+      "web_url": "https://archipelago.gg/",
+      "web_label": "Archipelago",
+      "boxart_name": "Kingdom Hearts - Chain of Memories (USA)",
+      "accent": "#818CF8",
+      "console": "GBA",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "khcom",
+        "chain of memories"
+      ]
+    },
+    {
+      "id": "pokemon_platinum",
+      "title": "Pokémon Platinum",
+      "category": "Pokemon Platinum",
+      "tagline": "Explore Sinnoh with randomized badges, HMs, trainers & wild encounters!",
+      "web_url": "https://archipelago.gg/",
+      "web_label": "Archipelago",
+      "boxart_name": "Pokemon - Platinum Version (USA)",
+      "accent": "#94A3B8",
+      "console": "DS",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "platinum",
+        "sinnoh"
+      ]
+    },
+    {
+      "id": "pokemon_bw",
+      "title": "Pokémon Black & White",
+      "category": "Pokemon Black and White",
+      "tagline": "Unova DS randomizer with shuffled gyms, items, TMs & encounters.",
+      "web_url": "https://archipelago.gg/",
+      "web_label": "Archipelago",
+      "boxart_name": "Pokemon - Black Version (USA, Europe) (NDSi Enhanced)",
+      "accent": "#CBD5E1",
+      "console": "DS",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "pokemon_bw",
+        "unova",
+        "black and white"
+      ]
+    },
+    {
+      "id": "cv_dos",
+      "title": "Castlevania: Dawn of Sorrow",
+      "category": "Castlevania Dawn of Sorrow",
+      "tagline": "DS sequel to Aria of Sorrow — souls, seals & castle progression.",
+      "web_url": "https://github.com/ArchipelagoMW/Archipelago",
+      "web_label": "Archipelago",
+      "boxart_name": "Castlevania - Dawn of Sorrow (USA)",
+      "accent": "#60A5FA",
+      "console": "DS",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "dawn of sorrow",
+        "cv_dos"
+      ]
+    },
+    {
+      "id": "sonic_rush",
+      "title": "Sonic Rush",
+      "category": "Sonic Rush",
+      "tagline": "High-speed dual-screen Sonic & Blaze randomizer!",
+      "web_url": "https://archipelago.gg/",
+      "web_label": "Archipelago",
+      "boxart_name": "Sonic Rush (USA) (En,Ja,Fr,De,Es,It)",
+      "accent": "#2563EB",
+      "console": "DS",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "sonic rush",
+        "sonic_rush"
+      ]
+    },
+    {
+      "id": "ffta2",
+      "title": "Final Fantasy Tactics A2",
+      "category": "Final Fantasy Tactics A2",
+      "tagline": "Grimoire of the Rift — randomized quests, loot, jobs & regions.",
+      "web_url": "https://archipelago.gg/",
+      "web_label": "Archipelago",
+      "boxart_name": "Final Fantasy Tactics A2 - Grimoire of the Rift (USA) (En,Fr,Es)",
+      "accent": "#2DD4BF",
+      "console": "DS",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "ffta2",
+        "grimoire"
+      ]
+    },
+    {
+      "id": "khdays",
+      "title": "Kingdom Hearts 358/2 Days",
+      "category": "Kingdom Hearts 358-2 Days",
+      "tagline": "Organization XIII missions & panel progression on DS.",
+      "web_url": "https://archipelago.gg/",
+      "web_label": "Archipelago",
+      "boxart_name": "Kingdom Hearts - 358-2 Days (USA) (En,Fr)",
+      "accent": "#F472B6",
+      "console": "DS",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "khdays",
+        "358"
+      ]
+    },
+    {
+      "id": "pokemon_rb",
+      "title": "Pokémon Red & Blue",
+      "category": "Pokemon Red and Blue",
+      "tagline": "Original 151 Kanto randomizer — bundled in Archipelago!",
+      "web_url": "https://archipelago.gg/games/Pokemon%20Red%20and%20Blue/info/en",
+      "web_label": "Archipelago Info",
+      "boxart_name": "Pokemon - Red Version (USA, Europe) (SGB Enhanced)",
+      "accent": "#DC2626",
+      "console": "GB/GBC",
+      "libretro_repo": "Nintendo_-_Game_Boy",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "pokemon_rb",
+        "pokemon red",
+        "red and blue"
+      ]
+    },
+    {
+      "id": "sml2",
+      "title": "Super Mario Land 2: 6 Golden Coins",
+      "category": "Super Mario Land 2",
+      "tagline": "Collect the 6 Golden Coins across randomized Mario Land zones!",
+      "web_url": "https://archipelago.gg/games/Super%20Mario%20Land%202/info/en",
+      "web_label": "Archipelago Info",
+      "boxart_name": "Super Mario Land 2 - 6 Golden Coins (USA, Europe)",
+      "accent": "#FACC15",
+      "console": "GB/GBC",
+      "libretro_repo": "Nintendo_-_Game_Boy",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "sml2",
+        "mario land 2"
+      ]
+    },
+    {
+      "id": "zelda2",
+      "title": "Zelda II: The Adventure of Link",
+      "category": "Zelda II",
+      "tagline": "Side-scrolling NES Zelda randomizer — palaces, spells & towns!",
+      "web_url": "https://bitbucket.org/digshake/z2randomizer/",
+      "web_label": "Z2 Randomizer",
+      "boxart_name": "Zelda II - The Adventure of Link (USA)",
+      "accent": "#EAB308",
+      "console": "NES",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "zelda2",
+        "zelda ii",
+        "adventure of link"
+      ]
+    },
+    {
+      "id": "mm1_nes",
+      "title": "Mega Man",
+      "category": "Mega Man 1",
+      "tagline": "The original 6 Robot Masters & Wily Fortress randomized!",
+      "web_url": "https://archipelago.gg/",
+      "web_label": "Archipelago",
+      "boxart_name": "Mega Man (USA)",
+      "accent": "#38BDF8",
+      "console": "NES",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "mm1",
+        "mega man 1"
+      ]
+    },
+    {
+      "id": "mm3_nes",
+      "title": "Mega Man 3",
+      "category": "Mega Man 3",
+      "tagline": "8 Robot Masters, Doc Robots & Rush upgrades randomized in AP!",
+      "web_url": "https://archipelago.gg/games/Mega%20Man%203/info/en",
+      "web_label": "Archipelago Info",
+      "boxart_name": "Mega Man 3 (USA)",
+      "accent": "#0EA5E9",
+      "console": "NES",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "mm3",
+        "mega man 3"
+      ]
+    },
+    {
+      "id": "faxanadu",
+      "title": "Faxanadu",
+      "category": "Faxanadu",
+      "tagline": "Classic NES action-RPG — climb the World Tree with shuffled keys & gear!",
+      "web_url": "https://archipelago.gg/games/Faxanadu/info/en",
+      "web_label": "Archipelago Info",
+      "boxart_name": "Faxanadu (USA)",
+      "accent": "#D97706",
+      "console": "NES",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "faxanadu"
+      ]
+    },
+    {
+      "id": "spyro1",
+      "title": "Spyro the Dragon",
+      "category": "Spyro the Dragon",
+      "tagline": "Rescue dragons & hunt gems across randomized Artisan to Gnasty worlds!",
+      "web_url": "https://archipelago.gg/",
+      "web_label": "Archipelago",
+      "boxart_name": "Spyro the Dragon (USA)",
+      "accent": "#A855F7",
+      "console": "PS1",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "spyro 1",
+        "spyro the dragon"
+      ]
+    },
+    {
+      "id": "spyro2",
+      "title": "Spyro 2: Ripto's Rage!",
+      "category": "Spyro 2",
+      "tagline": "Talismans, Orbs, and abilities shuffled across Avalar!",
+      "web_url": "https://archipelago.gg/",
+      "web_label": "Archipelago",
+      "boxart_name": "Spyro 2 - Ripto's Rage! (USA)",
+      "accent": "#C084FC",
+      "console": "PS1",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "spyro 2",
+        "spyro2",
+        "ripto"
+      ]
+    },
+    {
+      "id": "spyro3",
+      "title": "Spyro: Year of the Dragon",
+      "category": "Spyro 3",
+      "tagline": "Hunt dragon eggs across all four Forgotten Realms!",
+      "web_url": "https://archipelago.gg/",
+      "web_label": "Archipelago",
+      "boxart_name": "Spyro - Year of the Dragon (USA)",
+      "accent": "#E879F9",
+      "console": "PS1",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "spyro 3",
+        "spyro3",
+        "year of the dragon"
+      ]
+    },
+    {
+      "id": "ape_escape",
+      "title": "Ape Escape",
+      "category": "Ape Escape",
+      "tagline": "Catch monkeys with randomized gadgets & time-travel levels!",
+      "web_url": "https://archipelago.gg/",
+      "web_label": "Archipelago",
+      "boxart_name": "Ape Escape (USA)",
+      "accent": "#FACC15",
+      "console": "PS1",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "ape escape",
+        "apeescape"
+      ]
+    },
+    {
+      "id": "mmx4",
+      "title": "Mega Man X4",
+      "category": "Mega Man X4",
+      "tagline": "32-bit X & Zero action with randomized Maverick weapons & armor!",
+      "web_url": "https://archipelago.gg/",
+      "web_label": "Archipelago",
+      "boxart_name": "Mega Man X4 (USA)",
+      "accent": "#EF4444",
+      "console": "PS1",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "mmx4",
+        "mega man x4"
+      ]
+    },
+    {
+      "id": "mgs1",
+      "title": "Metal Gear Solid",
+      "category": "Metal Gear Solid",
+      "tagline": "Infiltrate Shadow Moses with randomized keycards, weapons & gear!",
+      "web_url": "https://archipelago.gg/",
+      "web_label": "Archipelago",
+      "boxart_name": "Metal Gear Solid (USA) (Disc 1)",
+      "accent": "#64748B",
+      "console": "PS1",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "mgs",
+        "metal gear"
+      ]
+    },
+    {
+      "id": "sonic_spinball",
+      "title": "Sonic Spinball",
+      "category": "Sonic Spinball",
+      "tagline": "Collect Chaos Emeralds across randomized Veg-O-Fortress pinball stages!",
+      "web_url": "https://archipelago.gg/",
+      "web_label": "Archipelago",
+      "boxart_name": "Sonic Spinball (USA)",
+      "accent": "#3B82F6",
+      "console": "Genesis",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "spinball"
+      ]
+    },
+    {
+      "id": "streets_of_rage",
+      "title": "Streets of Rage",
+      "category": "Streets of Rage",
+      "tagline": "Classic Genesis beat-'em-up with randomized stages & upgrades!",
+      "web_url": "https://archipelago.gg/",
+      "web_label": "Archipelago",
+      "boxart_name": "Streets of Rage (World)",
+      "accent": "#F97316",
+      "console": "Genesis",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "streets of rage",
+        "sor"
+      ]
+    },
+    {
+      "id": "zillion",
+      "title": "Zillion",
+      "category": "Zillion",
+      "tagline": "Master System sci-fi Metroidvania — bundled in Archipelago!",
+      "web_url": "https://archipelago.gg/games/Zillion/info/en",
+      "web_label": "Archipelago Info",
+      "boxart_name": "Zillion (USA, Europe)",
+      "accent": "#22D3EE",
+      "console": "Master System",
+      "supports_msu1": false,
+      "pack_keywords": [
+        "zillion"
+      ]
     }
   ]
 }

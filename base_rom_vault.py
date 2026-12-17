@@ -163,9 +163,11 @@ def _build_default_vault_slots() -> list[VaultSlot]:
         "SNES": (".sfc", ".smc"),
         "N64": (".z64", ".n64", ".v64"),
         "GBA": (".gba",),
+        "DS": (".nds",),
         "NES": (".nes",),
         "GB/GBC": (".gbc", ".gb"),
         "Genesis": (".md", ".gen", ".bin"),
+        "Master System": (".sms",),
         "PS1": (".bin", ".cue", ".chd"),
     }
 

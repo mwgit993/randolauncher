@@ -313,11 +313,13 @@ class RollSeedDialog(QDialog):
                     widget: QWidget = cb
                 elif fld.kind == "int":
                     sb = QSpinBox()
-                    sb.setRange(fld.min_val, fld.max_val)
+                    lo_i = max(-2147483647, int(fld.min_val))
+                    hi_i = min(2147483647, int(fld.max_val))
+                    sb.setRange(lo_i, hi_i)
                     try:
-                        sb.setValue(int(val))
+                        sb.setValue(max(lo_i, min(hi_i, int(val))))
                     except (TypeError, ValueError):
-                        sb.setValue(int(fld.default))
+                        sb.setValue(max(lo_i, min(hi_i, int(fld.default))))
                     if fld.tooltip:
                         sb.setToolTip(fld.tooltip)
                     lbl_widget = QLabel(fld.label)

@@ -140,7 +140,7 @@ def libretro_boxart_url(game: SnesRandoGame) -> str:
 
 def rom_exts_for_game(game: SnesRandoGame | None) -> tuple[str, ...]:
     if not game:
-        return (".sfc", ".smc", ".nes", ".gb", ".gbc", ".gba", ".z64", ".n64", ".v64", ".md", ".gen", ".chd", ".cue", ".iso", ".pbp")
+        return (".sfc", ".smc", ".nes", ".gb", ".gbc", ".gba", ".nds", ".z64", ".n64", ".v64", ".md", ".gen", ".sms", ".chd", ".cue", ".iso", ".pbp")
     return CONSOLE_META.get(game.console, CONSOLE_META["SNES"])["exts"]
 
 
