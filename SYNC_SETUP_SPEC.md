@@ -1,8 +1,8 @@
 # SNES Randomizer Launcher — Cross-Device ROM & Save Sync Setup (Syncthing)
 
 > **How to use this file on your Steam Deck or Windows PC:**
-> Tell Antigravity on that device:
-> *"Pull the latest changes in my `randolauncher` repo, read `SYNC_SETUP_SPEC.md`, and set up Syncthing + ROM/Save sync to pair with my Bazzite PC."*
+> - **Fresh setup:** Tell Antigravity: *"Pull the latest changes in my `randolauncher` repo, read `SYNC_SETUP_SPEC.md`, and set up Syncthing + ROM/Save sync to pair with my Bazzite PC."*
+> - **Updating an existing machine (`SNES Rando Sync` → `Rando Sync`):** Read **[UPDATE_EXISTING_MACHINE.md](UPDATE_EXISTING_MACHINE.md)** for the 1-minute migration steps.
 
 ---
 
