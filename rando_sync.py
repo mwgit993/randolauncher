@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Smart ROM, Save, and Launcher Data Sync for SNES Randomizer Launcher.
 
-Designed around ONE clean sync folder (e.g. ~/Games/SNES Rando Sync/ synced via
+Designed around ONE clean sync folder (e.g. ~/Games/Rando Sync/ synced via
 Syncthing, Google Drive, OneDrive, Dropbox, or USB):
   <SyncDir>/
   ├── ROMs/<Game>/        (.sfc / .smc randomizer ROMs)
@@ -55,9 +55,9 @@ def _detect_default_sync_dir() -> Path:
     if custom is not None:
         return custom
     return (
-        (Path.home() / "Documents" / "SNES Rando Sync")
+        (Path.home() / "Documents" / "Rando Sync")
         if os.name == "nt"
-        else (Path.home() / "Games" / "SNES Rando Sync")
+        else (Path.home() / "Games" / "Rando Sync")
     )
 
 

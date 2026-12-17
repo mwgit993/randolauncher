@@ -7,10 +7,10 @@
 ---
 
 ## 1. Architecture (Zero-Clunk Single Folder)
-Instead of syncing 6 scattered folders in Syncthing, **all devices sync ONE single folder** with Syncthing folder ID **`snes-rando-sync`** (Label: **`SNES Rando Sync`**):
+Instead of syncing 6 scattered folders in Syncthing, **all devices sync ONE single folder** with Syncthing folder ID **`snes-rando-sync`** (Label: **`Rando Sync`**):
 
 ```text
-SNES Rando Sync/
+Rando Sync/
 ├── ROMs/
 │   ├── A Link to the Past/   (.sfc / .smc)
 │   ├── Soul Blazer/
@@ -36,12 +36,12 @@ SNES Rando Sync/
   - **Device Name:** `Bazzite PC`
   - **Syncthing Device ID:** `5GKNAJ5-GY7BAPR-XQBTF7H-IDZCEJ4-ORXMPK5-KAUEF4Z-XRNTPQX-LUZMGQG`
   - **Syncthing Folder ID:** `snes-rando-sync`
-  - **Syncthing Folder Label:** `SNES Rando Sync`
-  - **Bazzite Local Path:** `~/Games/SNES Rando Sync`
+  - **Syncthing Folder Label:** `Rando Sync`
+  - **Bazzite Local Path:** `~/Games/Rando Sync`
 - **Paired Device — Steam Deck (Ready to Accept on Bazzite):**
   - **Device Name:** `Steam Deck`
   - **Syncthing Device ID:** `VEF6HWQ-UDUIMO2-IJUI67B-II2CSKG-FBA22MN-HCFXAEQ-ZBJVOPG-4HCLDAK`
-  - **Steam Deck Local Path:** `~/Games/SNES Rando Sync`
+  - **Steam Deck Local Path:** `~/Games/Rando Sync`
   - **Quick pair command on Bazzite PC:**
     ```bash
     syncthing cli config devices add --device-id "VEF6HWQ-UDUIMO2-IJUI67B-II2CSKG-FBA22MN-HCFXAEQ-ZBJVOPG-4HCLDAK" --name "Steam Deck"
@@ -50,7 +50,7 @@ SNES Rando Sync/
 - **Paired Device — Home Windows PC (Ready to Accept on Bazzite):**
   - **Device Name:** `Windows PC`
   - **Syncthing Device ID:** `MUIAHQB-5X37ZXI-ECTAQ6Y-JIKNB6F-6FXIEDB-6XIE7F2-ZTAZE47-4OZYBQN`
-  - **Windows Local Path:** `C:\Users\matth\Documents\SNES Rando Sync`
+  - **Windows Local Path:** `C:\Users\matth\Documents\Rando Sync`
   - **Quick pair command on Bazzite PC:**
     ```bash
     syncthing cli config devices add --device-id "MUIAHQB-5X37ZXI-ECTAQ6Y-JIKNB6F-6FXIEDB-6XIE7F2-ZTAZE47-4OZYBQN" --name "Windows PC"
@@ -63,10 +63,10 @@ SNES Rando Sync/
 1. **Pull latest repo updates** into `~/Games/SNES Randomizers` (brings in `rando_sync.py`, `ap-overlay.py`, updated `snes-rando-launcher.py`, `snes-timer.py`, and `kwin_snap.py`).
 2. **Install `websockets`** into the launcher's `.venv` (`pip install websockets`) so `ap-overlay.py` works too.
 3. **Install & enable Syncthing** (via `syncthing` binary, `brew`, or Flatpak `me.kozec.syncthingtk` / user systemd service `syncthing.service` running `syncthing serve --no-browser --no-restart`).
-4. **Create & register the single folder** `~/Games/SNES Rando Sync` with exact folder ID `snes-rando-sync` and label `SNES Rando Sync`:
+4. **Create & register the single folder** `~/Games/Rando Sync` with exact folder ID `snes-rando-sync` and label `Rando Sync`:
    ```bash
-   mkdir -p ~/Games/"SNES Rando Sync"
-   syncthing cli config folders add --id "snes-rando-sync" --label "SNES Rando Sync" --path "$HOME/Games/SNES Rando Sync"
+   mkdir -p ~/Games/"Rando Sync"
+   syncthing cli config folders add --id "snes-rando-sync" --label "Rando Sync" --path "$HOME/Games/Rando Sync"
    ```
 5. **Pair with the Bazzite PC:**
    ```bash
@@ -81,12 +81,12 @@ SNES Rando Sync/
 ## 4. Setup Instructions for Windows PC
 1. **Pull latest repo updates** into `C:\Users\<User>\Documents\SNES Randomizers` (brings in `rando_sync.py` and `ap-overlay.py`).
 2. **Install Syncthing for Windows** (`winget install Syncthing.Syncthing` or SyncTrayzor) and configure it to start automatically on login (silent background service).
-3. **Create & register the single folder** `C:\Users\<User>\Documents\SNES Rando Sync` with exact folder ID `snes-rando-sync` and label `SNES Rando Sync`.
+3. **Create & register the single folder** `C:\Users\<User>\Documents\Rando Sync` with exact folder ID `snes-rando-sync` and label `Rando Sync`.
 4. **Pair with the Bazzite PC** using Device ID:
    `5GKNAJ5-GY7BAPR-XQBTF7H-IDZCEJ4-ORXMPK5-KAUEF4Z-XRNTPQX-LUZMGQG`
    and share folder `snes-rando-sync` with it.
 5. **Verify `rando_sync.py` on Windows:**
-   - `rando_sync.py` automatically detects Windows `Documents\SNES Rando Sync` and Snes9x-nwa's `Saves` directory (`snes9x-*/Saves`).
+   - `rando_sync.py` automatically detects Windows `Documents\Rando Sync` and Snes9x-nwa's `Saves` directory (`snes9x-*/Saves`).
    - Optionally wire a `Sync` button / auto-sync call (`python rando_sync.py`) into `SNES-Rando-Launcher.ps1` on open and on Close All.
 6. **Print the Windows PC's Device ID** so the user can accept the pairing on Bazzite (`http://127.0.0.1:8384`).
 

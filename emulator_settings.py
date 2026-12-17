@@ -138,7 +138,7 @@ def default_machine_paths(profile: str | None = None) -> dict[str, str]:
             "sni": str(BASE_DIR / "tools" / "sni" / "sni.exe"),
             "archipelago": _detect_default_archipelago(prof),
             "saves_dir": _detect_default_saves_dir(prof),
-            "sync_dir": str(Path.home() / "Documents" / "SNES Rando Sync"),
+            "sync_dir": str(Path.home() / "Documents" / "Rando Sync"),
         }
     ra_cfg_root = Path.home() / ".var" / "app" / "org.libretro.RetroArch" / "config" / "retroarch"
     bin_dir = BASE_DIR / "bin"
@@ -154,7 +154,7 @@ def default_machine_paths(profile: str | None = None) -> dict[str, str]:
         "sni": str(bin_dir / "sni"),
         "archipelago": _detect_default_archipelago(prof),
         "saves_dir": _detect_default_saves_dir(prof),
-        "sync_dir": str(Path.home() / "Games" / "SNES Rando Sync"),
+        "sync_dir": str(Path.home() / "Games" / "Rando Sync"),
     }
 
 
