@@ -1128,12 +1128,9 @@ def main() -> None:
         win.show()
         rc = app.exec()
 
-    # Cleanly destroy Qt window before interpreter teardown to avoid PySide6/Wayland
-    # SIGSEGV on exit (KDE DrKonqi "python has crashed" dialog on SteamOS/Bazzite)
+    # On Linux/Wayland, exit immediately after flushing I/O to avoid the known
+    # PySide6/Qt6 Wayland C++ destructor SIGSEGV (KDE DrKonqi crash popup).
     try:
-        win.close()
-        win.deleteLater()
-        app.processEvents()
         sys.stdout.flush()
         sys.stderr.flush()
     except Exception:

@@ -1019,9 +1019,6 @@ def main() -> None:
     win.show()
     rc = app.exec()
     try:
-        win.close()
-        win.deleteLater()
-        app.processEvents()
         sys.stdout.flush()
         sys.stderr.flush()
     except Exception:
