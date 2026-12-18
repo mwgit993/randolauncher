@@ -642,7 +642,18 @@ def main() -> int:
         test_mode=args.test,
     )
     win.show()
-    return app.exec()
+    rc = app.exec()
+    try:
+        win.close()
+        win.deleteLater()
+        app.processEvents()
+        sys.stdout.flush()
+        sys.stderr.flush()
+    except Exception:
+        pass
+    if os.name != "nt":
+        os._exit(rc)
+    return rc
 
 
 if __name__ == "__main__":

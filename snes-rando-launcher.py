@@ -1122,12 +1122,25 @@ def main() -> None:
         app.setWindowIcon(QIcon(str(ICON_PATH)))
 
     win = SNESRandomizerLauncher(initial_rom=cli.rom_path)
-    if cli.resume_last:
-        if win._on_resume_last(headless=True):
-            sys.exit(app.exec())
-        # Fall back to showing launcher if no previous active session exists
-    win.show()
-    sys.exit(app.exec())
+    if cli.resume_last and win._on_resume_last(headless=True):
+        rc = app.exec()
+    else:
+        win.show()
+        rc = app.exec()
+
+    # Cleanly destroy Qt window before interpreter teardown to avoid PySide6/Wayland
+    # SIGSEGV on exit (KDE DrKonqi "python has crashed" dialog on SteamOS/Bazzite)
+    try:
+        win.close()
+        win.deleteLater()
+        app.processEvents()
+        sys.stdout.flush()
+        sys.stderr.flush()
+    except Exception:
+        pass
+    if os.name != "nt":
+        os._exit(rc)
+    sys.exit(rc)
 
 
 if __name__ == "__main__":

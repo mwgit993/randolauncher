@@ -1017,7 +1017,18 @@ def main() -> None:
         layout_mode=args.layout,
     )
     win.show()
-    sys.exit(app.exec())
+    rc = app.exec()
+    try:
+        win.close()
+        win.deleteLater()
+        app.processEvents()
+        sys.stdout.flush()
+        sys.stderr.flush()
+    except Exception:
+        pass
+    if os.name != "nt":
+        os._exit(rc)
+    sys.exit(rc)
 
 
 if __name__ == "__main__":
