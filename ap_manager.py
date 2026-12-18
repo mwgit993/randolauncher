@@ -20,7 +20,9 @@ from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
+    QCompleter,
     QDialog,
+    QFormLayout,
     QFrame,
     QHBoxLayout,
     QHeaderView,
@@ -30,6 +32,8 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QMessageBox,
     QPushButton,
+    QScrollArea,
+    QSpinBox,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -44,6 +48,7 @@ from seed_roller import (
     ROLLER_SPECS,
     _ensure_custom_apworld,
     _format_yaml_value,
+    field_visible_in_tier,
     find_archipelago_appimage,
 )
 
@@ -403,6 +408,10 @@ class _SoloGenerateWorker(QObject):
                         f"game: {ap_game}",
                         f"{ap_game}:",
                     ]
+                    if "progression_balancing" in opts:
+                        lines.append(f"  progression_balancing: {_format_yaml_value(opts['progression_balancing'])}")
+                    if "accessibility" in opts:
+                        lines.append(f"  accessibility: {_format_yaml_value(opts['accessibility'])}")
                     for fld in spec.fields:
                         if g["game_id"] == "alttp" and fld.key in ("sprite", "quickswap", "msu1_resume"):
                             continue
@@ -487,6 +496,258 @@ class _SoloGenerateWorker(QObject):
             self.failed.emit(str(exc))
 
 
+# ---------------------------------------------------------------------------
+# Per-Game Options Dialog for Solo / Multi-Game AP
+# ---------------------------------------------------------------------------
+
+class SoloGameOptionsDialog(QDialog):
+    """Configure Archipelago options for a single game in a Solo / Multi-Game AP run."""
+
+    def __init__(
+        self,
+        game_id: str,
+        initial_options: dict[str, Any] | None = None,
+        parent=None,
+    ) -> None:
+        super().__init__(parent)
+        self.game_id = game_id
+        self.spec = ROLLER_SPECS[game_id]
+        self.options_result: dict[str, Any] = dict(initial_options or {})
+        self.field_widgets: dict[str, QWidget] = {}
+        self.row_meta: list[tuple[Any, QWidget, QWidget | None, QWidget]] = []
+        self.section_widgets: dict[str, QWidget] = {}
+        self.tier_buttons: dict[str, QPushButton] = {}
+        self.detail_tier = "basic"
+
+        self.setWindowTitle(f"Configure Options — {self.spec.title}")
+        self.resize(620, 560)
+
+        lay = QVBoxLayout(self)
+        lay.setSpacing(10)
+
+        # Saved preset quick-load row
+        presets_db = _load_json(YAML_PRESETS_PATH, {})
+        g_presets = presets_db.get(game_id, {}) if isinstance(presets_db, dict) else {}
+        if isinstance(g_presets, dict) and g_presets:
+            pr_row = QHBoxLayout()
+            pr_row.addWidget(QLabel("Load Saved YAML Preset:"))
+            self.preset_combo = QComboBox()
+            self.preset_combo.addItem("(Current / Custom)", "")
+            for pname in sorted(g_presets.keys(), key=str.lower):
+                self.preset_combo.addItem(pname, g_presets[pname])
+            self.preset_combo.currentIndexChanged.connect(self._apply_preset)
+            pr_row.addWidget(self.preset_combo, 1)
+            lay.addLayout(pr_row)
+
+        # Tier bar: Simple | More Options | All Options + Reset Defaults
+        tier_row = QHBoxLayout()
+        tier_row.setSpacing(6)
+        tier_lbl = QLabel("Options Detail:")
+        tier_lbl.setStyleSheet("color: #9AA7C2; font-size: 12px; font-weight: 600;")
+        tier_row.addWidget(tier_lbl)
+        for tkey, tlbl in (("basic", "Simple"), ("standard", "More Options"), ("all", "All Options")):
+            b = QPushButton(tlbl)
+            b.setCheckable(True)
+            b.clicked.connect(lambda _=False, tk=tkey: self._set_tier(tk))
+            self.tier_buttons[tkey] = b
+            tier_row.addWidget(b)
+        tier_row.addStretch(1)
+        btn_reset = QPushButton("Reset Defaults")
+        btn_reset.clicked.connect(self._reset_defaults)
+        tier_row.addWidget(btn_reset)
+        lay.addLayout(tier_row)
+
+        # Scrollable grouped options form
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setStyleSheet(
+            "QScrollArea { background-color: #10141E; border: 1px solid #263044; border-radius: 8px; }"
+        )
+        host = QWidget()
+        host.setStyleSheet("background-color: #10141E;")
+        form = QFormLayout(host)
+        form.setContentsMargins(14, 12, 14, 12)
+        form.setSpacing(8)
+        form.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+        # Universal AP options
+        sb_pb = QSpinBox()
+        sb_pb.setRange(0, 99)
+        sb_pb.setValue(int(self.options_result.get("progression_balancing", 50)))
+        form.addRow("Progression Balancing:", sb_pb)
+        self.field_widgets["progression_balancing"] = sb_pb
+
+        cb_acc = QComboBox()
+        cb_acc.addItem("Full (100% locations reachable)", "full")
+        cb_acc.addItem("Items (All items obtainable)", "items")
+        cb_acc.addItem("Minimal (Only beat-the-game required)", "minimal")
+        acc_idx = cb_acc.findData(str(self.options_result.get("accessibility", "items")))
+        cb_acc.setCurrentIndex(acc_idx if acc_idx >= 0 else 1)
+        form.addRow("Accessibility:", cb_acc)
+        self.field_widgets["accessibility"] = cb_acc
+
+        filtered_fields = [
+            f for f in self.spec.fields
+            if not (game_id == "alttp" and f.key in ("sprite", "quickswap", "msu1_resume"))
+        ]
+        sec_order: list[str] = []
+        by_sec: dict[str, list[Any]] = {}
+        for fld in filtered_fields:
+            sname = fld.section or "Options"
+            if sname not in by_sec:
+                sec_order.append(sname)
+                by_sec[sname] = []
+            by_sec[sname].append(fld)
+
+        for sname in sec_order:
+            sec_hdr = QLabel(f"  {sname}")
+            sec_hdr.setStyleSheet("color: #C4BBFF; font-weight: 700; font-size: 12px; padding-top: 8px;")
+            form.addRow(sec_hdr)
+            self.section_widgets[sname] = sec_hdr
+            for fld in by_sec[sname]:
+                val = self.options_result.get(fld.key, fld.default)
+                lbl_w: QWidget | None = None
+                if fld.kind == "choice":
+                    cb = QComboBox()
+                    cb.setMaxVisibleItems(16)
+                    for opt_val, opt_lbl in fld.choices:
+                        cb.addItem(opt_lbl, opt_val)
+                    if len(fld.choices) > 20:
+                        cb.setEditable(True)
+                        cb.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+                        comp = QCompleter([opt_lbl for _, opt_lbl in fld.choices], cb)
+                        comp.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+                        comp.setFilterMode(Qt.MatchFlag.MatchContains)
+                        cb.setCompleter(comp)
+                    idx = cb.findData(str(val))
+                    if idx >= 0:
+                        cb.setCurrentIndex(idx)
+                    if fld.tooltip:
+                        cb.setToolTip(fld.tooltip)
+                    lbl_w = QLabel(fld.label)
+                    form.addRow(lbl_w, cb)
+                    widget: QWidget = cb
+                elif fld.kind == "int":
+                    sb = QSpinBox()
+                    lo_i = max(-2147483647, int(fld.min_val))
+                    hi_i = min(2147483647, int(fld.max_val))
+                    sb.setRange(lo_i, hi_i)
+                    try:
+                        sb.setValue(max(lo_i, min(hi_i, int(val))))
+                    except (TypeError, ValueError):
+                        sb.setValue(max(lo_i, min(hi_i, int(fld.default))))
+                    if fld.tooltip:
+                        sb.setToolTip(fld.tooltip)
+                    lbl_w = QLabel(fld.label)
+                    form.addRow(lbl_w, sb)
+                    widget = sb
+                elif fld.kind == "bool":
+                    chk = QCheckBox(fld.label)
+                    chk.setChecked(bool(val))
+                    if fld.tooltip:
+                        chk.setToolTip(fld.tooltip)
+                    form.addRow("", chk)
+                    widget = chk
+                else:
+                    le = QLineEdit(str(val))
+                    if fld.tooltip:
+                        le.setToolTip(fld.tooltip)
+                    lbl_w = QLabel(fld.label)
+                    form.addRow(lbl_w, le)
+                    widget = le
+                self.field_widgets[fld.key] = widget
+                self.row_meta.append((fld, widget, lbl_w, sec_hdr))
+
+        c_b = sum(1 for f in filtered_fields if field_visible_in_tier(f, "basic"))
+        c_s = sum(1 for f in filtered_fields if field_visible_in_tier(f, "standard"))
+        self.tier_buttons["basic"].setText(f"Simple ({c_b})")
+        self.tier_buttons["standard"].setText(f"More Options ({c_s})")
+        self.tier_buttons["all"].setText(f"All Options ({len(filtered_fields)})")
+        self._set_tier("basic")
+
+        scroll.setWidget(host)
+        lay.addWidget(scroll, 1)
+
+        btns = QHBoxLayout()
+        btns.addStretch(1)
+        btn_cancel = QPushButton("Cancel")
+        btn_cancel.clicked.connect(self.reject)
+        btn_ok = QPushButton("Save Game Options")
+        btn_ok.setObjectName("Primary")
+        btn_ok.clicked.connect(self._save_and_accept)
+        btns.addWidget(btn_cancel)
+        btns.addWidget(btn_ok)
+        lay.addLayout(btns)
+
+    def _set_tier(self, tier: str) -> None:
+        self.detail_tier = tier
+        for tkey, btn in self.tier_buttons.items():
+            btn.setChecked(tkey == tier)
+        sec_vis: dict[int, bool] = {}
+        for fld, widget, lbl_w, sec_hdr in self.row_meta:
+            vis = field_visible_in_tier(fld, tier)
+            widget.setVisible(vis)
+            if lbl_w is not None:
+                lbl_w.setVisible(vis)
+            if vis:
+                sec_vis[id(sec_hdr)] = True
+        for sec_hdr in self.section_widgets.values():
+            sec_hdr.setVisible(sec_vis.get(id(sec_hdr), False))
+
+    def _apply_preset(self) -> None:
+        vals = self.preset_combo.currentData()
+        if not isinstance(vals, dict):
+            return
+        for k, v in vals.items():
+            w = self.field_widgets.get(k)
+            if isinstance(w, QComboBox):
+                idx = w.findData(str(v))
+                if idx >= 0:
+                    w.setCurrentIndex(idx)
+            elif isinstance(w, QSpinBox):
+                try:
+                    w.setValue(max(w.minimum(), min(w.maximum(), int(v))))
+                except (TypeError, ValueError):
+                    pass
+            elif isinstance(w, QCheckBox):
+                w.setChecked(bool(v))
+            elif isinstance(w, QLineEdit):
+                w.setText(str(v))
+
+    def _reset_defaults(self) -> None:
+        pb = self.field_widgets.get("progression_balancing")
+        if isinstance(pb, QSpinBox):
+            pb.setValue(50)
+        acc = self.field_widgets.get("accessibility")
+        if isinstance(acc, QComboBox):
+            acc.setCurrentIndex(1)
+        for fld, w, _lbl_w, _sec_hdr in self.row_meta:
+            if isinstance(w, QComboBox):
+                idx = w.findData(str(fld.default))
+                if idx >= 0:
+                    w.setCurrentIndex(idx)
+            elif isinstance(w, QSpinBox):
+                w.setValue(max(w.minimum(), min(w.maximum(), int(fld.default))))
+            elif isinstance(w, QCheckBox):
+                w.setChecked(bool(fld.default))
+            elif isinstance(w, QLineEdit):
+                w.setText(str(fld.default))
+
+    def _save_and_accept(self) -> None:
+        out: dict[str, Any] = {}
+        for k, w in self.field_widgets.items():
+            if isinstance(w, QComboBox):
+                out[k] = w.currentData() if w.currentData() is not None else w.currentText().strip()
+            elif isinstance(w, QSpinBox):
+                out[k] = w.value()
+            elif isinstance(w, QCheckBox):
+                out[k] = w.isChecked()
+            elif isinstance(w, QLineEdit):
+                out[k] = w.text().strip()
+        self.options_result = out
+        self.accept()
+
+
 class SoloApTab(QWidget):
     """Tab 4: Roll & play a 1-person Solo AP game OR a 2-4+ game Solo Multiworld locally."""
 
@@ -504,6 +765,7 @@ class SoloApTab(QWidget):
         self.runs: list[dict[str, Any]] = _load_json(AP_SOLO_RUNS_PATH, [])
         if not isinstance(self.runs, list):
             self.runs = []
+        self.per_game_options: dict[str, dict[str, Any]] = {}
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(10, 12, 10, 10)
@@ -529,17 +791,22 @@ class SoloApTab(QWidget):
         top_row.addWidget(self.filter_edit, 1)
         lay.addLayout(top_row)
 
-        # Checklist of all AP games (favorites pinned at top)
+        # Checklist of all AP games (favorites pinned at top; double-click to configure options)
         self.game_list = QListWidget()
         self.game_list.setStyleSheet(
             "QListWidget { background-color: #10141E; border: 1px solid #263044; border-radius: 8px; padding: 4px; }"
         )
+        self.game_list.itemDoubleClicked.connect(lambda _it: self._configure_selected_game())
         self._populate_game_list()
         lay.addWidget(self.game_list, 1)
 
-        # Preset selector + Generate button row
+        # Configure Options + Generate button row
         gen_row = QHBoxLayout()
-        self.use_presets_chk = QCheckBox("Use saved YAML presets when available")
+        self.btn_configure_game = QPushButton("Configure Selected Game...")
+        self.btn_configure_game.setToolTip("Customize Simple / More Options / All Options for the highlighted game (or double-click any game)")
+        self.btn_configure_game.clicked.connect(self._configure_selected_game)
+        gen_row.addWidget(self.btn_configure_game)
+        self.use_presets_chk = QCheckBox("Auto-use saved YAML presets")
         self.use_presets_chk.setChecked(True)
         gen_row.addWidget(self.use_presets_chk)
         gen_row.addStretch(1)
@@ -621,6 +888,39 @@ class SoloApTab(QWidget):
                 out.append(str(it.data(Qt.ItemDataRole.UserRole)))
         return out
 
+    def _configure_selected_game(self) -> None:
+        item = self.game_list.currentItem()
+        if item is None:
+            # Fall back to first checked game if none highlighted
+            for i in range(self.game_list.count()):
+                cand = self.game_list.item(i)
+                if cand.checkState() == Qt.CheckState.Checked:
+                    item = cand
+                    break
+        if item is None:
+            QMessageBox.information(self, "Select a Game", "Click or check a game in the list first, then click 'Configure Selected Game...'.")
+            return
+        gid = str(item.data(Qt.ItemDataRole.UserRole))
+        if gid not in ROLLER_SPECS:
+            return
+        # Auto-check the game when configuring it
+        item.setCheckState(Qt.CheckState.Checked)
+        init_opts = dict(self.per_game_options.get(gid) or {})
+        if not init_opts and self.use_presets_chk.isChecked():
+            presets_db = _load_json(YAML_PRESETS_PATH, {})
+            if isinstance(presets_db, dict) and isinstance(presets_db.get(gid), dict) and presets_db[gid]:
+                first_k = next(iter(presets_db[gid].keys()))
+                if isinstance(presets_db[gid][first_k], dict):
+                    init_opts = dict(presets_db[gid][first_k])
+
+        dlg = SoloGameOptionsDialog(gid, initial_options=init_opts, parent=self)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            self.per_game_options[gid] = dict(dlg.options_result)
+            base_txt = item.text().replace("  ✓ Custom", "")
+            item.setText(f"{base_txt}  ✓ Custom")
+            self.status_lbl.setStyleSheet("color: #4ADE80; font-size: 11.5px;")
+            self.status_lbl.setText(f"✓ Saved custom options for {ROLLER_SPECS[gid].title}.")
+
     def _generate_solo_run(self) -> None:
         gids = self._checked_game_ids()
         if not gids:
@@ -630,11 +930,10 @@ class SoloApTab(QWidget):
         presets_db = _load_json(YAML_PRESETS_PATH, {}) if self.use_presets_chk.isChecked() else {}
         selected_games = []
         for gid in gids:
-            opts: dict[str, Any] = {}
-            if isinstance(presets_db, dict):
+            opts: dict[str, Any] = dict(self.per_game_options.get(gid) or {})
+            if not opts and isinstance(presets_db, dict):
                 g_presets = presets_db.get(gid)
                 if isinstance(g_presets, dict) and g_presets:
-                    # Pick the first saved preset for this game
                     first_key = next(iter(g_presets.keys()))
                     if isinstance(g_presets[first_key], dict):
                         opts = dict(g_presets[first_key])
