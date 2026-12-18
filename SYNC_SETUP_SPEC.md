@@ -60,7 +60,7 @@ Rando Sync/
 ---
 
 ## 3. Setup Instructions for Steam Deck (SteamOS / KDE Plasma 6)
-1. **Pull latest repo updates** into `~/Games/SNES Randomizers` (brings in `rando_sync.py`, `ap-overlay.py`, updated `snes-rando-launcher.py`, `snes-timer.py`, and `kwin_snap.py`).
+1. **Pull latest repo updates** into `~/Games/SNES Randomizers` (brings in `rando_sync.py`, `ap-overlay.py`, updated `rando_launcher.py`, `rando_timer.py`, and `kwin_snap.py`) and run `./install_linux.sh`.
 2. **Install `websockets`** into the launcher's `.venv` (`pip install websockets`) so `ap-overlay.py` works too.
 3. **Install & enable Syncthing** (via `syncthing` binary, `brew`, or Flatpak `me.kozec.syncthingtk` / user systemd service `syncthing.service` running `syncthing serve --no-browser --no-restart`).
 4. **Create & register the single folder** `~/Games/Rando Sync` with exact folder ID `snes-rando-sync` and label `Rando Sync`:
@@ -94,5 +94,5 @@ Rando Sync/
 
 ## 5. Also Included in This Update (Bonus)
 - **`ap-overlay.py`:** Live click-through transparent Archipelago item & hint toast overlay integrated into the launcher's **Archipelago** dialog (with **Preview Toasts** button and filter options).
-- **Global KDE Plasma 6 timer hotkeys (`F6` / `F7` / `F8`)** via `org.kde.kglobalaccel` D-Bus in `snes-timer.py` + HiDPI crisp font rendering.
+- **Global KDE Plasma 6 timer hotkeys (`F6` / `F7` / `F8`)** via `org.kde.kglobalaccel` D-Bus in `rando_timer.py` + HiDPI crisp font rendering.
 - **PopTracker ALttP `user-override`** notes: right-justified horizontal Items + stacked full-size Light World / Dark World maps with Settings in its own tab.

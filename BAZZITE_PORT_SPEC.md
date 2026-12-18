@@ -62,7 +62,7 @@ Bazzite makes several pieces **even cleaner** than Windows:
 - **Launcher UI & Floating Timer (Python + PyQt6 / PySide6):**
   - Build both the **Launcher UI** and **Transparent Floating Timer** in **Python + PyQt6 (or PySide6)** so they are native Linux Qt apps matching KDE Plasma cleanly:
     - Same dark obsidian `#10131B` / card `#191E2A` / SNES indigo `#8B7CF6` palette and custom SNES 4-button SVG/PNG icon.
-    - Install a `.desktop` file in `~/.local/share/applications/snes-rando-launcher.desktop` with `Icon=<path-to-snes-rando.png>` and `StartupWMClass=snes-rando-launcher` so the KDE taskbar, app launcher, and Desktop shortcut all show the custom SNES icon!
+    - Run `./install_linux.sh` to install `~/.local/share/applications/rando-launcher.desktop` with `Icon=<path-to-rando-launcher.png>` and `StartupWMClass=rando-launcher` so the KDE taskbar, app launcher, and Desktop shortcut all show the custom icon!
     - For the transparent floating timer on Wayland/KDE: `Qt.WindowStaysOnTopHint | Qt.FramelessWindowHint` + `WA_TranslucentBackground`, retro SNES beveled `×` Close All button, and KDE Global Shortcuts (or a lightweight `evdev` listener if the user is in the `input` group) for `F6` Start/Pause and `F7` Reset.
 - **Window Snapping on Bazzite (KDE Plasma 6 / Wayland):**
   - Use **KWin Window Rules** (`~/.config/kwinrulesrc` + `qdbus6 org.kde.KWin /KWin reconfigure`) or a small KWin script to snap the Emulator to the left ~61% of the primary monitor, PopTracker to the right ~39%, and the Timer to the bottom-right of the Emulator window.
@@ -77,9 +77,12 @@ Bazzite makes several pieces **even cleaner** than Windows:
 ├── Mega Man X/
 ├── Super Mario World/
 ├── Illusion of Gaia/
-├── snes-rando-launcher.py
-├── snes-timer.py
-├── snes-rando.png
+├── rando_launcher.py
+├── rando_timer.py
+├── rando-launcher.png
+├── install_linux.sh
+├── update_linux.sh
+├── requirements.txt
 └── launcher-prefs.json
 ```
 
@@ -96,7 +99,7 @@ Make sure to include all 3 phases from the Windows reference scripts (`SNES-Rand
 ---
 
 ## 7. Proven Linux / KDE Plasma 6 Port & Fixes (Already Included in This Repo!)
-The working Linux/KDE Plasma 6 Wayland port (`snes-rando-launcher.py`, `snes-timer.py`, `kwin_snap.py`, `snes-rando.png`) is now committed directly in this repo from the Steam Deck session! When setting up on **Bazzite (KDE Plasma 6 / Wayland)**, reuse those scripts and keep all of these proven fixes:
+The working Linux/KDE Plasma 6 Wayland port (`rando_launcher.py`, `rando_timer.py`, `kwin_snap.py`, `rando-launcher.png`, `install_linux.sh`, `update_linux.sh`) is now committed directly in this repo from the Steam Deck session! When setting up on **Bazzite (KDE Plasma 6 / Wayland)**, reuse those scripts and keep all of these proven fixes:
 
 1. **RetroArch Core MUST Be `bsnes_mercury_balanced_libretro.so` for SNI Auto-Tracking:**
    - Both `snes9x_libretro.so` and regular `bsnes_libretro.so` return `no memory map defined` on RetroArch's `READ_CORE_MEMORY` UDP `55355` command (causing PopTracker's SNES icon to flash green → yellow).
@@ -113,12 +116,12 @@ The working Linux/KDE Plasma 6 Wayland port (`snes-rando-launcher.py`, `snes-tim
    - Do **NOT** set `keepAbove = true` on RetroArch or PopTracker—otherwise clicking RetroArch buries the Timer behind it.
    - Instead, hide the KDE Plasma taskbar via `qdbus6 org.kde.plasmashell /PlasmaShell evaluateScript "for (var i = 0; i < panelIds.length; i++) panelById(panelIds[i]).hiding = 'autohide';"` (restoring `'none'` on exit via `.taskbar-restore`), keep RetroArch & PopTracker on Normal layer (`keepAbove = false`, `noBorder = true`), and put **ONLY** the Floating Timer on `keepAbove = true` (AboveLayer) + a `workspace.windowActivated` KWin hook (`snes_rando_timer_pin`).
    - Do not filter out `normalWindow === false` in KWin if BizHawk/Mono is used.
-5. **PySide6 / Qt6 Linux UI Polish (`snes-rando-launcher.py`, `snes-timer.py`):**
+5. **PySide6 / Qt6 Linux UI Polish (`rando_launcher.py`, `rando_timer.py`):**
    - Call `app.setStyle("Fusion")` + a dark `QPalette` before `app.setStyleSheet(...)` so KDE Breeze does not override QSS button fills (e.g., turning `Close All` white).
    - Escape literal `&` as `&&` in Qt button text (`"Launch && Snap"`, `"Roll && Patch Seed"`) to avoid mnemonic underscores.
-   - In `snes-timer.py`'s `paintEvent`, set `painter.setBrush(Qt.BrushStyle.NoBrush)` before `painter.drawRect(r)` on the retro SNES purple `×` button so the timer's text brush doesn't fill over the button face.
+   - In `rando_timer.py`'s `paintEvent`, set `painter.setBrush(Qt.BrushStyle.NoBrush)` before `painter.drawRect(r)` on the retro SNES purple `×` button so the timer's text brush doesn't fill over the button face.
    - Use `self.hide()` + `QTimer.singleShot(1500, ...)` before `QApplication.instance().quit()` so the launcher never exits before spawning SNI, PopTracker, Timer, and KWin Snap.
 6. **PopTracker `v0.36.0+` & Display Auto-Detection:**
    - Use PopTracker `v0.36.0+` AppImage, launched from `~` with `VIRTUAL_ENV` stripped from env.
    - On Bazzite desktop monitors (`≥ 1600px` wide), `Auto` layout automatically uses **Docked Side-by-Side (`61%` Emulator Left | `39%` PopTracker Right)**; on Steam Deck handheld (`1280×800`), it uses **`376×800` PopTracker Left | `904×800` RetroArch Right** with a vertical stacked ALttP `user-override`.
-   - `snes-timer.py` also includes a global Steam Deck raw HID grip listener (`R4` Start/Pause, `R5` Reset, `L4` Save Run) that gracefully no-ops on desktop PCs without a Steam Deck controller.
+   - `rando_timer.py` also includes a global Steam Deck raw HID grip listener (`R4` Start/Pause, `R5` Reset, `L4` Save Run) that gracefully no-ops on desktop PCs without a Steam Deck controller.

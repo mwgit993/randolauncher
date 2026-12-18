@@ -20,7 +20,7 @@ Clone my private repo https://github.com/mwgit993/randolauncher.git into my Docu
 
 ### Home Steam Deck
 ```text
-Clone my private repo https://github.com/mwgit993/randolauncher.git into ~/Games/SNES Randomizers, read STEAM_DECK_PORT_SPEC.md and the reference scripts, and build the SNES Randomizer Launcher for my Steam Deck (supporting both docked external monitor side-by-side and handheld 1280x800 layouts, RetroArch/EmuDeck + Linux SNI auto-tracking, PopTracker AppImage pack auto-discovery, KWin snapping, a .desktop launcher with the custom SNES icon, and the transparent 00:00 floating timer with tap-to-start/pause and the retro SNES Close All button).
+Clone my private repo https://github.com/mwgit993/randolauncher.git into ~/Games/SNES Randomizers, read STEAM_DECK_PORT_SPEC.md, and run ./install_linux.sh to set up Rando Launcher for my Steam Deck (supporting both docked external monitor side-by-side and handheld 1280x800 layouts, RetroArch/EmuDeck + Linux SNI auto-tracking, PopTracker AppImage pack auto-discovery, KWin snapping, .desktop shortcuts with the custom icon, and the transparent 00:00 floating timer with tap-to-start/pause and the retro Close All button).
 ```
 
 ---
@@ -40,4 +40,5 @@ Clone my private repo https://github.com/mwgit993/randolauncher.git into ~/Games
   - One-click **Close All** (shuts down Snes9x-nwa, PopTracker, ArchipelagoSNIClient, SNI, DS4Windows, and Floating Timer)
 - `SNES-Timer.ps1` — Transparent always-on-top `00:00` (`H:MM:SS` ≥ 1h) timer (`F6` Start/Pause, `F7` Reset, `F8` Save Run, retro 16-bit SNES `×` Close All button, auto-closes with emulator)
 - `roll_alttpr.py` & `alttpr-presets.json` — `pyz3r`-powered ALTTPR seed roller & ROM patcher (Celes sprite default)
-- `snes-rando.ico` — Custom 64×64 SNES 4-button diamond icon (embedded in compiled `SNES Randomizer Launcher.exe`)
+- `rando-launcher.ico` / `rando-launcher.png` — Custom 64×64 launcher icon
+- `install_linux.sh` / `update_linux.sh` / `requirements.txt` — One-command Linux/Steam Deck/Bazzite setup and self-healing updater (keeps `.venv` and `.desktop` shortcuts synced on every update)

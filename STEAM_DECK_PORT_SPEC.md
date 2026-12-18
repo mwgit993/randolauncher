@@ -34,13 +34,13 @@ Port the **SNES Randomizer Launcher** (dark obsidian + SNES-indigo UI, auto-disc
    - Config at `~/.config/PopTracker/PopTracker.json` — update `"pack": { path, uid, variant, version }` before launching.
    - Install native ALTTPR pack [`StripesOO7/alttp-ap-poptracker-pack`](https://github.com/StripesOO7/alttp-ap-poptracker-pack/releases) (`uid: ap_alltp`, variant **`Map Tracker - SNES`**) plus Soul Blazer, Mega Man X, Super Mario World, Illusion of Gaia packs in `~/.local/share/PopTracker/packs/` (or alongside the AppImage).
 4. **Launcher UI & Transparent Timer (Python + PySide6/PyQt6):**
-   - Match the exact dark obsidian (`#10131B`) / card (`#191E2A`) / SNES indigo (`#8B7CF6`) design and custom SNES 4-button icon (`snes-rando.png` converted from `snes-rando.ico`).
+   - Match the exact dark obsidian (`#10131B`) / card (`#191E2A`) / SNES indigo (`#8B7CF6`) design and custom SNES 4-button icon (`rando-launcher.png` / `rando-launcher.ico`).
    - Auto-discover all installed SNES PopTracker packs (`.zip` & folders, stripping `//` JSONC comments) and remember last-used pack per game in `launcher-prefs.json`.
    - **Transparent Floating Timer:** Borderless, always-on-top (`Qt.WindowStaysOnTopHint | Qt.FramelessWindowHint`, `WA_TranslucentBackground`), `00:00` (`H:MM:SS` ≥ 1h, no tenths), white/green/amber states, retro 16-bit SNES purple beveled `×` **Close All** button (hover crimson, tooltip `Close All`), auto-closes when emulator exits.
    - **Hotkeys on Deck:** Bind `F6` (Start/Pause) and `F7` (Reset) for docked keyboard use, AND allow **tap/click on the timer digits** to Start/Pause and **double-tap / right-click** to Reset (super handy on the Steam Deck touchscreen or trackpad!).
 5. **Window Snapping & Desktop / Gaming Mode Integration:**
    - **Desktop Mode (KDE Plasma):** Use KWin Window Rules (`~/.config/kwinrulesrc` + `qdbus org.kde.KWin /KWin reconfigure`) to snap Emulator + PopTracker + Timer cleanly based on detected screen resolution (Docked vs. Handheld).
-   - **Desktop Shortcut:** Create `~/.local/share/applications/snes-rando-launcher.desktop` with `Icon=<path>/snes-rando.png` and `StartupWMClass=snes-rando-launcher` so the KDE taskbar and application menu show the custom SNES icon.
+   - **Desktop Shortcut & Installer:** Run `./install_linux.sh` to create the `.venv`, install `requirements.txt`, and generate `~/.local/share/applications/rando-launcher.desktop` + Desktop shortcuts (`Exec=<repo>/.venv/bin/python <repo>/rando_launcher.py`, `Icon=<repo>/rando-launcher.png`, `StartupWMClass=rando-launcher`) as well as the `Update Rando Launcher` shortcut pointing to `./update_linux.sh` (which automatically keeps `.venv` and `.desktop` shortcuts synced after every update).
    - **Optional Steam Shortcut:** Can also be added as a Non-Steam Game in Steam (with custom SNES artwork) for easy launching when docked.
 
 ---
@@ -56,9 +56,12 @@ Port the **SNES Randomizer Launcher** (dark obsidian + SNES-indigo UI, auto-disc
 ├── bin/
 │   ├── sni
 │   └── PopTracker.AppImage
-├── snes-rando-launcher.py
-├── snes-timer.py
-├── snes-rando.png
+├── rando_launcher.py
+├── rando_timer.py
+├── rando-launcher.png
+├── install_linux.sh
+├── update_linux.sh
+├── requirements.txt
 └── launcher-prefs.json
 ```
 
