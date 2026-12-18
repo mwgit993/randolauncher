@@ -504,8 +504,8 @@ def _graceful_close_kwin_windows(wait_secs: float = 0.6) -> None:
                 pass
 
 
-def terminate_appimage_safely(keyword: str, wait_secs: float = 2.0) -> None:
-    """Terminate an AppImage's inner processes BEFORE its FUSE mount wrapper so Linux never raises SIGBUS/DrKonqi."""
+def terminate_appimage_safely(keyword: str, wait_secs: float = 3.0) -> None:
+    """Terminate an AppImage's inner processes bottom-up BEFORE AppRun / FUSE mount so Linux never raises SIGBUS."""
     if os.name == "nt":
         return
     kw = keyword.lower()
@@ -513,13 +513,29 @@ def terminate_appimage_safely(keyword: str, wait_secs: float = 2.0) -> None:
     parent_pid = os.getppid()
     own_scripts = ("rando_launcher.py", "rando_timer.py", "ap-overlay.py", "kwin_snap.py", "rando_sync.py")
 
-    def _scan() -> tuple[list[int], list[int]]:
-        children: list[int] = []
+    def _read_ppid(pid: int) -> int:
+        try:
+            stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="ignore")
+            rparen = stat.rfind(")")
+            if rparen != -1:
+                fields = stat[rparen + 2:].split()
+                if len(fields) >= 2:
+                    return int(fields[1])
+        except (OSError, ValueError):
+            pass
+        return 0
+
+    def _scan() -> tuple[dict[int, int], list[int]]:
+        """Return ({inner_pid: ppid}, [wrapper_pids]).
+        Wrappers include both the .AppImage FUSE daemon AND AppRun — killing AppRun early causes
+        the FUSE daemon to unmount /tmp/.mount_* immediately, hitting still-exiting children with SIGBUS!
+        """
+        inner: dict[int, int] = {}
         wrappers: list[int] = []
         try:
             entries = os.listdir("/proc")
         except OSError:
-            return children, wrappers
+            return inner, wrappers
         for name in entries:
             if not name.isdigit():
                 continue
@@ -544,60 +560,74 @@ def terminate_appimage_safely(keyword: str, wait_secs: float = 2.0) -> None:
                 exe = ""
             if kw not in joined and kw not in exe:
                 continue
+            try:
+                comm = Path(f"/proc/{pid}/comm").read_text(encoding="utf-8", errors="ignore").strip().lower()
+            except OSError:
+                comm = ""
             argv0 = argv[0].lower()
-            # AppImage FUSE mount daemons have .AppImage as argv[0] or exe (not inside /tmp/.mount_*)
-            if argv0.endswith(".appimage") or exe.endswith(".appimage"):
+            is_apprun = comm == "apprun" or any(a.lower().endswith("/apprun") for a in argv[:2])
+            is_fuse = argv0.endswith(".appimage") or exe.endswith(".appimage")
+            if is_fuse or is_apprun:
                 wrappers.append(pid)
             else:
-                children.append(pid)
-        return children, wrappers
+                inner[pid] = _read_ppid(pid)
+        return inner, wrappers
 
-    children, wrappers = _scan()
-    if not children and not wrappers:
-        return
-
-    # 1. Gracefully SIGTERM only the inner mounted child processes first (never the FUSE wrapper yet)
-    for pid in children:
-        try:
-            os.kill(pid, signal.SIGTERM)
-        except OSError:
-            pass
-
-    deadline = time.monotonic() + wait_secs
-    while children and time.monotonic() < deadline:
-        children = [pid for pid in children if _pid_alive(pid)]
-        if not children:
-            break
-        time.sleep(0.1)
-
-    # 2. SIGKILL any stubborn child processes (SIGKILL never creates a core dump / DrKonqi popup)
-    if children:
-        for pid in children:
+    def _stop_pids(pids: list[int], timeout: float) -> None:
+        alive = [p for p in pids if _pid_alive(p)]
+        if not alive:
+            return
+        for pid in alive:
             try:
-                os.kill(pid, signal.SIGKILL)
+                os.kill(pid, signal.SIGTERM)
             except OSError:
                 pass
-        kill_deadline = time.monotonic() + 0.5
-        while children and time.monotonic() < kill_deadline:
-            children = [pid for pid in children if _pid_alive(pid)]
-            if not children:
-                break
-            time.sleep(0.05)
+        deadline = time.monotonic() + timeout
+        while alive and time.monotonic() < deadline:
+            alive = [p for p in alive if _pid_alive(p)]
+            if not alive:
+                return
+            time.sleep(0.1)
+        if alive:
+            for pid in alive:
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except OSError:
+                    pass
+            kill_deadline = time.monotonic() + 0.5
+            while alive and time.monotonic() < kill_deadline:
+                alive = [p for p in alive if _pid_alive(p)]
+                if not alive:
+                    return
+                time.sleep(0.05)
 
-    # 3. Wait briefly for the AppImage FUSE wrapper to unmount & exit cleanly on its own
-    fuse_deadline = time.monotonic() + 0.5
+    # 1. Terminate inner processes strictly bottom-up (leaves like ArchipelagoSNIClient before ArchipelagoLauncher)
+    for _ in range(5):
+        inner, _ = _scan()
+        if not inner:
+            break
+        parent_set = set(inner.values())
+        leaves = [pid for pid in inner if pid not in parent_set]
+        wave = leaves if leaves else list(inner.keys())
+        _stop_pids(wave, wait_secs)
+
+    # 2. Wait for AppRun and the AppImage FUSE wrapper to unmount & exit naturally now that all inner apps are gone
+    _, wrappers = _scan()
+    fuse_deadline = time.monotonic() + 1.0
     while wrappers and time.monotonic() < fuse_deadline:
         wrappers = [pid for pid in wrappers if _pid_alive(pid)]
         if not wrappers:
-            break
+            return
         time.sleep(0.05)
 
-    # 4. Only after all inner processes are dead, clean up any lingering FUSE wrapper
-    for pid in wrappers:
-        try:
-            os.kill(pid, signal.SIGTERM)
-        except OSError:
-            pass
+    # 3. Only if all inner processes are confirmed gone, gently terminate any lingering wrapper
+    inner, wrappers = _scan()
+    if not inner and wrappers:
+        for pid in wrappers:
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except OSError:
+                pass
 
 
 def cleanup_stale_processes() -> None:
