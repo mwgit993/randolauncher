@@ -607,7 +607,10 @@ class SNESRandomizerLauncher(QWidget):
 
     def _refresh_resume_banner(self) -> None:
         sync_dir = self.prefs.get("sync_dir") or DEFAULT_SYNC_DIR
-        session = get_last_active_session(sync_dir=sync_dir)
+        try:
+            session = get_last_active_session(sync_dir=sync_dir)
+        except Exception:
+            session = None
         if not session or not session.get("resolved_rom") or not Path(session["resolved_rom"]).is_file():
             self.last_session = None
             self.resume_card.hide()

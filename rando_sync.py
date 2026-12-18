@@ -367,6 +367,18 @@ def save_active_session_bundle(
     return session
 
 
+def _safe_game_folder_name(game: str) -> str:
+    """Sanitize a game title into a cross-platform folder name (safe on Windows & Linux)."""
+    g = (game or "").strip()
+    if not g:
+        return "A Link to the Past"
+    if g.lower() == "the legend of zelda: a link to the past":
+        return "A Link to the Past"
+    import re as _re
+    cleaned = _re.sub(r'[<>:"/\\|?*]+', "", g).strip().rstrip(".")
+    return cleaned or "A Link to the Past"
+
+
 def resolve_session_rom_path(
     session: dict,
     sync_dir: Path | str = DEFAULT_SYNC_DIR,
@@ -377,6 +389,7 @@ def resolve_session_rom_path(
         return None
     rom_name = str(session.get("rom_filename", "")).strip()
     game = str(session.get("game", "")).strip()
+    safe_game = _safe_game_folder_name(game)
     seed_stem = str(session.get("seed_stem", "")).strip() or Path(rom_name).stem
     if not rom_name:
         return None
@@ -384,11 +397,16 @@ def resolve_session_rom_path(
     bdir = base_dir or BASE_DIR
     sync_root = Path(sync_dir).expanduser()
 
-    # 1. Check local game folder
-    if game:
-        cand = bdir / game / rom_name
-        if cand.is_file():
-            return cand
+    # 1. Check local game folder (both sanitized and raw on POSIX)
+    for gname in dict.fromkeys([safe_game, game]):
+        if not gname:
+            continue
+        try:
+            cand = bdir / gname / rom_name
+            if cand.is_file():
+                return cand
+        except OSError:
+            pass
 
     # 2. Check any local game folder
     for g in GAME_FOLDERS:
@@ -398,13 +416,23 @@ def resolve_session_rom_path(
 
     # 3. Check synced Active Sessions bundle or Sync/ROMs and pull into local game folder
     bundle_rom = sync_root / "Active Sessions" / seed_stem / rom_name
-    sync_rom = (sync_root / "ROMs" / game / rom_name) if game else None
-    src = bundle_rom if bundle_rom.is_file() else (sync_rom if (sync_rom and sync_rom.is_file()) else None)
-    if src is not None:
-        dst_dir = bdir / (game or "A Link to the Past")
-        dst_dir.mkdir(parents=True, exist_ok=True)
-        dst = dst_dir / rom_name
+    sync_rom = None
+    for gname in dict.fromkeys([safe_game, game]):
+        if not gname:
+            continue
         try:
+            cand = sync_root / "ROMs" / gname / rom_name
+            if cand.is_file():
+                sync_rom = cand
+                break
+        except OSError:
+            pass
+    src = bundle_rom if bundle_rom.is_file() else sync_rom
+    if src is not None:
+        dst_dir = bdir / safe_game
+        try:
+            dst_dir.mkdir(parents=True, exist_ok=True)
+            dst = dst_dir / rom_name
             shutil.copy2(src, dst)
             return dst
         except Exception:
