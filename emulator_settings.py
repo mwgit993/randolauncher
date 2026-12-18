@@ -505,8 +505,8 @@ class TabbedSettingsDialog(QDialog):
         g_lay.addWidget(self.chk_sni)
         g_lay.addWidget(self.chk_borderless)
 
-        # Opt-in Cross-Device Sync checkbox + collapsible setup/settings panel
-        sync_on = bool(prefs.get("sync_enabled", False))
+        # Opt-in Cross-Device Sync checkbox (stays checked on existing machines that already configured sync_dir)
+        sync_on = bool(prefs.get("sync_enabled", bool(prefs.get("sync_dir"))))
         self.chk_sync_enabled = QCheckBox("Enable Cross-Device ROM && Save Sync (Syncthing / Cloud Folder)")
         self.chk_sync_enabled.setChecked(sync_on)
         g_lay.addWidget(self.chk_sync_enabled)

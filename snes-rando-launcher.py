@@ -151,7 +151,7 @@ class SNESRandomizerLauncher(QWidget):
 
         self._build_ui()
         self._restore_prefs()
-        if self.prefs.get("sync_enabled", False) and self.prefs.get("auto_sync", True):
+        if self.prefs.get("sync_enabled", bool(self.prefs.get("sync_dir"))) and self.prefs.get("auto_sync", True):
             try:
                 run_sync(self.prefs.get("sync_dir") or DEFAULT_SYNC_DIR)
             except Exception:
@@ -748,7 +748,7 @@ class SNESRandomizerLauncher(QWidget):
         use_sni = bool(self.prefs.get("enable_sni", True))
         use_timer = bool(self.prefs.get("launch_timer", True))
         sync_dir = self.prefs.get("sync_dir") or DEFAULT_SYNC_DIR
-        auto_sync = bool(self.prefs.get("sync_enabled", False)) and bool(self.prefs.get("auto_sync", True))
+        auto_sync = bool(self.prefs.get("sync_enabled", bool(self.prefs.get("sync_dir")))) and bool(self.prefs.get("auto_sync", True))
 
         # 0a. Pre-flight health checks (confirm ROM, emulator, and optional tools/packs exist)
         pf_errors, pf_warnings = preflight_check_launch(

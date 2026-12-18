@@ -1030,7 +1030,7 @@ class SettingsDialog(QDialog):
         lay.addWidget(self.chk_sni)
         lay.addWidget(self.chk_borderless)
 
-        sync_on = bool(prefs.get("sync_enabled", False))
+        sync_on = bool(prefs.get("sync_enabled", bool(prefs.get("sync_dir"))))
         self.chk_sync_enabled = QCheckBox("Enable Cross-Device ROM && Save Sync (Syncthing / Cloud Folder)")
         self.chk_sync_enabled.setChecked(sync_on)
         lay.addWidget(self.chk_sync_enabled)
