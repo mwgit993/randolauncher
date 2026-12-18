@@ -77,3 +77,7 @@ Download the latest **Windows** or **Linux (Steam Deck / Bazzite)** package from
 - **[SETUP_LINUX.md](SETUP_LINUX.md)** — Beginner-friendly Linux setup guide (Steam Deck, Bazzite & KDE Plasma)
 - **[SYNC_SETUP_SPEC.md](SYNC_SETUP_SPEC.md)** — Optional cross-device Syncthing + `Rando Sync` setup
 - **[UPDATE_EXISTING_MACHINE.md](UPDATE_EXISTING_MACHINE.md)** — Migrating existing machines (`SNES Rando Sync` → `Rando Sync` and updated shortcuts)
+
+---
+
+*Built with AI assistance.*
