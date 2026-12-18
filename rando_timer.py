@@ -210,20 +210,6 @@ def close_all_stack() -> None:
         return
     # Close PopTracker & Archipelago gracefully via KWin first so SDL2/Kivy/Qt exit cleanly without a crash report
     _graceful_close_apps()
-    patterns = [
-        "[k]win_snap.py",
-        "[a]p-overlay.py",
-        "[r]etroarch",
-        "[E]muHawk.exe",
-        "[s]nes9x",
-        "[s]ni",
-    ]
-    for pat in patterns:
-        subprocess.run(
-            ["pkill", "-fi", pat],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
     # Safely close any remaining Archipelago / PopTracker AppImage children BEFORE their FUSE mount wrapper
     try:
         from core.backend import terminate_appimage_safely
@@ -231,6 +217,21 @@ def close_all_stack() -> None:
         terminate_appimage_safely("poptracker", wait_secs=1.5)
     except Exception:
         pass
+    patterns = [
+        "[k]win_snap.py",
+        "[a]p-overlay.py",
+        "[r]etroarch",
+        "[E]muHawk.exe",
+        "[s]nes9x",
+    ]
+    for pat in patterns:
+        subprocess.run(
+            ["pkill", "-fi", pat],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    # Use exact comm match (-x) for SNI so we NEVER match ArchipelagoSNIClient or its AppImage FUSE wrapper
+    subprocess.run(["pkill", "-x", "sni"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     # Unload KWin timer-pin hook and restore KDE taskbar panel cleanly
     subprocess.run(
         ["qdbus6", "org.kde.KWin", "/Scripting", "unloadScript", "snes_rando_timer_pin"],

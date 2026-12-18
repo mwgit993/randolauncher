@@ -627,9 +627,10 @@ def cleanup_stale_processes() -> None:
         "[k]win_snap.py",
         "[r]ando_timer.py",
         "[a]p-overlay.py",
-        "[s]ni",
     ):
         subprocess.run(["pkill", "-fi", pat], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # Use exact comm match (-x) for SNI so we NEVER match ArchipelagoSNIClient or its AppImage FUSE wrapper
+    subprocess.run(["pkill", "-x", "sni"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     subprocess.run(
         ["qdbus6", "org.kde.KWin", "/Scripting", "unloadScript", "snes_rando_timer_pin"],
         stdout=subprocess.DEVNULL,
@@ -689,6 +690,10 @@ def close_all_apps(sync_dir: Path | str | None = None) -> None:
     # Close PopTracker & Archipelago gracefully via KWin first so SDL2/Kivy/Qt exit cleanly without a crash dialog
     _graceful_close_kwin_windows(wait_secs=0.6)
 
+    # Safely close any remaining Archipelago / PopTracker AppImage children BEFORE their FUSE mount wrapper
+    terminate_appimage_safely("archipelago", wait_secs=2.0)
+    terminate_appimage_safely("poptracker", wait_secs=1.5)
+
     for pat in (
         "[k]win_snap.py",
         "[r]ando_timer.py",
@@ -696,12 +701,10 @@ def close_all_apps(sync_dir: Path | str | None = None) -> None:
         "[r]etroarch",
         "[E]muHawk.exe",
         "[s]nes9x",
-        "[s]ni",
     ):
         subprocess.run(["pkill", "-fi", pat], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    # Safely close any remaining Archipelago / PopTracker AppImage children BEFORE their FUSE mount wrapper
-    terminate_appimage_safely("archipelago", wait_secs=2.0)
-    terminate_appimage_safely("poptracker", wait_secs=1.5)
+    # Use exact comm match (-x) for SNI so we NEVER match ArchipelagoSNIClient or its AppImage FUSE wrapper
+    subprocess.run(["pkill", "-x", "sni"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     subprocess.run(["flatpak", "kill", "org.libretro.RetroArch"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     subprocess.run(["qdbus6", "org.kde.KWin", "/Scripting", "unloadScript", "snes_rando_timer_pin"],
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

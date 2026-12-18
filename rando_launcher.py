@@ -921,7 +921,7 @@ class SNESRandomizerLauncher(QWidget):
                 if os.name == "nt":
                     subprocess.run(["taskkill", "/F", "/IM", "sni.exe"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=win_flags)
                 else:
-                    subprocess.run(["pkill", "-fi", "[s]ni"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    subprocess.run(["pkill", "-x", "sni"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 time.sleep(0.2)
                 _popen_detached([str(SNI_BIN)], cwd=str(SNI_BIN.parent))
                 time.sleep(0.4)
