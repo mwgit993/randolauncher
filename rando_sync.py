@@ -143,6 +143,8 @@ def ensure_sync_layout(sync_dir: Path) -> None:
     (sync_dir / "Launcher Data").mkdir(parents=True, exist_ok=True)
     (sync_dir / "PopTracker Packs").mkdir(parents=True, exist_ok=True)
     (sync_dir / "Active Sessions").mkdir(parents=True, exist_ok=True)
+    (sync_dir / "Archipelago Worlds").mkdir(parents=True, exist_ok=True)
+    (sync_dir / "AP Rooms").mkdir(parents=True, exist_ok=True)
 
 
 def _sha1_file(path: Path) -> str:
@@ -669,6 +671,62 @@ def run_sync(
                 report.packs_pulled += 1
         except Exception as exc:
             report.errors.append(f"Pack {zp}: {exc}")
+
+    # 5. Sync saved YAML presets & Solo/Multi-Game AP runs metadata
+    for jname in ("yaml-presets.json", "ap-solo-runs.json"):
+        try:
+            res = _sync_pair_newest(BASE_DIR / jname, data_dir / jname)
+            if res:
+                report.data_merged.append(jname)
+        except Exception as exc:
+            report.errors.append(f"{jname}: {exc}")
+
+    # 6. Sync custom .apworld files across devices (Archipelago/custom_worlds <-> Rando Sync/Archipelago Worlds)
+    ap_custom_dir = (
+        Path(r"C:\ProgramData\Archipelago\custom_worlds")
+        if os.name == "nt"
+        else Path.home() / ".local" / "share" / "Archipelago" / "custom_worlds"
+    )
+    remote_apw_dir = sync_root / "Archipelago Worlds"
+    apw_names: set[str] = set()
+    if remote_apw_dir.is_dir():
+        for f in remote_apw_dir.iterdir():
+            if f.is_file() and f.suffix.lower() == ".apworld":
+                apw_names.add(f.name)
+    if ap_custom_dir.is_dir():
+        for f in ap_custom_dir.iterdir():
+            if f.is_file() and f.suffix.lower() == ".apworld":
+                apw_names.add(f.name)
+    apw_changed = 0
+    for nm in sorted(apw_names):
+        try:
+            res = _sync_pair_newest(ap_custom_dir / nm, remote_apw_dir / nm)
+            if res:
+                apw_changed += 1
+        except Exception as exc:
+            report.errors.append(f"APWorld {nm}: {exc}")
+    if apw_changed:
+        report.data_merged.append(f"{apw_changed} .apworld(s)")
+
+    # 7. Sync local Solo/Multi-Game Archipelago server files (.archipelago / .apsave) in AP Rooms/
+    local_ap_rooms = BASE_DIR / "AP Rooms"
+    remote_ap_rooms = sync_root / "AP Rooms"
+    ap_room_rels: set[Path] = set()
+    for root_dir in (local_ap_rooms, remote_ap_rooms):
+        if root_dir.is_dir():
+            for f in root_dir.rglob("*"):
+                if f.is_file() and f.suffix.lower() in (".archipelago", ".apsave"):
+                    ap_room_rels.add(f.relative_to(root_dir))
+    ap_saves_changed = 0
+    for rel in sorted(ap_room_rels):
+        try:
+            res = _sync_pair_newest(local_ap_rooms / rel, remote_ap_rooms / rel, backup_dir=backup_dir)
+            if res:
+                ap_saves_changed += 1
+        except Exception as exc:
+            report.errors.append(f"AP Room {rel}: {exc}")
+    if ap_saves_changed:
+        report.data_merged.append(f"{ap_saves_changed} AP server save(s)")
 
     return report
 

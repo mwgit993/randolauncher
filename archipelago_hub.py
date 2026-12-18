@@ -25,7 +25,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QObject, Qt, QUrl, Signal
+from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices
 from PySide6.QtWidgets import (
     QApplication,
@@ -36,6 +36,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QHeaderView,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QMessageBox,
@@ -49,6 +50,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ap_manager import (
+    AP_SOLO_RUNS_PATH,
+    YAML_PRESETS_PATH,
+    ApWorldManagerDialog,
+    SoloApTab,
+)
 from base_rom_vault import (
     BaseRomVaultDialog,
     ToolStatusStrip,
@@ -62,6 +69,7 @@ from kwin_snap import compute_geometries, detect_screen_size
 from seed_roller import (
     ROLLER_SPECS,
     _format_yaml_value,
+    field_visible_in_tier,
     find_archipelago_appimage,
     load_roller_prefs,
 )
@@ -266,13 +274,50 @@ def fetch_archipelago_room(url_or_id: str) -> dict[str, Any]:
     }
 
 
+def _client_kind_for_ap_game(ap_game: str) -> str:
+    """Resolve the Archipelago client kind ('sni'|'bizhawk'|'zelda1'|'launcher') for an AP game name."""
+    g_low = (ap_game or "").strip().lower()
+    for spec in ROLLER_SPECS.values():
+        if (spec.ap_game_name or "").strip().lower() == g_low or spec.title.strip().lower() == g_low:
+            return (spec.ap_client or "sni").lower()
+    return "sni"
+
+
+def ensure_local_ap_server_running(archipelago_file: Path, port: int = 38281) -> bool:
+    """Start ArchipelagoServer in the background for a local .archipelago file if port is not already listening."""
+    import socket
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=0.4):
+            return True  # Already listening
+    except OSError:
+        pass
+
+    ap_bin = find_archipelago_appimage()
+    if ap_bin is None or not archipelago_file.is_file():
+        return False
+
+    env = os.environ.copy()
+    env.pop("VIRTUAL_ENV", None)
+    win_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+    if os.name == "nt":
+        srv_exe = ap_bin.parent / "ArchipelagoServer.exe"
+        if not srv_exe.is_file():
+            srv_exe = ap_bin
+        cmd = [str(srv_exe), "--port", str(port), str(archipelago_file)]
+        subprocess.Popen(cmd, env=env, cwd=str(archipelago_file.parent), creationflags=win_flags)
+    else:
+        cmd = [str(ap_bin), "Server", "--", "--port", str(port), str(archipelago_file)]
+        subprocess.Popen(cmd, env=env, cwd=str(archipelago_file.parent), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    return True
+
+
 def patch_ap_file_sync(
     patch_file: Path,
     ap_game: str,
     output_dir: Path,
     slot_name: str = "",
 ) -> Path:
-    """Patch a downloaded/local .ap* file using Archipelago SNI Client (with no-op xdg-open shim)."""
+    """Patch a downloaded/local .ap* file using the appropriate multi-console Archipelago client."""
     ap_bin = find_archipelago_appimage()
     if ap_bin is None:
         raise FileNotFoundError("Archipelago not found. Click 'Setup Check' above to download it.")
@@ -280,34 +325,73 @@ def patch_ap_file_sync(
     # Make sure Base ROM Vault paths are synced into Archipelago's host.yaml
     sync_vault_to_ap_host_yaml()
 
+    client_kind = _client_kind_for_ap_game(ap_game)
+    win_client_map = {
+        "sni": "ArchipelagoSNIClient.exe",
+        "bizhawk": "ArchipelagoBizHawkClient.exe",
+        "zelda1": "ArchipelagoZelda1Client.exe",
+        "launcher": "ArchipelagoLauncher.exe",
+    }
+    linux_client_map = {
+        "sni": "SNI Client",
+        "bizhawk": "BizHawk Client",
+        "zelda1": "Zelda 1 Client",
+        "launcher": "",
+    }
+
     with tempfile.TemporaryDirectory(prefix="rando_ap_patch_") as tmp_str:
         tmp = Path(tmp_str)
         work_patch = tmp / patch_file.name
         shutil.copy2(patch_file, work_patch)
 
-        # No-op shims so Archipelago never triggers KDE's kio-client on the temp ROM
-        noop_bin = tmp / "noop_bin"
-        noop_bin.mkdir(exist_ok=True)
-        for cmd_name in ("xdg-open", "kde-open", "kde-open5", "kioclient", "kioclient5", "kioclient6"):
-            shim = noop_bin / cmd_name
-            shim.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-            os.chmod(shim, 0o755)
-
         env = os.environ.copy()
         env.pop("VIRTUAL_ENV", None)
-        env["PATH"] = f"{noop_bin}:{env.get('PATH', '')}"
+        win_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+
+        if os.name == "nt":
+            cli_exe = ap_bin.parent / win_client_map.get(client_kind, "ArchipelagoSNIClient.exe")
+            if not cli_exe.is_file():
+                cli_exe = ap_bin
+            if cli_exe.name.lower() == "archipelagolauncher.exe":
+                patch_cmd = [str(cli_exe), str(work_patch)]
+            else:
+                patch_cmd = [str(cli_exe), "--nogui", str(work_patch)]
+        else:
+            # No-op shims so Archipelago never triggers KDE's kio-client on the temp ROM
+            noop_bin = tmp / "noop_bin"
+            noop_bin.mkdir(exist_ok=True)
+            for cmd_name in ("xdg-open", "kde-open", "kde-open5", "kioclient", "kioclient5", "kioclient6"):
+                shim = noop_bin / cmd_name
+                shim.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+                os.chmod(shim, 0o755)
+            env["PATH"] = f"{noop_bin}:{env.get('PATH', '')}"
+            sub = linux_client_map.get(client_kind, "SNI Client")
+            if sub:
+                patch_cmd = [str(ap_bin), sub, "--", "--nogui", str(work_patch)]
+            else:
+                patch_cmd = [str(ap_bin), str(work_patch)]
 
         proc = subprocess.Popen(
-            [str(ap_bin), "SNI Client", "--", "--nogui", str(work_patch)],
+            patch_cmd,
             env=env,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
+            creationflags=win_flags,
         )
         patched_rom: Path | None = None
         captured: list[str] = []
-        rom_exts = {".sfc", ".smc", ".gba", ".gb", ".gbc", ".nes", ".z64", ".n64", ".v64", ".md", ".gen"}
-        deadline = time.monotonic() + 45.0
+        rom_exts = {
+            ".sfc", ".smc", ".gba", ".nds", ".gb", ".gbc",
+            ".nes", ".z64", ".n64", ".v64", ".md", ".gen", ".sms", ".bin", ".cue",
+        }
+
+        def _scan_roms() -> list[Path]:
+            cands = [f for f in tmp.iterdir() if f.is_file() and f.suffix.lower() in rom_exts]
+            cands.sort(key=lambda p: (p.suffix.lower() == ".cue", -p.stat().st_size))
+            return cands
+
+        deadline = time.monotonic() + 60.0
         try:
             assert proc.stdout is not None
             while time.monotonic() < deadline:
@@ -327,11 +411,9 @@ def patch_ap_file_sync(
                         break
                 if "Please connect to an Archipelago server" in s:
                     break
-                for f in tmp.iterdir():
-                    if f.is_file() and f.suffix.lower() in rom_exts and f.stat().st_size > 65536:
-                        patched_rom = f
-                        break
-                if patched_rom:
+                cands = _scan_roms()
+                if cands and cands[0].stat().st_size > 16384:
+                    patched_rom = cands[0]
                     break
         finally:
             if proc.poll() is None:
@@ -342,10 +424,9 @@ def patch_ap_file_sync(
                     proc.kill()
 
         if patched_rom is None:
-            for f in tmp.iterdir():
-                if f.is_file() and f.suffix.lower() in rom_exts:
-                    patched_rom = f
-                    break
+            cands = _scan_roms()
+            if cands:
+                patched_rom = cands[0]
 
         if patched_rom is None or not patched_rom.is_file():
             tail = "\n".join(captured[-10:]) or "No output from Archipelago patcher."
@@ -362,6 +443,16 @@ def patch_ap_file_sync(
         final_name = f"{today} - {safe_game}{tag} AP{patched_rom.suffix.lower()}"
         final_path = output_dir / final_name
         shutil.copy2(patched_rom, final_path)
+
+        if patched_rom.suffix.lower() == ".bin":
+            cues = list(tmp.glob("*.cue"))
+            if cues:
+                cue_dst = final_path.with_suffix(".cue")
+                try:
+                    cue_txt = cues[0].read_text(encoding="utf-8", errors="replace").replace(patched_rom.name, final_path.name)
+                    cue_dst.write_text(cue_txt, encoding="utf-8")
+                except Exception:
+                    shutil.copy2(cues[0], cue_dst)
         return final_path
 
 
@@ -449,20 +540,21 @@ class _LocalGenerateWorker(QObject):
                 env = os.environ.copy()
                 env.pop("VIRTUAL_ENV", None)
                 before = {p.name for p in self.output_dir.glob("AP_*.zip")}
+                win_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+                if os.name == "nt":
+                    gen_exe = ap_bin.parent / "ArchipelagoGenerate.exe"
+                    if not gen_exe.is_file():
+                        gen_exe = ap_bin
+                    gen_cmd = [str(gen_exe), "--player_files_path", str(pdir), "--outputpath", str(self.output_dir)]
+                else:
+                    gen_cmd = [str(ap_bin), "Generate", "--", "--player_files_path", str(pdir), "--outputpath", str(self.output_dir)]
                 res = subprocess.run(
-                    [
-                        str(ap_bin),
-                        "Generate",
-                        "--",
-                        "--player_files_path",
-                        str(pdir),
-                        "--outputpath",
-                        str(self.output_dir),
-                    ],
+                    gen_cmd,
                     env=env,
                     capture_output=True,
                     text=True,
                     timeout=180,
+                    creationflags=win_flags,
                 )
                 after = sorted(self.output_dir.glob("AP_*.zip"), key=lambda p: p.stat().st_mtime, reverse=True)
                 new_zips = [p for p in after if p.name not in before]
@@ -548,15 +640,28 @@ class ArchipelagoHubDialog(QDialog):
         self.host_yamls: list[Path] = []
         self.fetched_room: dict[str, Any] | None = None
         self.yaml_field_widgets: dict[str, QWidget] = {}
+        self.yaml_row_meta: list[tuple[Any, QWidget, QWidget | None, QWidget]] = []
+        self.yaml_section_widgets: dict[str, QWidget] = {}
+        self.yaml_tier_buttons: dict[str, QPushButton] = {}
+        self.yaml_detail_tier: str = "basic"
+        self.yaml_presets_db: dict[str, dict[str, dict[str, Any]]] = _load_json(YAML_PRESETS_PATH, {})
+        if not isinstance(self.yaml_presets_db, dict):
+            self.yaml_presets_db = {}
+        self._auto_launch_after_patch: bool = False
 
         root = QVBoxLayout(self)
         root.setSpacing(10)
 
-        # Shared Top Bar: Tool Readiness Strip + Base ROM Vault button
+        # Shared Top Bar: Tool Readiness Strip + APWorlds + Base ROM Vault buttons
         top_row = QHBoxLayout()
         top_row.setSpacing(8)
         self.tool_strip = ToolStatusStrip(self)
         top_row.addWidget(self.tool_strip, 1)
+
+        btn_apworlds = QPushButton("Manage .apworlds...")
+        btn_apworlds.setToolTip("Install, update, or import custom Archipelago .apworld files")
+        btn_apworlds.clicked.connect(self._open_apworld_manager)
+        top_row.addWidget(btn_apworlds)
 
         btn_vault = QPushButton("Base ROM Vault...")
         btn_vault.setToolTip("Link your clean base ROMs once for automatic patching")
@@ -564,19 +669,57 @@ class ArchipelagoHubDialog(QDialog):
         top_row.addWidget(btn_vault)
         root.addLayout(top_row)
 
-        # 3 Tabs: Create YAML | Host Multiworld | Join Multiworld
+        # 4 Tabs: Create YAML | Host Multiworld | Join Multiworld | Solo / Multi-Game AP
         self.tabs = QTabWidget()
         self.tabs.addTab(self._build_yaml_tab(), "1. Create YAML")
         self.tabs.addTab(self._build_host_tab(), "2. Host Multiworld")
         self.tabs.addTab(self._build_join_tab(), "3. Join Multiworld")
+        self.solo_tab = SoloApTab(
+            patch_fn=patch_ap_file_sync,
+            player_name_getter=lambda: self.yaml_player_edit.text().strip() or str(self.prefs.get("ap_player_name") or "Player1"),
+            parent=self,
+        )
+        self.solo_tab.launch_slot_requested.connect(self._launch_solo_slot)
+        self.tabs.addTab(self.solo_tab, "4. Solo / Multi-Game AP")
         # Default to Join tab if rooms already exist, otherwise Create YAML
         if self.rooms:
             self.tabs.setCurrentIndex(2)
         root.addWidget(self.tabs, 1)
 
+        # Auto-detect an archipelago.gg/room/... link on the clipboard for 1-click Join
+        QTimer.singleShot(150, self._check_clipboard_room_link)
+
     def _open_vault(self, focus_key: str = "") -> None:
         dlg = BaseRomVaultDialog(focus_key=focus_key, parent=self)
         dlg.exec()
+
+    def _open_apworld_manager(self) -> None:
+        dlg = ApWorldManagerDialog(parent=self)
+        dlg.exec()
+
+    def _check_clipboard_room_link(self) -> None:
+        try:
+            clip = (QApplication.clipboard().text() or "").strip()
+        except Exception:
+            return
+        if "archipelago.gg/room/" in clip and not self.room_link_edit.text().strip():
+            self.room_link_edit.setText(clip)
+            self.tabs.setCurrentIndex(2)
+            self._fetch_room()
+
+    def _launch_solo_slot(self, room: dict) -> None:
+        # Auto-select matching PopTracker pack if available
+        g_low = str(room.get("name", "")).lower()
+        for pk in self.packs:
+            hay = f"{pk.get('label', '')} {pk.get('name', '')} {pk.get('uid', '')}".lower()
+            if any(tok in hay for tok in g_low.split() if len(tok) >= 4):
+                room["pack_label"] = pk.get("label", "")
+                break
+        self.rooms = [r for r in self.rooms if r.get("name") != room["name"]]
+        self.rooms.insert(0, room)
+        _save_json(AP_ROOMS_PATH, self.rooms)
+        self.selected_room = room
+        self.accept()
 
     # =======================================================================
     # TAB 1: CREATE YAML
@@ -642,8 +785,40 @@ class ArchipelagoHubDialog(QDialog):
         btn_web_opts.setToolTip("Open this game's full official options page on archipelago.gg")
         btn_web_opts.clicked.connect(self._open_web_options)
         preset_row.addWidget(btn_web_opts)
-        top_form.addRow("Preset:", preset_row)
+        top_form.addRow("Style:", preset_row)
+
+        # Saved YAML Presets row (synced across devices via yaml-presets.json)
+        saved_row = QHBoxLayout()
+        self.saved_preset_combo = QComboBox()
+        self.saved_preset_combo.currentIndexChanged.connect(self._load_saved_yaml_preset)
+        btn_save_preset = QPushButton("Save Preset...")
+        btn_save_preset.clicked.connect(self._save_yaml_preset)
+        btn_del_preset = QPushButton("Delete")
+        btn_del_preset.clicked.connect(self._delete_yaml_preset)
+        saved_row.addWidget(self.saved_preset_combo, 1)
+        saved_row.addWidget(btn_save_preset)
+        saved_row.addWidget(btn_del_preset)
+        top_form.addRow("Saved Preset:", saved_row)
         lay.addLayout(top_form)
+
+        # Detail Tier bar: Simple | More Options | All Options + Reset Defaults
+        tier_row = QHBoxLayout()
+        tier_row.setSpacing(6)
+        tier_lbl = QLabel("Options Detail:")
+        tier_lbl.setStyleSheet("color: #9AA7C2; font-size: 12px; font-weight: 600;")
+        tier_row.addWidget(tier_lbl)
+        self.yaml_tier_buttons = {}
+        for tkey, tlbl in (("basic", "Simple"), ("standard", "More Options"), ("all", "All Options")):
+            b = QPushButton(tlbl)
+            b.setCheckable(True)
+            b.clicked.connect(lambda _=False, tk=tkey: self._set_yaml_detail_tier(tk))
+            self.yaml_tier_buttons[tkey] = b
+            tier_row.addWidget(b)
+        tier_row.addStretch(1)
+        btn_reset_yaml = QPushButton("Reset Defaults")
+        btn_reset_yaml.clicked.connect(self._reset_yaml_defaults)
+        tier_row.addWidget(btn_reset_yaml)
+        lay.addLayout(tier_row)
 
         # Scrollable Game Options Area
         self.yaml_scroll = QScrollArea()
@@ -698,13 +873,15 @@ class ArchipelagoHubDialog(QDialog):
         while self.yaml_opts_form.rowCount() > 0:
             self.yaml_opts_form.removeRow(0)
         self.yaml_field_widgets.clear()
+        self.yaml_row_meta.clear()
+        self.yaml_section_widgets.clear()
 
         data = self.yaml_game_combo.currentData()
         if not data:
             return
         cat_id, ap_game = data
 
-        # Universal AP options
+        # Universal AP options (always visible)
         sb_pb = QSpinBox()
         sb_pb.setRange(0, 99)
         sb_pb.setValue(50)
@@ -722,40 +899,79 @@ class ArchipelagoHubDialog(QDialog):
 
         spec = ROLLER_SPECS.get(cat_id)
         if spec and spec.fields:
-            sep = QLabel(f"  {ap_game} Options")
-            sep.setStyleSheet("color: #C4BBFF; font-weight: 700; font-size: 12px; padding-top: 6px;")
-            self.yaml_opts_form.addRow(sep)
-            for fld in spec.fields:
-                # Skip ALTTPR web-only cosmetic fields that aren't AP YAML keys
-                if cat_id == "alttp" and fld.key in ("sprite", "quickswap", "msu1_resume"):
-                    continue
-                if fld.kind == "choice":
-                    cb = QComboBox()
-                    for opt_val, opt_lbl in fld.choices:
-                        cb.addItem(opt_lbl, opt_val)
-                    idx = cb.findData(str(fld.default))
-                    if idx >= 0:
-                        cb.setCurrentIndex(idx)
-                    self.yaml_opts_form.addRow(fld.label, cb)
-                    self.yaml_field_widgets[fld.key] = cb
-                elif fld.kind == "int":
-                    sb = QSpinBox()
-                    lo_i = max(-2147483647, int(fld.min_val))
-                    hi_i = min(2147483647, int(fld.max_val))
-                    sb.setRange(lo_i, hi_i)
-                    sb.setValue(max(lo_i, min(hi_i, int(fld.default))))
-                    self.yaml_opts_form.addRow(fld.label, sb)
-                    self.yaml_field_widgets[fld.key] = sb
-                elif fld.kind == "bool":
-                    chk = QCheckBox(fld.label)
-                    chk.setChecked(bool(fld.default))
-                    self.yaml_opts_form.addRow("", chk)
-                    self.yaml_field_widgets[fld.key] = chk
-                else:
-                    le = QLineEdit(str(fld.default))
-                    self.yaml_opts_form.addRow(fld.label, le)
-                    self.yaml_field_widgets[fld.key] = le
+            filtered_fields = [
+                fld for fld in spec.fields
+                if not (cat_id == "alttp" and fld.key in ("sprite", "quickswap", "msu1_resume"))
+            ]
+            # Group by section preserving first-seen order
+            sec_order: list[str] = []
+            by_sec: dict[str, list[Any]] = {}
+            for fld in filtered_fields:
+                sname = fld.section or "Options"
+                if sname not in by_sec:
+                    sec_order.append(sname)
+                    by_sec[sname] = []
+                by_sec[sname].append(fld)
+
+            for sname in sec_order:
+                sec_hdr = QLabel(f"  {sname}")
+                sec_hdr.setStyleSheet("color: #C4BBFF; font-weight: 700; font-size: 12px; padding-top: 8px;")
+                self.yaml_opts_form.addRow(sec_hdr)
+                self.yaml_section_widgets[sname] = sec_hdr
+                for fld in by_sec[sname]:
+                    lbl_w: QWidget | None = None
+                    if fld.kind == "choice":
+                        cb = QComboBox()
+                        for opt_val, opt_lbl in fld.choices:
+                            cb.addItem(opt_lbl, opt_val)
+                        idx = cb.findData(str(fld.default))
+                        if idx >= 0:
+                            cb.setCurrentIndex(idx)
+                        if fld.tooltip:
+                            cb.setToolTip(fld.tooltip)
+                        lbl_w = QLabel(fld.label)
+                        self.yaml_opts_form.addRow(lbl_w, cb)
+                        widget: QWidget = cb
+                    elif fld.kind == "int":
+                        sb = QSpinBox()
+                        lo_i = max(-2147483647, int(fld.min_val))
+                        hi_i = min(2147483647, int(fld.max_val))
+                        sb.setRange(lo_i, hi_i)
+                        sb.setValue(max(lo_i, min(hi_i, int(fld.default))))
+                        if fld.tooltip:
+                            sb.setToolTip(fld.tooltip)
+                        lbl_w = QLabel(fld.label)
+                        self.yaml_opts_form.addRow(lbl_w, sb)
+                        widget = sb
+                    elif fld.kind == "bool":
+                        chk = QCheckBox(fld.label)
+                        chk.setChecked(bool(fld.default))
+                        if fld.tooltip:
+                            chk.setToolTip(fld.tooltip)
+                        self.yaml_opts_form.addRow("", chk)
+                        widget = chk
+                    else:
+                        le = QLineEdit(str(fld.default))
+                        if fld.tooltip:
+                            le.setToolTip(fld.tooltip)
+                        lbl_w = QLabel(fld.label)
+                        self.yaml_opts_form.addRow(lbl_w, le)
+                        widget = le
+                    self.yaml_field_widgets[fld.key] = widget
+                    self.yaml_row_meta.append((fld, widget, lbl_w, sec_hdr))
+
+            # Update tier button counts
+            c_b = sum(1 for f in filtered_fields if field_visible_in_tier(f, "basic"))
+            c_s = sum(1 for f in filtered_fields if field_visible_in_tier(f, "standard"))
+            c_a = len(filtered_fields)
+            self.yaml_tier_buttons["basic"].setText(f"Simple ({c_b})")
+            self.yaml_tier_buttons["standard"].setText(f"More Options ({c_s})")
+            self.yaml_tier_buttons["all"].setText(f"All Options ({c_a})")
+            self._set_yaml_detail_tier(self.yaml_detail_tier)
         else:
+            self.yaml_tier_buttons["basic"].setText("Simple")
+            self.yaml_tier_buttons["standard"].setText("More Options")
+            self.yaml_tier_buttons["all"].setText("All Options")
             note = QLabel(
                 f"Uses standard Archipelago defaults for {ap_game}.\n"
                 "Want every game-specific option? Click 'Web Options ↗' above to customize on archipelago.gg."
@@ -764,7 +980,110 @@ class ArchipelagoHubDialog(QDialog):
             note.setStyleSheet("color: #8895B0; font-size: 11.5px; padding-top: 6px;")
             self.yaml_opts_form.addRow(note)
 
+        self._rebuild_saved_presets_combo(cat_id)
         self._apply_yaml_preset()
+
+    def _set_yaml_detail_tier(self, tier: str) -> None:
+        self.yaml_detail_tier = tier
+        for tkey, btn in self.yaml_tier_buttons.items():
+            btn.setChecked(tkey == tier)
+        sec_visible: dict[int, bool] = {}
+        for fld, widget, lbl_w, sec_hdr in self.yaml_row_meta:
+            vis = field_visible_in_tier(fld, tier)
+            widget.setVisible(vis)
+            if lbl_w is not None:
+                lbl_w.setVisible(vis)
+            if vis:
+                sec_visible[id(sec_hdr)] = True
+        for sec_hdr in self.yaml_section_widgets.values():
+            sec_hdr.setVisible(sec_visible.get(id(sec_hdr), False))
+
+    def _reset_yaml_defaults(self) -> None:
+        for fld, widget, _lbl_w, _sec_hdr in self.yaml_row_meta:
+            if isinstance(widget, QComboBox):
+                idx = widget.findData(str(fld.default))
+                if idx >= 0:
+                    widget.setCurrentIndex(idx)
+            elif isinstance(widget, QSpinBox):
+                widget.setValue(max(widget.minimum(), min(widget.maximum(), int(fld.default))))
+            elif isinstance(widget, QCheckBox):
+                widget.setChecked(bool(fld.default))
+            elif isinstance(widget, QLineEdit):
+                widget.setText(str(fld.default))
+
+    def _rebuild_saved_presets_combo(self, cat_id: str) -> None:
+        self.saved_preset_combo.blockSignals(True)
+        self.saved_preset_combo.clear()
+        self.saved_preset_combo.addItem("(Default / Custom)", "")
+        g_presets = self.yaml_presets_db.get(cat_id, {})
+        if isinstance(g_presets, dict):
+            for pname in sorted(g_presets.keys(), key=str.lower):
+                self.saved_preset_combo.addItem(pname, pname)
+        self.saved_preset_combo.blockSignals(False)
+
+    def _save_yaml_preset(self) -> None:
+        data = self.yaml_game_combo.currentData()
+        if not data:
+            return
+        cat_id, ap_game = data
+        name, ok = QInputDialog.getText(self, "Save YAML Preset", f"Preset name for {ap_game}:")
+        name = name.strip()
+        if not ok or not name:
+            return
+        vals: dict[str, Any] = {}
+        for key, widget in self.yaml_field_widgets.items():
+            if isinstance(widget, QComboBox):
+                vals[key] = widget.currentData()
+            elif isinstance(widget, QSpinBox):
+                vals[key] = widget.value()
+            elif isinstance(widget, QCheckBox):
+                vals[key] = widget.isChecked()
+            elif isinstance(widget, QLineEdit):
+                vals[key] = widget.text().strip()
+        self.yaml_presets_db.setdefault(cat_id, {})[name] = vals
+        _save_json(YAML_PRESETS_PATH, self.yaml_presets_db)
+        self._rebuild_saved_presets_combo(cat_id)
+        idx = self.saved_preset_combo.findData(name)
+        if idx >= 0:
+            self.saved_preset_combo.setCurrentIndex(idx)
+        self.yaml_status.setStyleSheet("color: #4ADE80; font-size: 12px;")
+        self.yaml_status.setText(f"✓ Saved YAML preset '{name}' (synced via Rando Sync/Launcher Data/yaml-presets.json).")
+
+    def _load_saved_yaml_preset(self) -> None:
+        pname = self.saved_preset_combo.currentData()
+        data = self.yaml_game_combo.currentData()
+        if not pname or not data:
+            return
+        cat_id, _ = data
+        vals = self.yaml_presets_db.get(cat_id, {}).get(pname)
+        if not isinstance(vals, dict):
+            return
+        for key, val in vals.items():
+            widget = self.yaml_field_widgets.get(key)
+            if isinstance(widget, QComboBox):
+                idx = widget.findData(str(val))
+                if idx >= 0:
+                    widget.setCurrentIndex(idx)
+            elif isinstance(widget, QSpinBox):
+                try:
+                    widget.setValue(max(widget.minimum(), min(widget.maximum(), int(val))))
+                except (TypeError, ValueError):
+                    pass
+            elif isinstance(widget, QCheckBox):
+                widget.setChecked(bool(val))
+            elif isinstance(widget, QLineEdit):
+                widget.setText(str(val))
+
+    def _delete_yaml_preset(self) -> None:
+        pname = self.saved_preset_combo.currentData()
+        data = self.yaml_game_combo.currentData()
+        if not pname or not data:
+            return
+        cat_id, _ = data
+        if cat_id in self.yaml_presets_db and pname in self.yaml_presets_db[cat_id]:
+            del self.yaml_presets_db[cat_id][pname]
+            _save_json(YAML_PRESETS_PATH, self.yaml_presets_db)
+            self._rebuild_saved_presets_combo(cat_id)
 
     def _apply_yaml_preset(self) -> None:
         preset = self.yaml_preset_combo.currentData() or "standard"
@@ -1077,10 +1396,15 @@ class ArchipelagoHubDialog(QDialog):
         self.who_combo.currentIndexChanged.connect(self._on_who_selected)
         self.btn_dl_patch = QPushButton("Download && Patch ROM")
         self.btn_dl_patch.setEnabled(False)
-        self.btn_dl_patch.clicked.connect(self._download_and_patch)
+        self.btn_dl_patch.clicked.connect(lambda: self._download_and_patch(auto_launch=False))
+        self.btn_dl_patch_launch = QPushButton("Patch && Launch")
+        self.btn_dl_patch_launch.setObjectName("Primary")
+        self.btn_dl_patch_launch.setEnabled(False)
+        self.btn_dl_patch_launch.clicked.connect(lambda: self._download_and_patch(auto_launch=True))
         who_row.addWidget(self.who_lbl)
         who_row.addWidget(self.who_combo, 1)
         who_row.addWidget(self.btn_dl_patch)
+        who_row.addWidget(self.btn_dl_patch_launch)
         qj_lay.addLayout(who_row)
 
         self.qj_status = QLabel("")
@@ -1238,10 +1562,13 @@ class ArchipelagoHubDialog(QDialog):
         p = self.who_combo.itemData(idx)
         if not isinstance(p, dict):
             self.btn_dl_patch.setEnabled(False)
+            self.btn_dl_patch_launch.setEnabled(False)
             return
         self.slot_edit.setText(p.get("name", ""))
         self.name_edit.setText(f"{p.get('game', 'AP')} ({p.get('name', '')})")
-        self.btn_dl_patch.setEnabled(bool(p.get("patch_url")))
+        has_url = bool(p.get("patch_url"))
+        self.btn_dl_patch.setEnabled(has_url)
+        self.btn_dl_patch_launch.setEnabled(has_url)
 
         # Auto-select matching PopTracker pack
         g_low = str(p.get("game", "")).lower()
@@ -1273,13 +1600,14 @@ class ArchipelagoHubDialog(QDialog):
             return os.path.isfile(str(prefs2.get("base_roms", {}).get(slot.key, "")))
         return False
 
-    def _download_and_patch(self) -> None:
+    def _download_and_patch(self, auto_launch: bool = False) -> None:
         p = self.who_combo.currentData()
         if not isinstance(p, dict) or not p.get("patch_url"):
             return
         ap_game = str(p.get("game", "Archipelago"))
         if not self._ensure_vault_rom_for_game(ap_game):
             return
+        self._auto_launch_after_patch = auto_launch
         self._run_patch_worker(
             patch_url=str(p["patch_url"]),
             local_patch=None,
@@ -1321,12 +1649,18 @@ class ArchipelagoHubDialog(QDialog):
 
     def _on_patch_done(self, rom_path: str) -> None:
         self.btn_dl_patch.setEnabled(True)
+        self.btn_dl_patch_launch.setEnabled(True)
         self.rom_edit.setText(rom_path)
         self.qj_status.setStyleSheet("color: #4ADE80; font-size: 11.5px; border: none;")
         self.qj_status.setText(f"✓ Patched & ready: {Path(rom_path).name} — click 'Launch AP Room' to play!")
+        if self._auto_launch_after_patch:
+            self._auto_launch_after_patch = False
+            self._launch_room()
 
     def _on_patch_err(self, msg: str) -> None:
+        self._auto_launch_after_patch = False
         self.btn_dl_patch.setEnabled(True)
+        self.btn_dl_patch_launch.setEnabled(True)
         self.qj_status.setStyleSheet("color: #F87171; font-size: 11.5px; border: none;")
         self.qj_status.setText("ROM patching failed.")
         QMessageBox.critical(self, "Patch Failed", msg)

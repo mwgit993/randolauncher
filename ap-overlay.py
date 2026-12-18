@@ -15,6 +15,7 @@ import argparse
 import asyncio
 import json
 import os
+import socket
 import subprocess
 import sys
 import threading
@@ -29,7 +30,8 @@ from PySide6.QtWidgets import QApplication, QWidget
 import websockets
 
 OVERLAY_W = 390
-OVERLAY_H = 340
+OVERLAY_H = 384
+OVERLAY_IPC_PORT = 47291
 MAX_TOASTS = 4
 TOAST_LIFETIME = 6.5
 FADE_IN_SEC = 0.25
@@ -62,6 +64,19 @@ class ToastItem:
 
 
 def any_emulator_running() -> bool:
+    if os.name == "nt":
+        try:
+            win_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            out = subprocess.check_output(
+                ["tasklist", "/FO", "CSV", "/NH"],
+                text=True,
+                stderr=subprocess.DEVNULL,
+                creationflags=win_flags,
+            )
+            low = out.lower()
+            return any(img in low for img in ("retroarch.exe", "snes9x-x64.exe", "snes9x.exe", "emuhawk.exe"))
+        except Exception:
+            return False
     for pat in ("[r]etroarch", "[E]muHawk.exe", "[s]nes9x"):
         res = subprocess.run(["pgrep", "-fi", pat], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         if res.returncode == 0:
@@ -69,10 +84,22 @@ def any_emulator_running() -> bool:
     return False
 
 
+def send_overlay_command(text: str) -> bool:
+    """Send a chat/command string (e.g. '!hint' or '!missing') to the running ap-overlay instance."""
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.sendto(text.encode("utf-8"), ("127.0.0.1", OVERLAY_IPC_PORT))
+        sock.close()
+        return True
+    except Exception:
+        return False
+
+
 class ArchipelagoListener(QObject):
-    """Background asyncio WebSocket client for Archipelago PrintJSON events."""
+    """Background asyncio WebSocket client for Archipelago PrintJSON & live check progress."""
 
     toast_ready = Signal(str, str, str)  # title, subtitle, kind
+    progress_updated = Signal(int, int, str)  # checked_count, total_count, slot_label
 
     def __init__(self, host: str, slot: str, password: str = "", filter_mode: str = "mine") -> None:
         super().__init__()
@@ -82,6 +109,10 @@ class ArchipelagoListener(QObject):
         self.filter_mode = filter_mode
         self._stop = False
         self._thread: threading.Thread | None = None
+        self._cmd_queue: list[str] = []
+        self._cmd_lock = threading.Lock()
+        self._checked_locs: set[int] = set()
+        self._total_locs: int = 0
 
         self.my_slot: int = -1
         self.my_team: int = 0
@@ -90,9 +121,40 @@ class ArchipelagoListener(QObject):
         self.item_names: dict[str, dict[int, str]] = {}
         self.loc_names: dict[str, dict[int, str]] = {}
 
+    def queue_chat_command(self, text: str) -> None:
+        if text.strip():
+            with self._cmd_lock:
+                self._cmd_queue.append(text.strip())
+
     def start(self) -> None:
         self._thread = threading.Thread(target=self._run_loop, daemon=True)
         self._thread.start()
+        threading.Thread(target=self._udp_ipc_loop, daemon=True).start()
+
+    def _udp_ipc_loop(self) -> None:
+        try:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.bind(("127.0.0.1", OVERLAY_IPC_PORT))
+            sock.settimeout(0.5)
+        except Exception:
+            return
+        try:
+            while not self._stop:
+                try:
+                    data, _ = sock.recvfrom(1024)
+                except socket.timeout:
+                    continue
+                except Exception:
+                    break
+                msg = data.decode("utf-8", errors="ignore").strip()
+                if msg:
+                    self.queue_chat_command(msg)
+        finally:
+            try:
+                sock.close()
+            except Exception:
+                pass
 
     def stop(self) -> None:
         self._stop = True
@@ -137,8 +199,21 @@ class ArchipelagoListener(QObject):
 
     async def _session(self, ws) -> None:
         while not self._stop:
+            # Flush any queued chat commands (!hint, !missing, etc.)
+            pending: list[str] = []
+            with self._cmd_lock:
+                if self._cmd_queue:
+                    pending = list(self._cmd_queue)
+                    self._cmd_queue.clear()
+            for cmd_txt in pending:
+                try:
+                    await ws.send(json.dumps([{"cmd": "Say", "text": cmd_txt}]))
+                    self.toast_ready.emit("Sent AP Command", cmd_txt, "status")
+                except Exception:
+                    pass
+
             try:
-                raw = await asyncio.wait_for(ws.recv(), timeout=1.0)
+                raw = await asyncio.wait_for(ws.recv(), timeout=0.5)
             except asyncio.TimeoutError:
                 continue
             except Exception:
@@ -189,11 +264,26 @@ class ArchipelagoListener(QObject):
                             self.slot_games[int(sid_str)] = str(sinfo.get("game", ""))
                         except Exception:
                             pass
+                    checked = [int(x) for x in (pkt.get("checked_locations") or [])]
+                    missing = [int(x) for x in (pkt.get("missing_locations") or [])]
+                    self._checked_locs = set(checked)
+                    self._total_locs = len(self._checked_locs) + len(missing)
+                    self.progress_updated.emit(len(self._checked_locs), self._total_locs, self.slot)
                     self.toast_ready.emit(
                         f"AP Overlay Connected",
                         f"{self.slot}  ·  {self.host}",
                         "status",
                     )
+                elif cmd == "RoomUpdate":
+                    new_checked = pkt.get("checked_locations") or []
+                    if new_checked:
+                        for loc_id in new_checked:
+                            try:
+                                self._checked_locs.add(int(loc_id))
+                            except Exception:
+                                pass
+                        if self._total_locs > 0:
+                            self.progress_updated.emit(len(self._checked_locs), self._total_locs, self.slot)
                 elif cmd == "ConnectionRefused":
                     errs = ", ".join(pkt.get("errors") or ["Connection refused"])
                     self.toast_ready.emit("AP Connection Refused", errs, "trap")
@@ -303,6 +393,9 @@ class ArchipelagoOverlayWindow(QWidget):
         self.standalone = standalone
         self.test_mode = test_mode
         self.toasts: list[ToastItem] = []
+        self.checked_count: int = 0
+        self.total_count: int = 0
+        self.slot_label: str = slot or ""
         self.saw_emulator = any_emulator_running()
         self.launch_mono = time.monotonic()
 
@@ -335,6 +428,9 @@ class ArchipelagoOverlayWindow(QWidget):
 
         self.listener: ArchipelagoListener | None = None
         if test_mode:
+            self.checked_count = 64
+            self.total_count = 216
+            self.slot_label = "Preview"
             QTimer.singleShot(250, lambda: self.add_toast("Received Hookshot", "from Friend1  (Eastern Palace)", "progression"))
             QTimer.singleShot(1100, lambda: self.add_toast("Sent Pegasus Boots", "to Friend2  (Sahasrahla's Hut)", "sent"))
             QTimer.singleShot(2000, lambda: self.add_toast("Hint: Moon Pearl", "at Zora's Ledge (Friend1's world)", "hint"))
@@ -342,12 +438,20 @@ class ArchipelagoOverlayWindow(QWidget):
         elif host and slot:
             self.listener = ArchipelagoListener(host, slot, password, filter_mode)
             self.listener.toast_ready.connect(self.add_toast)
+            self.listener.progress_updated.connect(self._on_progress_updated)
             self.listener.start()
 
         self.anim_timer = QTimer(self)
         self.anim_timer.setInterval(33)  # ~30fps smooth fade
         self.anim_timer.timeout.connect(self._on_tick)
         self.anim_timer.start()
+
+    def _on_progress_updated(self, checked: int, total: int, slot_label: str) -> None:
+        self.checked_count = checked
+        self.total_count = total
+        if slot_label:
+            self.slot_label = slot_label
+        self.update()
 
     def add_toast(self, title: str, subtitle: str, kind: str = "normal") -> None:
         self.toasts.insert(0, ToastItem(title=title, subtitle=subtitle, kind=kind, created_at=time.monotonic()))
@@ -381,7 +485,7 @@ class ArchipelagoOverlayWindow(QWidget):
         painter.fillRect(self.rect(), Qt.GlobalColor.transparent)
         painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
 
-        if not self.toasts:
+        if not self.toasts and self.total_count <= 0:
             return
 
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -393,6 +497,37 @@ class ArchipelagoOverlayWindow(QWidget):
         gap = 8.0
         margin_x = 4.0
         card_w = self.width() - (margin_x * 2)
+
+        # Compact live check progress pill at the top when connected
+        if self.total_count > 0:
+            pill_h = 30.0
+            pill_rect = QRectF(margin_x, y, card_w, pill_h)
+            pill_path = QPainterPath()
+            pill_path.addRoundedRect(pill_rect, 8.0, 8.0)
+            painter.fillPath(pill_path, QColor(16, 20, 32, 210))
+            painter.setPen(QPen(QColor(139, 124, 246, 130), 1.0))
+            painter.drawPath(pill_path)
+
+            pct = min(1.0, max(0.0, self.checked_count / max(1, self.total_count)))
+            bar_w = (card_w - 16.0) * pct
+            bar_bg = QPainterPath()
+            bar_bg.addRoundedRect(QRectF(margin_x + 8.0, y + pill_h - 6.0, card_w - 16.0, 3.0), 1.5, 1.5)
+            painter.fillPath(bar_bg, QColor(45, 55, 80, 180))
+            if bar_w > 1.0:
+                bar_fg = QPainterPath()
+                bar_fg.addRoundedRect(QRectF(margin_x + 8.0, y + pill_h - 6.0, bar_w, 3.0), 1.5, 1.5)
+                painter.fillPath(bar_fg, QColor("#8B7CF6"))
+
+            painter.setFont(self.sub_font)
+            painter.setPen(QColor("#E2E8F0"))
+            pct_int = int(round(pct * 100))
+            label_txt = f"AP  ·  {self.checked_count} / {self.total_count} checks ({pct_int}%)"
+            painter.drawText(
+                QRectF(margin_x + 10.0, y + 3.0, card_w - 20.0, 18.0),
+                Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                label_txt,
+            )
+            y += pill_h + gap
 
         for toast in self.toasts:
             age = now - toast.created_at
@@ -470,18 +605,27 @@ def main() -> int:
     parser.add_argument("--anchor-top", type=int, default=0)
     parser.add_argument("--standalone", action="store_true", help="Do not auto-close when emulator exits")
     parser.add_argument("--test", action="store_true", help="Show sample toasts for previewing")
+    parser.add_argument("--send-hint", nargs="?", const="!hint", default=None, help="Send !hint (or '!hint <item>') to running overlay and exit")
+    parser.add_argument("--send-cmd", default=None, help="Send any AP chat command (e.g. '!missing') to running overlay and exit")
     args = parser.parse_args()
 
-    # Single-instance enforcement
-    my_pid = os.getpid()
-    try:
-        out = subprocess.check_output(["pgrep", "-f", "ap-overlay.py"], text=True)
-        for line in out.splitlines():
-            pid = int(line.strip())
-            if pid != my_pid:
-                os.kill(pid, 15)
-    except Exception:
-        pass
+    if args.send_hint is not None:
+        cmd_str = args.send_hint if args.send_hint.startswith("!") else f"!hint {args.send_hint}"
+        return 0 if send_overlay_command(cmd_str) else 1
+    if args.send_cmd:
+        return 0 if send_overlay_command(args.send_cmd) else 1
+
+    # Single-instance enforcement (Linux)
+    if os.name != "nt":
+        my_pid = os.getpid()
+        try:
+            out = subprocess.check_output(["pgrep", "-f", "ap-overlay.py"], text=True)
+            for line in out.splitlines():
+                pid = int(line.strip())
+                if pid != my_pid:
+                    os.kill(pid, 15)
+        except Exception:
+            pass
 
     app = QApplication(sys.argv)
     app.setApplicationName("snes-rando-ap-overlay")

@@ -835,7 +835,28 @@ class SNESRandomizerLauncher(QWidget):
                 "retroarch_snes9x": f"snes9x_libretro{core_ext}",
             }
             entry = self._find_catalog_entry(self.selected_game)
-            if entry and entry.console != "SNES":
+            ext_core_map = {
+                ".z64": f"mupen64plus_next_libretro{core_ext}",
+                ".n64": f"mupen64plus_next_libretro{core_ext}",
+                ".v64": f"mupen64plus_next_libretro{core_ext}",
+                ".gba": f"mgba_libretro{core_ext}",
+                ".nds": f"melonds_libretro{core_ext}",
+                ".nes": f"mesen_libretro{core_ext}",
+                ".gb": f"gambatte_libretro{core_ext}",
+                ".gbc": f"gambatte_libretro{core_ext}",
+                ".md": f"genesis_plus_gx_libretro{core_ext}",
+                ".gen": f"genesis_plus_gx_libretro{core_ext}",
+                ".sms": f"genesis_plus_gx_libretro{core_ext}",
+                ".chd": f"swanstation_libretro{core_ext}",
+                ".cue": f"swanstation_libretro{core_ext}",
+                ".bin": f"swanstation_libretro{core_ext}",
+                ".iso": f"swanstation_libretro{core_ext}",
+                ".pbp": f"swanstation_libretro{core_ext}",
+            }
+            rom_ext = rom_path.suffix.lower() if rom_path else ""
+            if rom_ext in ext_core_map:
+                core_name = ext_core_map[rom_ext]
+            elif entry and entry.console != "SNES":
                 core_name = default_core_for_game(entry)
                 if os.name == "nt" and core_name.endswith(".so"):
                     core_name = core_name[:-3] + ".dll"
@@ -904,22 +925,63 @@ class SNESRandomizerLauncher(QWidget):
                 _popen_detached([str(SNI_BIN)], cwd=str(SNI_BIN.parent))
                 time.sleep(0.4)
 
-            if ap_room and ARCHIPELAGO_BIN.is_file():
-                if os.name == "nt":
-                    ap_cmd = [str(ARCHIPELAGO_BIN), "--connect", ap_room["host"]]
-                else:
-                    ap_cmd = [
-                        str(ARCHIPELAGO_BIN),
-                        "SNI Client",
-                        "--",
-                        "--connect",
-                        ap_room["host"],
-                    ]
-                if ap_room.get("password"):
-                    ap_cmd.extend(["--password", ap_room["password"]])
-                _popen_detached(ap_cmd, cwd=str(ARCHIPELAGO_BIN.parent))
-                if ap_room.get("url"):
-                    open_path_native(ap_room["url"])
+            if ap_room:
+                # Auto-start local ArchipelagoServer for Solo / Multi-Game local runs
+                srv_file = str(ap_room.get("local_server_file") or "").strip()
+                if srv_file and os.path.isfile(srv_file):
+                    try:
+                        from archipelago_hub import ensure_local_ap_server_running
+                        host_str = str(ap_room.get("host") or "localhost:38281")
+                        port_num = 38281
+                        if ":" in host_str:
+                            try:
+                                port_num = int(host_str.rsplit(":", 1)[1])
+                            except ValueError:
+                                port_num = 38281
+                        ensure_local_ap_server_running(Path(srv_file), port=port_num)
+                        time.sleep(0.8)
+                    except Exception:
+                        pass
+
+                if ARCHIPELAGO_BIN.is_file():
+                    client_kind = str(ap_room.get("ap_client") or "").lower()
+                    if not client_kind and rom_path:
+                        rext = rom_path.suffix.lower()
+                        if rext in (".sfc", ".smc"):
+                            client_kind = "sni"
+                        elif rext == ".nes" and "zelda" in str(ap_room.get("name", "")).lower():
+                            client_kind = "zelda1"
+                        else:
+                            client_kind = "bizhawk"
+                    client_kind = client_kind or "sni"
+                    win_clients = {
+                        "sni": "ArchipelagoSNIClient.exe",
+                        "bizhawk": "ArchipelagoBizHawkClient.exe",
+                        "zelda1": "ArchipelagoZelda1Client.exe",
+                        "launcher": "ArchipelagoLauncher.exe",
+                    }
+                    lin_clients = {
+                        "sni": "SNI Client",
+                        "bizhawk": "BizHawk Client",
+                        "zelda1": "Zelda 1 Client",
+                        "launcher": "",
+                    }
+                    if os.name == "nt":
+                        cli_exe = ARCHIPELAGO_BIN.parent / win_clients.get(client_kind, "ArchipelagoSNIClient.exe")
+                        if not cli_exe.is_file():
+                            cli_exe = ARCHIPELAGO_BIN
+                        ap_cmd = [str(cli_exe), "--connect", ap_room["host"]]
+                    else:
+                        sub = lin_clients.get(client_kind, "SNI Client")
+                        if sub:
+                            ap_cmd = [str(ARCHIPELAGO_BIN), sub, "--", "--connect", ap_room["host"]]
+                        else:
+                            ap_cmd = [str(ARCHIPELAGO_BIN), "--connect", ap_room["host"]]
+                    if ap_room.get("password"):
+                        ap_cmd.extend(["--password", ap_room["password"]])
+                    _popen_detached(ap_cmd, cwd=str(ARCHIPELAGO_BIN.parent))
+                    if ap_room.get("url"):
+                        open_path_native(ap_room["url"])
 
             if ap_room and ap_room.get("overlay", True) and AP_OVERLAY_PATH.is_file():
                 geo_ov = compute_geometries(self.screen_w, self.screen_h, layout_key)
