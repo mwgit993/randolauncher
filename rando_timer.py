@@ -112,8 +112,14 @@ def any_emulator_running() -> bool:
     return False
 
 
-def _graceful_close_poptracker() -> None:
-    """Ask KWin to close PopTracker's window cleanly (triggers SDL_QUIT, avoids crash dialog)."""
+def _graceful_close_apps() -> None:
+    """Ask KWin to close PopTracker & Archipelago windows cleanly (avoids SDL2/Kivy/SIGBUS crash dialogs)."""
+    try:
+        from core.backend import _graceful_close_kwin_windows
+        _graceful_close_kwin_windows(wait_secs=0.6)
+        return
+    except Exception:
+        pass
     import tempfile
     js = """
 (function() {
@@ -123,7 +129,11 @@ def _graceful_close_poptracker() -> None:
         if (!w) continue;
         const cls = String(w.resourceClass || "").toLowerCase();
         const cap = String(w.caption || "").toLowerCase();
-        if (cls.indexOf("poptracker") !== -1 || cap.indexOf("poptracker") !== -1) {
+        if (
+            cls.indexOf("poptracker") !== -1 || cap.indexOf("poptracker") !== -1 ||
+            cls.indexOf("archipelago") !== -1 || cap.indexOf("archipelago") !== -1 ||
+            cap.indexOf("sni client") !== -1 || cls.indexOf("kivy") !== -1
+        ) {
             w.closeWindow();
         }
     }
@@ -131,7 +141,7 @@ def _graceful_close_poptracker() -> None:
 """
     tmp = None
     try:
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".js", prefix="kwin_close_pt_", delete=False) as f:
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".js", prefix="kwin_close_apps_", delete=False) as f:
             f.write(js)
             tmp = f.name
         subprocess.run(["qdbus6", "org.kde.KWin", "/Scripting", "unloadScript", "snes_close_pt"],
@@ -140,7 +150,7 @@ def _graceful_close_poptracker() -> None:
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
         subprocess.run(["qdbus6", "org.kde.KWin", "/Scripting", "start"],
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
-        time.sleep(0.45)
+        time.sleep(0.6)
         subprocess.run(["qdbus6", "org.kde.KWin", "/Scripting", "unloadScript", "snes_close_pt"],
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
     except Exception:
@@ -156,10 +166,33 @@ def _graceful_close_poptracker() -> None:
 def close_all_stack() -> None:
     if os.name == "nt":
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-        for img in ("snes9x-x64.exe", "snes9x.exe", "retroarch.exe", "EmuHawk.exe", "poptracker.exe", "ArchipelagoSNIClient.exe"):
+        for img in (
+            "snes9x-x64.exe",
+            "snes9x.exe",
+            "retroarch.exe",
+            "EmuHawk.exe",
+            "poptracker.exe",
+            "ArchipelagoSNIClient.exe",
+            "ArchipelagoLauncher.exe",
+            "ArchipelagoBizHawkClient.exe",
+            "ArchipelagoZelda1Client.exe",
+            "ArchipelagoServer.exe",
+        ):
             subprocess.run(["taskkill", "/IM", img], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
         time.sleep(0.35)
-        for img in ("snes9x-x64.exe", "snes9x.exe", "retroarch.exe", "poptracker.exe", "sni.exe"):
+        for img in (
+            "snes9x-x64.exe",
+            "snes9x.exe",
+            "retroarch.exe",
+            "EmuHawk.exe",
+            "poptracker.exe",
+            "ArchipelagoSNIClient.exe",
+            "ArchipelagoLauncher.exe",
+            "ArchipelagoBizHawkClient.exe",
+            "ArchipelagoZelda1Client.exe",
+            "ArchipelagoServer.exe",
+            "sni.exe",
+        ):
             subprocess.run(["taskkill", "/F", "/IM", img], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
         # Wait ~500ms so emulator flushes SRAM to disk before pushing saves
         time.sleep(0.5)
@@ -175,15 +208,14 @@ def close_all_stack() -> None:
             except Exception:
                 pass
         return
-    # Close PopTracker gracefully via KWin first so SDL2/OpenGL exits cleanly without a crash report
-    _graceful_close_poptracker()
+    # Close PopTracker & Archipelago gracefully via KWin first so SDL2/Kivy/Qt exit cleanly without a crash report
+    _graceful_close_apps()
     patterns = [
         "[k]win_snap.py",
         "[a]p-overlay.py",
         "[r]etroarch",
         "[E]muHawk.exe",
         "[s]nes9x",
-        "[A]rchipelago",
         "[s]ni",
     ]
     for pat in patterns:
@@ -192,10 +224,13 @@ def close_all_stack() -> None:
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-    # Only fallback-kill PopTracker if it somehow didn't exit cleanly after closeWindow()
-    if subprocess.run(["pgrep", "-fi", "[p]optracker"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
-        time.sleep(0.3)
-        subprocess.run(["pkill", "-fi", "[p]optracker"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # Safely close any remaining Archipelago / PopTracker AppImage children BEFORE their FUSE mount wrapper
+    try:
+        from core.backend import terminate_appimage_safely
+        terminate_appimage_safely("archipelago", wait_secs=2.0)
+        terminate_appimage_safely("poptracker", wait_secs=1.5)
+    except Exception:
+        pass
     # Unload KWin timer-pin hook and restore KDE taskbar panel cleanly
     subprocess.run(
         ["qdbus6", "org.kde.KWin", "/Scripting", "unloadScript", "snes_rando_timer_pin"],

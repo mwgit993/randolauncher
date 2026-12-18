@@ -8,6 +8,7 @@ import os
 import random
 import re
 import shutil
+import signal
 import subprocess
 import time
 import zipfile
@@ -448,11 +449,169 @@ def preflight_check_launch(
     return errors, warnings
 
 
+def _pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+def _graceful_close_kwin_windows(wait_secs: float = 0.6) -> None:
+    """Ask KWin to close PopTracker and Archipelago windows cleanly so SDL2/Kivy/Qt exit with no crash report."""
+    if os.name == "nt":
+        return
+    import tempfile
+    js = """
+(function() {
+    const wins = workspace.windowList();
+    for (let i = 0; i < wins.length; i++) {
+        const w = wins[i];
+        if (!w) continue;
+        const cls = String(w.resourceClass || "").toLowerCase();
+        const cap = String(w.caption || "").toLowerCase();
+        if (
+            cls.indexOf("poptracker") !== -1 || cap.indexOf("poptracker") !== -1 ||
+            cls.indexOf("archipelago") !== -1 || cap.indexOf("archipelago") !== -1 ||
+            cap.indexOf("sni client") !== -1 || cls.indexOf("kivy") !== -1
+        ) {
+            w.closeWindow();
+        }
+    }
+})();
+"""
+    tmp = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".js", prefix="kwin_close_apps_", delete=False) as f:
+            f.write(js)
+            tmp = f.name
+        subprocess.run(["qdbus6", "org.kde.KWin", "/Scripting", "unloadScript", "snes_close_pt"],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
+        subprocess.run(["qdbus6", "org.kde.KWin", "/Scripting", "loadScript", tmp, "snes_close_pt"],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
+        subprocess.run(["qdbus6", "org.kde.KWin", "/Scripting", "start"],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
+        time.sleep(wait_secs)
+        subprocess.run(["qdbus6", "org.kde.KWin", "/Scripting", "unloadScript", "snes_close_pt"],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
+    except Exception:
+        pass
+    finally:
+        if tmp and os.path.exists(tmp):
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+
+
+def terminate_appimage_safely(keyword: str, wait_secs: float = 2.0) -> None:
+    """Terminate an AppImage's inner processes BEFORE its FUSE mount wrapper so Linux never raises SIGBUS/DrKonqi."""
+    if os.name == "nt":
+        return
+    kw = keyword.lower()
+    self_pid = os.getpid()
+    parent_pid = os.getppid()
+    own_scripts = ("rando_launcher.py", "rando_timer.py", "ap-overlay.py", "kwin_snap.py", "rando_sync.py")
+
+    def _scan() -> tuple[list[int], list[int]]:
+        children: list[int] = []
+        wrappers: list[int] = []
+        try:
+            entries = os.listdir("/proc")
+        except OSError:
+            return children, wrappers
+        for name in entries:
+            if not name.isdigit():
+                continue
+            pid = int(name)
+            if pid in (self_pid, parent_pid):
+                continue
+            try:
+                raw_cmd = Path(f"/proc/{pid}/cmdline").read_bytes()
+            except OSError:
+                continue
+            if not raw_cmd:
+                continue
+            argv = [part.decode("utf-8", errors="ignore") for part in raw_cmd.split(b"\x00") if part]
+            if not argv:
+                continue
+            joined = " ".join(argv).lower()
+            if any(s in joined for s in own_scripts):
+                continue
+            try:
+                exe = os.readlink(f"/proc/{pid}/exe").lower()
+            except OSError:
+                exe = ""
+            if kw not in joined and kw not in exe:
+                continue
+            argv0 = argv[0].lower()
+            # AppImage FUSE mount daemons have .AppImage as argv[0] or exe (not inside /tmp/.mount_*)
+            if argv0.endswith(".appimage") or exe.endswith(".appimage"):
+                wrappers.append(pid)
+            else:
+                children.append(pid)
+        return children, wrappers
+
+    children, wrappers = _scan()
+    if not children and not wrappers:
+        return
+
+    # 1. Gracefully SIGTERM only the inner mounted child processes first (never the FUSE wrapper yet)
+    for pid in children:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+
+    deadline = time.monotonic() + wait_secs
+    while children and time.monotonic() < deadline:
+        children = [pid for pid in children if _pid_alive(pid)]
+        if not children:
+            break
+        time.sleep(0.1)
+
+    # 2. SIGKILL any stubborn child processes (SIGKILL never creates a core dump / DrKonqi popup)
+    if children:
+        for pid in children:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+        kill_deadline = time.monotonic() + 0.5
+        while children and time.monotonic() < kill_deadline:
+            children = [pid for pid in children if _pid_alive(pid)]
+            if not children:
+                break
+            time.sleep(0.05)
+
+    # 3. Wait briefly for the AppImage FUSE wrapper to unmount & exit cleanly on its own
+    fuse_deadline = time.monotonic() + 0.5
+    while wrappers and time.monotonic() < fuse_deadline:
+        wrappers = [pid for pid in wrappers if _pid_alive(pid)]
+        if not wrappers:
+            break
+        time.sleep(0.05)
+
+    # 4. Only after all inner processes are dead, clean up any lingering FUSE wrapper
+    for pid in wrappers:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+
+
 def cleanup_stale_processes() -> None:
     """Terminate leftover zombie SNI, Archipelago, timer, overlay, and snapper processes before launch."""
     if os.name == "nt":
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-        for img in ("sni.exe", "ArchipelagoSNIClient.exe"):
+        for img in (
+            "sni.exe",
+            "ArchipelagoSNIClient.exe",
+            "ArchipelagoLauncher.exe",
+            "ArchipelagoBizHawkClient.exe",
+            "ArchipelagoZelda1Client.exe",
+            "ArchipelagoServer.exe",
+        ):
             subprocess.run(
                 ["taskkill", "/F", "/IM", img],
                 stdout=subprocess.DEVNULL,
@@ -462,11 +621,12 @@ def cleanup_stale_processes() -> None:
         _kill_windows_helper_scripts(("rando_timer.py", "ap-overlay.py", "kwin_snap.py"))
         return
 
+    _graceful_close_kwin_windows(wait_secs=0.45)
+    terminate_appimage_safely("archipelago", wait_secs=1.5)
     for pat in (
         "[k]win_snap.py",
         "[r]ando_timer.py",
         "[a]p-overlay.py",
-        "[A]rchipelago",
         "[s]ni",
     ):
         subprocess.run(["pkill", "-fi", pat], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -484,10 +644,33 @@ def close_all_apps(sync_dir: Path | str | None = None) -> None:
 
     if os.name == "nt":
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-        for img in ("snes9x-x64.exe", "snes9x.exe", "retroarch.exe", "EmuHawk.exe", "poptracker.exe", "ArchipelagoSNIClient.exe"):
+        for img in (
+            "snes9x-x64.exe",
+            "snes9x.exe",
+            "retroarch.exe",
+            "EmuHawk.exe",
+            "poptracker.exe",
+            "ArchipelagoSNIClient.exe",
+            "ArchipelagoLauncher.exe",
+            "ArchipelagoBizHawkClient.exe",
+            "ArchipelagoZelda1Client.exe",
+            "ArchipelagoServer.exe",
+        ):
             subprocess.run(["taskkill", "/IM", img], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
         time.sleep(0.35)
-        for img in ("snes9x-x64.exe", "snes9x.exe", "retroarch.exe", "EmuHawk.exe", "poptracker.exe", "sni.exe"):
+        for img in (
+            "snes9x-x64.exe",
+            "snes9x.exe",
+            "retroarch.exe",
+            "EmuHawk.exe",
+            "poptracker.exe",
+            "ArchipelagoSNIClient.exe",
+            "ArchipelagoLauncher.exe",
+            "ArchipelagoBizHawkClient.exe",
+            "ArchipelagoZelda1Client.exe",
+            "ArchipelagoServer.exe",
+            "sni.exe",
+        ):
             subprocess.run(["taskkill", "/F", "/IM", img], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
         _kill_windows_helper_scripts(("rando_timer.py", "ap-overlay.py", "kwin_snap.py"))
         # Wait ~500ms after emulator termination so SRAM flushes cleanly to disk before pushing saves
@@ -503,44 +686,8 @@ def close_all_apps(sync_dir: Path | str | None = None) -> None:
             except Exception:
                 pass
         return
-    # Close PopTracker gracefully via KWin first so SDL2/OpenGL exits cleanly without a crash dialog
-    import tempfile
-    js = """
-(function() {
-    const wins = workspace.windowList();
-    for (let i = 0; i < wins.length; i++) {
-        const w = wins[i];
-        if (!w) continue;
-        const cls = String(w.resourceClass || "").toLowerCase();
-        const cap = String(w.caption || "").toLowerCase();
-        if (cls.indexOf("poptracker") !== -1 || cap.indexOf("poptracker") !== -1) {
-            w.closeWindow();
-        }
-    }
-})();
-"""
-    tmp = None
-    try:
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".js", prefix="kwin_close_pt_", delete=False) as f:
-            f.write(js)
-            tmp = f.name
-        subprocess.run(["qdbus6", "org.kde.KWin", "/Scripting", "unloadScript", "snes_close_pt"],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
-        subprocess.run(["qdbus6", "org.kde.KWin", "/Scripting", "loadScript", tmp, "snes_close_pt"],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
-        subprocess.run(["qdbus6", "org.kde.KWin", "/Scripting", "start"],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
-        time.sleep(0.45)
-        subprocess.run(["qdbus6", "org.kde.KWin", "/Scripting", "unloadScript", "snes_close_pt"],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
-    except Exception:
-        pass
-    finally:
-        if tmp and os.path.exists(tmp):
-            try:
-                os.remove(tmp)
-            except OSError:
-                pass
+    # Close PopTracker & Archipelago gracefully via KWin first so SDL2/Kivy/Qt exit cleanly without a crash dialog
+    _graceful_close_kwin_windows(wait_secs=0.6)
 
     for pat in (
         "[k]win_snap.py",
@@ -549,13 +696,12 @@ def close_all_apps(sync_dir: Path | str | None = None) -> None:
         "[r]etroarch",
         "[E]muHawk.exe",
         "[s]nes9x",
-        "[A]rchipelago",
         "[s]ni",
     ):
         subprocess.run(["pkill", "-fi", pat], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    if subprocess.run(["pgrep", "-fi", "[p]optracker"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
-        time.sleep(0.3)
-        subprocess.run(["pkill", "-fi", "[p]optracker"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # Safely close any remaining Archipelago / PopTracker AppImage children BEFORE their FUSE mount wrapper
+    terminate_appimage_safely("archipelago", wait_secs=2.0)
+    terminate_appimage_safely("poptracker", wait_secs=1.5)
     subprocess.run(["flatpak", "kill", "org.libretro.RetroArch"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     subprocess.run(["qdbus6", "org.kde.KWin", "/Scripting", "unloadScript", "snes_rando_timer_pin"],
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

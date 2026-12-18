@@ -45,6 +45,7 @@ from core.backend import (
     cleanup_msu_links,
     cleanup_stale_processes,
     close_all_apps,
+    terminate_appimage_safely,
     discover_poptracker_packs,
     ensure_deck_presets,
     filter_packs_for_game,
@@ -1008,7 +1009,7 @@ class SNESRandomizerLauncher(QWidget):
                     subprocess.run(["taskkill", "/IM", "poptracker.exe"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=win_flags)
                     time.sleep(0.25)
                 else:
-                    subprocess.run(["pkill", "-fi", "[p]optracker"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    terminate_appimage_safely("poptracker", wait_secs=1.5)
                     time.sleep(0.15)
                 pop_cmd = [str(POPTRACKER_BIN)]
                 if os.name != "nt":
