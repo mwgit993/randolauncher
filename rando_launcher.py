@@ -62,6 +62,7 @@ from core.paths import (
     AP_OVERLAY_PATH,
     AP_ROOMS_PATH,
     APP_DIR,
+    APP_VERSION,
     ARCHIPELAGO_BIN,
     BIN_DIR,
     BIZHAWK_CMD,
@@ -144,7 +145,7 @@ class SNESRandomizerLauncher(QWidget):
             saved_game = "A Link to the Past"
         self.selected_game = saved_game
 
-        self.setWindowTitle("Rando Launcher")
+        self.setWindowTitle(f"Rando Launcher v{APP_VERSION}")
         if ICON_PATH.is_file():
             self.setWindowIcon(QIcon(str(ICON_PATH)))
         self.setMinimumSize(720, 420)
@@ -175,8 +176,9 @@ class SNESRandomizerLauncher(QWidget):
             ico_lbl.setPixmap(QIcon(str(ICON_PATH)).pixmap(36, 36))
             hdr.addWidget(ico_lbl)
 
-        t_lbl = QLabel("Rando Launcher")
+        t_lbl = QLabel(f"Rando Launcher <span style='color:#8895B0; font-size:12px; font-weight:600;'>v{APP_VERSION}</span>")
         t_lbl.setObjectName("Title")
+        t_lbl.setTextFormat(Qt.TextFormat.RichText)
         t_lbl.setMinimumWidth(260)
         hdr.addWidget(t_lbl, 1)
 

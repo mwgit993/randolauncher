@@ -8,6 +8,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+APP_VERSION = "0.1"
+
 SCRIPT_DIR = Path(__file__).resolve().parent.parent
 APP_DIR = (
     SCRIPT_DIR.parent
