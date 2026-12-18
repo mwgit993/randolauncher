@@ -83,9 +83,8 @@ On Windows, you can also launch via the compiled **`Rando Launcher.exe`** wrappe
 
 ---
 
-## Platform & Sync Guides
-- **[WINDOWS_SETUP_SPEC.md](WINDOWS_SETUP_SPEC.md)** — Windows desktop setup
-- **[BAZZITE_PORT_SPEC.md](BAZZITE_PORT_SPEC.md)** — Bazzite (KDE Plasma 6 / Wayland) setup
-- **[STEAM_DECK_PORT_SPEC.md](STEAM_DECK_PORT_SPEC.md)** — Steam Deck (Handheld & Docked) setup
-- **[SYNC_SETUP_SPEC.md](SYNC_SETUP_SPEC.md)** — Fresh Syncthing + `Rando Sync` setup across devices
+## Setup & Sync Guides
+- **[SETUP_WINDOWS.md](SETUP_WINDOWS.md)** — Beginner-friendly Windows 10/11 setup guide
+- **[SETUP_LINUX.md](SETUP_LINUX.md)** — Beginner-friendly Linux setup guide (Steam Deck, Bazzite & KDE Plasma)
+- **[SYNC_SETUP_SPEC.md](SYNC_SETUP_SPEC.md)** — Optional cross-device Syncthing + `Rando Sync` setup
 - **[UPDATE_EXISTING_MACHINE.md](UPDATE_EXISTING_MACHINE.md)** — Migrating existing machines (`SNES Rando Sync` → `Rando Sync` and updated shortcuts)
