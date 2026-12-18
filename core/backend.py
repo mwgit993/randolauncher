@@ -480,7 +480,7 @@ def cleanup_stale_processes() -> None:
 def close_all_apps(sync_dir: Path | str | None = None) -> None:
     prefs = load_json_file(PREFS_PATH, {})
     target_sync = sync_dir or prefs.get("sync_dir") or DEFAULT_SYNC_DIR
-    auto_sync = bool(prefs.get("auto_sync", True))
+    auto_sync = bool(prefs.get("sync_enabled", False)) and bool(prefs.get("auto_sync", True))
 
     if os.name == "nt":
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)

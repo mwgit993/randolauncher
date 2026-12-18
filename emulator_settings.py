@@ -486,16 +486,6 @@ class TabbedSettingsDialog(QDialog):
         split_row.addWidget(btn_split)
         g_form.addRow("Screen Split:", split_row)
 
-        sync_row = QHBoxLayout()
-        sync_txt = f"Syncthing active · {syncthing_status['peers']} peer(s)" if syncthing_status.get("running") else "Configure folder / Syncthing"
-        lbl_sync = QLabel(sync_txt)
-        lbl_sync.setStyleSheet(f"color: {'#4ADE80' if syncthing_status.get('running') else '#9AA7C2'}; font-weight: 600;")
-        btn_sync = QPushButton("ROM && Save Sync...")
-        btn_sync.clicked.connect(self.on_open_sync)
-        sync_row.addWidget(lbl_sync, 1)
-        sync_row.addWidget(btn_sync)
-        g_form.addRow("Cross-Device Sync:", sync_row)
-
         g_lay.addLayout(g_form)
 
         try:
@@ -514,6 +504,37 @@ class TabbedSettingsDialog(QDialog):
         g_lay.addWidget(self.chk_timer)
         g_lay.addWidget(self.chk_sni)
         g_lay.addWidget(self.chk_borderless)
+
+        # Opt-in Cross-Device Sync checkbox + collapsible setup/settings panel
+        sync_on = bool(prefs.get("sync_enabled", False))
+        self.chk_sync_enabled = QCheckBox("Enable Cross-Device ROM && Save Sync (Syncthing / Cloud Folder)")
+        self.chk_sync_enabled.setChecked(sync_on)
+        g_lay.addWidget(self.chk_sync_enabled)
+
+        self.sync_panel = QFrame()
+        self.sync_panel.setStyleSheet(
+            "QFrame { background-color: #10141E; border: 1px solid #263044; border-radius: 8px; }"
+        )
+        sp_lay = QHBoxLayout(self.sync_panel)
+        sp_lay.setContentsMargins(10, 8, 10, 8)
+        sp_lay.setSpacing(10)
+        sync_txt = (
+            f"Syncthing active · {syncthing_status['peers']} peer(s)"
+            if syncthing_status.get("running")
+            else "Configure Rando Sync folder & Syncthing"
+        )
+        self.lbl_sync_status = QLabel(sync_txt)
+        self.lbl_sync_status.setStyleSheet(
+            f"color: {'#4ADE80' if syncthing_status.get('running') else '#9AA7C2'}; font-weight: 600; border: none;"
+        )
+        btn_sync = QPushButton("Sync Settings && Setup...")
+        btn_sync.clicked.connect(self.on_open_sync)
+        sp_lay.addWidget(self.lbl_sync_status, 1)
+        sp_lay.addWidget(btn_sync)
+        self.sync_panel.setVisible(sync_on)
+        g_lay.addWidget(self.sync_panel)
+
+        self.chk_sync_enabled.toggled.connect(self._on_sync_toggled)
         g_lay.addStretch(1)
         tabs.addTab(t_gen, "General")
 
@@ -688,12 +709,23 @@ class TabbedSettingsDialog(QDialog):
         self.accept()
         self.on_edit_split()
 
+    def _on_sync_toggled(self, checked: bool) -> None:
+        self.sync_panel.setVisible(checked)
+        self.prefs["sync_enabled"] = checked
+        if checked:
+            self.prefs.setdefault("auto_sync", True)
+            if self.on_open_sync:
+                self.on_open_sync()
+
     def _save(self) -> None:
         self.prefs["emulator"] = self.emu_combo.currentData() or "retroarch_bsnes_mercury"
         self.prefs["layout"] = self.layout_combo.currentData() or "auto"
         self.prefs["launch_timer"] = self.chk_timer.isChecked()
         self.prefs["enable_sni"] = self.chk_sni.isChecked()
         self.prefs["borderless"] = self.chk_borderless.isChecked()
+        self.prefs["sync_enabled"] = self.chk_sync_enabled.isChecked()
+        if not self.prefs["sync_enabled"]:
+            self.prefs["auto_sync"] = False
 
         self.prefs["video_filter"] = self.filter_combo.currentData() or "smooth"
         self.prefs["aspect_ratio"] = self.aspect_combo.currentData() or "21"

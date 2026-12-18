@@ -941,6 +941,7 @@ class SyncDialog(QDialog):
     def _save_settings(self) -> Path:
         sdir = Path(self.dir_edit.text().strip() or str(DEFAULT_SYNC_DIR)).expanduser()
         self.prefs["sync_dir"] = str(sdir)
+        self.prefs["sync_enabled"] = True
         self.prefs["auto_sync"] = self.auto_chk.isChecked()
         save_json_file(PREFS_PATH, self.prefs)
         return sdir
@@ -1017,10 +1018,6 @@ class SettingsDialog(QDialog):
         lbl_sync.setStyleSheet(f"color: {'#4ADE80' if st['running'] else '#9AA7C2'}; font-weight: 600;")
         btn_sync = QPushButton("ROM && Save Sync...")
         btn_sync.clicked.connect(self._launch_sync)
-        sync_row.addWidget(lbl_sync, 1)
-        sync_row.addWidget(btn_sync)
-        form.addRow("Cross-Device Sync:", sync_row)
-
         lay.addLayout(form)
 
         self.chk_timer = QCheckBox("Launch transparent floating timer (Tap/F6 Start·Pause · F7 Reset · F8 Save)")
@@ -1032,6 +1029,23 @@ class SettingsDialog(QDialog):
         lay.addWidget(self.chk_timer)
         lay.addWidget(self.chk_sni)
         lay.addWidget(self.chk_borderless)
+
+        sync_on = bool(prefs.get("sync_enabled", False))
+        self.chk_sync_enabled = QCheckBox("Enable Cross-Device ROM && Save Sync (Syncthing / Cloud Folder)")
+        self.chk_sync_enabled.setChecked(sync_on)
+        lay.addWidget(self.chk_sync_enabled)
+
+        self.sync_panel = QFrame()
+        self.sync_panel.setStyleSheet(
+            "QFrame { background-color: #10141E; border: 1px solid #263044; border-radius: 8px; }"
+        )
+        sp_lay = QHBoxLayout(self.sync_panel)
+        sp_lay.setContentsMargins(10, 8, 10, 8)
+        sp_lay.addWidget(lbl_sync, 1)
+        sp_lay.addWidget(btn_sync)
+        self.sync_panel.setVisible(sync_on)
+        lay.addWidget(self.sync_panel)
+        self.chk_sync_enabled.toggled.connect(self._on_sync_toggled)
 
         btns = QHBoxLayout()
         btns.addStretch(1)
@@ -1051,12 +1065,22 @@ class SettingsDialog(QDialog):
     def _launch_sync(self) -> None:
         self.on_open_sync()
 
+    def _on_sync_toggled(self, checked: bool) -> None:
+        self.sync_panel.setVisible(checked)
+        self.prefs["sync_enabled"] = checked
+        if checked:
+            self.prefs.setdefault("auto_sync", True)
+            self._launch_sync()
+
     def _save(self) -> None:
         self.prefs["emulator"] = self.emu_combo.currentData() or "retroarch_bsnes_mercury"
         self.prefs["layout"] = self.layout_combo.currentData() or "auto"
         self.prefs["launch_timer"] = self.chk_timer.isChecked()
         self.prefs["enable_sni"] = self.chk_sni.isChecked()
         self.prefs["borderless"] = self.chk_borderless.isChecked()
+        self.prefs["sync_enabled"] = self.chk_sync_enabled.isChecked()
+        if not self.prefs["sync_enabled"]:
+            self.prefs["auto_sync"] = False
         save_json_file(PREFS_PATH, self.prefs)
         self.accept()
 
