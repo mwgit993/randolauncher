@@ -283,14 +283,19 @@ def _client_kind_for_ap_game(ap_game: str) -> str:
     return "sni"
 
 
-def ensure_local_ap_server_running(archipelago_file: Path, port: int = 38281) -> bool:
-    """Start ArchipelagoServer in the background for a local .archipelago file if port is not already listening."""
+def ensure_local_ap_server_running(archipelago_file: Path, port: int = 38281, wait_sec: float = 12.0) -> bool:
+    """Start ArchipelagoServer in the background for a local .archipelago file and wait until port is listening."""
     import socket
-    try:
-        with socket.create_connection(("127.0.0.1", port), timeout=0.4):
-            return True  # Already listening
-    except OSError:
-        pass
+
+    def _port_open() -> bool:
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.35):
+                return True
+        except OSError:
+            return False
+
+    if _port_open():
+        return True
 
     ap_bin = find_archipelago_appimage()
     if ap_bin is None or not archipelago_file.is_file():
@@ -306,9 +311,16 @@ def ensure_local_ap_server_running(archipelago_file: Path, port: int = 38281) ->
         cmd = [str(srv_exe), "--port", str(port), str(archipelago_file)]
         subprocess.Popen(cmd, env=env, cwd=str(archipelago_file.parent), creationflags=win_flags)
     else:
-        cmd = [str(ap_bin), "Server", "--", "--port", str(port), str(archipelago_file)]
+        # Archipelago AppImage component name for MultiServer is "Host"
+        cmd = [str(ap_bin), "Host", "--", "--port", str(port), str(archipelago_file)]
         subprocess.Popen(cmd, env=env, cwd=str(archipelago_file.parent), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-    return True
+
+    deadline = time.monotonic() + wait_sec
+    while time.monotonic() < deadline:
+        if _port_open():
+            return True
+        time.sleep(0.25)
+    return _port_open()
 
 
 def patch_ap_file_sync(

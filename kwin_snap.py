@@ -345,8 +345,14 @@ def _build_kwin_js(layout: str, cover_taskbar: bool = True) -> str:
             backdropWin = w;
             continue;
         }}
-        if (!apOverlayWin && (cls.indexOf("snes-rando-ap-overlay") !== -1 || cap === "snes_rando_ap_overlay")) {{
+        if (!apOverlayWin && (cls.indexOf("snes-rando-ap-overlay") !== -1 || cap.indexOf("snes_rando_ap_overlay") !== -1)) {{
             apOverlayWin = w;
+            continue;
+        }}
+        if (cls.indexOf("archipelago") !== -1 || cap.indexOf("archipelago") !== -1) {{
+            // Keep Archipelago SNI/BizHawk/Text client minimized behind PopTracker & RetroArch
+            w.keepAbove = false;
+            w.minimized = true;
             continue;
         }}
         if (!timerWin && (cls.indexOf("rando-timer") !== -1 || cls.indexOf("snes-timer") !== -1 || cap === "snes_rando_timer")) {{
@@ -454,6 +460,7 @@ def _build_kwin_js(layout: str, cover_taskbar: bool = True) -> str:
             }}
         }}
         trkWin.frameGeometry = trkG;
+        workspace.activeWindow = trkWin;
     }}
 
     if (emuWin) {{
