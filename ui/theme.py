@@ -6,8 +6,13 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+from pathlib import Path
 
 from PySide6.QtWidgets import QFileDialog
+
+_ASSETS_DIR = Path(__file__).resolve().parent.parent / "assets"
+_CHEVRON_DOWN_URL = (_ASSETS_DIR / "chevron-down.svg").as_posix()
+_CHEVRON_UP_URL = (_ASSETS_DIR / "chevron-up.svg").as_posix()
 
 LAYOUT_OPTIONS = [
     ("auto", "Auto (PopTracker Left 39% | Game Right 61%)"),
@@ -71,7 +76,7 @@ QLabel#FieldLabel {
     font-size: 12px;
     padding-right: 4px;
 }
-QComboBox, QLineEdit {
+QComboBox, QLineEdit, QSpinBox {
     background-color: #10141E;
     color: #EEF1F8;
     border: 1px solid #2B354B;
@@ -79,30 +84,67 @@ QComboBox, QLineEdit {
     padding: 7px 11px;
     min-height: 22px;
 }
-QComboBox:hover, QLineEdit:hover, QComboBox:focus, QLineEdit:focus {
+QSpinBox {
+    padding-right: 30px;
+}
+QComboBox:hover, QLineEdit:hover, QSpinBox:hover, QComboBox:focus, QLineEdit:focus, QSpinBox:focus {
     border-color: #8B7CF6;
     background-color: #131825;
 }
-QComboBox:disabled, QLineEdit:disabled {
+QComboBox:disabled, QLineEdit:disabled, QSpinBox:disabled {
     background-color: #0D1018;
     color: #556078;
     border: 1px solid #1E2536;
 }
 QComboBox::drop-down {
-    subcontrol-origin: padding;
+    subcontrol-origin: border;
+    subcontrol-position: top right;
+    width: 28px;
+    border-left: 1px solid #232C3F;
+    border-top-right-radius: 7px;
+    border-bottom-right-radius: 7px;
+    background-color: #171D2B;
+}
+QComboBox::drop-down:hover {
+    background-color: #242D44;
+}
+QComboBox::down-arrow {
+    image: url("__CHEVRON_DOWN__");
+    width: 12px;
+    height: 12px;
+}
+QSpinBox::up-button {
+    subcontrol-origin: border;
     subcontrol-position: top right;
     width: 26px;
     border-left: 1px solid #232C3F;
-    border-top-right-radius: 8px;
-    border-bottom-right-radius: 8px;
+    border-bottom: 1px solid #232C3F;
+    border-top-right-radius: 7px;
     background-color: #171D2B;
 }
-QComboBox::down-arrow {
-    width: 0px;
-    height: 0px;
-    border-left: 5px solid transparent;
-    border-right: 5px solid transparent;
-    border-top: 6px solid #9AA7C2;
+QSpinBox::down-button {
+    subcontrol-origin: border;
+    subcontrol-position: bottom right;
+    width: 26px;
+    border-left: 1px solid #232C3F;
+    border-bottom-right-radius: 7px;
+    background-color: #171D2B;
+}
+QSpinBox::up-button:hover, QSpinBox::down-button:hover {
+    background-color: #242D44;
+}
+QSpinBox::up-button:pressed, QSpinBox::down-button:pressed {
+    background-color: #7C6CF6;
+}
+QSpinBox::up-arrow {
+    image: url("__CHEVRON_UP__");
+    width: 10px;
+    height: 10px;
+}
+QSpinBox::down-arrow {
+    image: url("__CHEVRON_DOWN__");
+    width: 10px;
+    height: 10px;
 }
 QComboBox QAbstractItemView {
     background-color: #161B26;
@@ -301,9 +343,7 @@ QTabBar::tab:selected {
     color: #F4F6FB;
     border-color: #8B7CF6;
 }
-"""
-
-
+""".replace("__CHEVRON_DOWN__", _CHEVRON_DOWN_URL).replace("__CHEVRON_UP__", _CHEVRON_UP_URL)
 
 def pick_file_native(parent, title: str, start_dir: str, qt_filter: str, kdialog_filter: str = "") -> str:
     """Use KDE's native Dolphin file picker (kdialog) on Linux so all drives & Places show up."""
