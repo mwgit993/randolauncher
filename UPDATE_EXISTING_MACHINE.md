@@ -12,6 +12,11 @@
 - The Syncthing **Folder ID** stays **`snes-rando-sync`** so all paired devices stay connected without re-pairing! Only the local folder path and display label (`Rando Sync`) change.
 - **Default Emulator:** RetroArch (`bsnes-mercury`) is now the recommended default on all platforms (including Windows).
 - **82 Catalog Games & 67 Built-in Roll Seed Dialogs:** Custom `.apworld` files auto-download on demand when you roll a seed.
+- **Renamed Main Entrypoints (no longer SNES-specific):**
+  - `snes-rando-launcher.py` → **`rando_launcher.py`**
+  - `snes-timer.py` → **`rando_timer.py`**
+  - `snes-rando.ico` / `snes-rando.png` → **`rando-launcher.ico`** / **`rando-launcher.png`**
+  - On Bazzite / Steam Deck, update any `.desktop` or non-Steam shortcut `Exec=` and `Icon=` lines from `snes-rando-launcher.py` / `snes-rando.png` to **`rando_launcher.py`** / **`rando-launcher.png`**.
 
 ---
 

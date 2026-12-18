@@ -27,8 +27,8 @@ MSU_ACTIVE_PATH = APP_DIR / ".msu-active.json"
 PRESETS_TRACKED_PATH = SCRIPT_DIR / "alttpr-presets.json"
 PRESETS_DECK_PATH = APP_DIR / "alttpr-presets-deck.json"
 RA_APPEND_CFG = APP_DIR / "retroarch-rando.cfg"
-ICON_PATH = SCRIPT_DIR / ("snes-rando.ico" if os.name == "nt" else "snes-rando.png")
-TIMER_PATH = SCRIPT_DIR / "snes-timer.py"
+ICON_PATH = SCRIPT_DIR / ("rando-launcher.ico" if os.name == "nt" else "rando-launcher.png")
+TIMER_PATH = SCRIPT_DIR / "rando_timer.py"
 AP_OVERLAY_PATH = SCRIPT_DIR / "ap-overlay.py"
 SPLIT_EDITOR_PATH = SCRIPT_DIR / "split_editor.py"
 SNAPPER_PATH = SCRIPT_DIR / "kwin_snap.py"

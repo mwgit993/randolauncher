@@ -995,7 +995,7 @@ def main() -> None:
     # Ensure only one timer instance runs at a time
     my_pid = os.getpid()
     try:
-        out = subprocess.check_output(["pgrep", "-f", "snes-timer.py"], text=True)
+        out = subprocess.check_output(["pgrep", "-f", "rando_timer.py"], text=True)
         for line in out.splitlines():
             pid = int(line.strip())
             if pid != my_pid:
@@ -1005,7 +1005,7 @@ def main() -> None:
 
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
-    app.setDesktopFileName("snes-timer")
+    app.setDesktopFileName("rando-timer")
     win = FloatingTimerWindow(
         anchor_right=args.anchor_right,
         anchor_bottom=args.anchor_bottom,

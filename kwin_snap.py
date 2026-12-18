@@ -349,7 +349,7 @@ def _build_kwin_js(layout: str, cover_taskbar: bool = True) -> str:
             apOverlayWin = w;
             continue;
         }}
-        if (!timerWin && (cls.indexOf("snes-timer") !== -1 || cap === "snes_rando_timer")) {{
+        if (!timerWin && (cls.indexOf("rando-timer") !== -1 || cls.indexOf("snes-timer") !== -1 || cap === "snes_rando_timer")) {{
             timerWin = w;
             continue;
         }}
@@ -555,7 +555,7 @@ def install_timer_pin() -> bool:
             if (!w) continue;
             const cls = String(w.resourceClass || "").toLowerCase();
             const cap = String(w.caption || "").toLowerCase();
-            if (cls.indexOf("snes-timer") !== -1 || cap === "snes_rando_timer" ||
+            if (cls.indexOf("rando-timer") !== -1 || cls.indexOf("snes-timer") !== -1 || cap === "snes_rando_timer" ||
                 cls.indexOf("snes-rando-ap-overlay") !== -1 || cap === "snes_rando_ap_overlay") {
                 w.keepAbove = true;
                 workspace.raiseWindow(w);

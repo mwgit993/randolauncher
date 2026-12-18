@@ -1066,7 +1066,7 @@ class SNESRandomizerLauncher(QWidget):
 
 def _parse_cli_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        prog="snes-rando-launcher",
+        prog="rando_launcher",
         description="Rando Launcher — Cross-Platform Multi-Console Randomizer Suite",
     )
     parser.add_argument(
@@ -1100,7 +1100,7 @@ def main() -> None:
     if os.name == "nt":
         try:
             import ctypes
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("SNES.Randomizer.Launcher")
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Rando.Launcher")
         except Exception:
             pass
     app = QApplication(sys.argv)
@@ -1116,7 +1116,7 @@ def main() -> None:
     pal.setColor(QPalette.ColorRole.Highlight, QColor("#7C6CF6"))
     pal.setColor(QPalette.ColorRole.HighlightedText, QColor("#FFFFFF"))
     app.setPalette(pal)
-    app.setDesktopFileName("snes-rando-launcher")
+    app.setDesktopFileName("rando-launcher")
     app.setStyleSheet(DARK_QSS)
     if ICON_PATH.is_file():
         app.setWindowIcon(QIcon(str(ICON_PATH)))

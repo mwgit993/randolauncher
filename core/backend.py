@@ -459,12 +459,12 @@ def cleanup_stale_processes() -> None:
                 stderr=subprocess.DEVNULL,
                 creationflags=flags,
             )
-        _kill_windows_helper_scripts(("snes-timer.py", "ap-overlay.py", "kwin_snap.py"))
+        _kill_windows_helper_scripts(("rando_timer.py", "ap-overlay.py", "kwin_snap.py"))
         return
 
     for pat in (
         "[k]win_snap.py",
-        "[s]nes-timer.py",
+        "[r]ando_timer.py",
         "[a]p-overlay.py",
         "[A]rchipelago",
         "[s]ni",
@@ -489,7 +489,7 @@ def close_all_apps(sync_dir: Path | str | None = None) -> None:
         time.sleep(0.35)
         for img in ("snes9x-x64.exe", "snes9x.exe", "retroarch.exe", "EmuHawk.exe", "poptracker.exe", "sni.exe"):
             subprocess.run(["taskkill", "/F", "/IM", img], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
-        _kill_windows_helper_scripts(("snes-timer.py", "ap-overlay.py", "kwin_snap.py"))
+        _kill_windows_helper_scripts(("rando_timer.py", "ap-overlay.py", "kwin_snap.py"))
         # Wait ~500ms after emulator termination so SRAM flushes cleanly to disk before pushing saves
         time.sleep(0.5)
         try:
@@ -544,7 +544,7 @@ def close_all_apps(sync_dir: Path | str | None = None) -> None:
 
     for pat in (
         "[k]win_snap.py",
-        "[s]nes-timer.py",
+        "[r]ando_timer.py",
         "[a]p-overlay.py",
         "[r]etroarch",
         "[E]muHawk.exe",
