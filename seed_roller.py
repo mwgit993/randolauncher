@@ -162,6 +162,27 @@ def _ensure_custom_apworld(world_prefix: str) -> None:
         dst.write_bytes(resp.read())
 
 
+def _load_alttpr_sprite_choices() -> list[tuple[str, str]]:
+    """Load all official ALTTPR custom sprites from alttpr_sprites.json."""
+    sp_path = SCRIPT_DIR / "alttpr_sprites.json"
+    names: list[str] = []
+    if sp_path.is_file():
+        try:
+            loaded = json.loads(sp_path.read_text(encoding="utf-8-sig"))
+            if isinstance(loaded, list):
+                names = [str(x).strip() for x in loaded if str(x).strip()]
+        except Exception:
+            names = []
+    if not names:
+        names = ["Celes", "Link", "Samus", "Zelda", "Mario", "Chrono", "Kirby", "Terra"]
+    pinned = [n for n in ("Celes", "Link") if n in names]
+    rest = [n for n in names if n not in pinned]
+    return [(n, n) for n in (pinned + rest)]
+
+
+ALTTPR_SPRITE_CHOICES = _load_alttpr_sprite_choices()
+
+
 # ---------------------------------------------------------------------------
 # Declarative per-game roller specifications
 # ---------------------------------------------------------------------------
@@ -267,9 +288,10 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
             SettingField(
                 key="sprite",
                 label="Sprite:",
-                kind="text",
+                kind="choice",
                 default="Celes",
-                tooltip="Any ALTTPR sprite name (e.g. Link, Celes, Samus, Mario, Dark Link, Frog Link)",
+                choices=ALTTPR_SPRITE_CHOICES,
+                tooltip="Pick any official ALTTPR custom sprite (scroll or type to filter all 513 sprites).",
                 tier="basic",
                 section="Cosmetics & QoL",
             ),

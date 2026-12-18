@@ -283,7 +283,7 @@ def _client_kind_for_ap_game(ap_game: str) -> str:
     return "sni"
 
 
-def ensure_local_ap_server_running(archipelago_file: Path, port: int = 38281, wait_sec: float = 12.0) -> bool:
+def ensure_local_ap_server_running(archipelago_file: Path, port: int = 38281, wait_sec: float = 15.0) -> bool:
     """Start ArchipelagoServer in the background for a local .archipelago file and wait until port is listening."""
     import socket
 
@@ -298,22 +298,40 @@ def ensure_local_ap_server_running(archipelago_file: Path, port: int = 38281, wa
         return True
 
     ap_bin = find_archipelago_appimage()
+    if ap_bin is None:
+        try:
+            from core.paths import ARCHIPELAGO_BIN
+            if ARCHIPELAGO_BIN.is_file():
+                ap_bin = ARCHIPELAGO_BIN
+        except Exception:
+            pass
     if ap_bin is None or not archipelago_file.is_file():
         return False
 
     env = os.environ.copy()
     env.pop("VIRTUAL_ENV", None)
+    log_path = Path(tempfile.gettempdir()) / "rando-ap-server.log"
     win_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
     if os.name == "nt":
         srv_exe = ap_bin.parent / "ArchipelagoServer.exe"
         if not srv_exe.is_file():
             srv_exe = ap_bin
         cmd = [str(srv_exe), "--port", str(port), str(archipelago_file)]
-        subprocess.Popen(cmd, env=env, cwd=str(archipelago_file.parent), creationflags=win_flags)
+        log_fh = open(log_path, "wb")
+        subprocess.Popen(cmd, env=env, cwd=str(archipelago_file.parent), stdout=log_fh, stderr=subprocess.STDOUT, creationflags=win_flags)
     else:
-        # Archipelago AppImage component name for MultiServer is "Host"
-        cmd = [str(ap_bin), "Host", "--", "--port", str(port), str(archipelago_file)]
-        subprocess.Popen(cmd, env=env, cwd=str(archipelago_file.parent), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        # Keep stdin open via `sleep infinity | ...` so MultiServer's console loop doesn't
+        # immediately exit on EOF when rando_launcher.py terminates after launching.
+        sh_script = 'sleep infinity | "$1" Host -- --port "$2" "$3"'
+        log_fh = open(log_path, "wb")
+        subprocess.Popen(
+            ["/bin/sh", "-c", sh_script, "_", str(ap_bin), str(port), str(archipelago_file)],
+            env=env,
+            cwd=str(archipelago_file.parent),
+            stdout=log_fh,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
 
     deadline = time.monotonic() + wait_sec
     while time.monotonic() < deadline:
@@ -1769,15 +1787,29 @@ class ArchipelagoHubDialog(QDialog):
         if AP_OVERLAY_PATH.is_file():
             sw, sh = detect_screen_size()
             geo = compute_geometries(sw, sh, "auto")
+            ex, ey, ew, eh = geo["emu"]
+            cur_prefs = _load_json(PREFS_PATH, {})
+            corner = str(cur_prefs.get("ap_overlay_corner", "top_right"))
+            if corner == "off":
+                corner = "top_right"
+            dur = str(cur_prefs.get("ap_overlay_duration", 6))
             subprocess.Popen(
                 [
                     sys.executable,
                     str(AP_OVERLAY_PATH),
                     "--test",
+                    "--corner",
+                    corner,
+                    "--duration",
+                    dur,
+                    "--anchor-left",
+                    str(ex),
                     "--anchor-right",
-                    str(geo["emu"][0] + geo["emu"][2]),
+                    str(ex + ew),
                     "--anchor-top",
-                    str(geo["emu"][1]),
+                    str(ey),
+                    "--anchor-bottom",
+                    str(ey + eh),
                 ],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,

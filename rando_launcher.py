@@ -984,8 +984,11 @@ class SNESRandomizerLauncher(QWidget):
                     if ap_room.get("url"):
                         open_path_native(ap_room["url"])
 
-            if ap_room and ap_room.get("overlay", True) and AP_OVERLAY_PATH.is_file():
+            ov_corner = str(self.prefs.get("ap_overlay_corner", "top_right"))
+            ov_dur = str(self.prefs.get("ap_overlay_duration", 6))
+            if ap_room and ap_room.get("overlay", True) and ov_corner != "off" and AP_OVERLAY_PATH.is_file():
                 geo_ov = compute_geometries(self.screen_w, self.screen_h, layout_key)
+                ex, ey, ew, eh = geo_ov["emu"]
                 ov_cmd = [
                     _win_pythonw(),
                     str(AP_OVERLAY_PATH),
@@ -995,10 +998,18 @@ class SNESRandomizerLauncher(QWidget):
                     ap_room["slot"],
                     "--filter",
                     ap_room.get("overlay_filter", "mine"),
+                    "--corner",
+                    ov_corner,
+                    "--duration",
+                    ov_dur,
+                    "--anchor-left",
+                    str(ex),
                     "--anchor-right",
-                    str(geo_ov["emu"][0] + geo_ov["emu"][2]),
+                    str(ex + ew),
                     "--anchor-top",
-                    str(geo_ov["emu"][1]),
+                    str(ey),
+                    "--anchor-bottom",
+                    str(ey + eh),
                 ]
                 if ap_room.get("password"):
                     ov_cmd.extend(["--password", ap_room["password"]])

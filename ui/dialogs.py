@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
     QComboBox,
+    QCompleter,
     QDialog,
     QFormLayout,
     QFrame,
@@ -300,11 +301,21 @@ class RollSeedDialog(QDialog):
                 lbl_widget: QWidget | None = None
                 if fld.kind == "choice":
                     cb = QComboBox()
+                    cb.setMaxVisibleItems(16)
                     for opt_val, opt_lbl in fld.choices:
                         cb.addItem(opt_lbl, opt_val)
+                    if len(fld.choices) > 20:
+                        cb.setEditable(True)
+                        cb.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+                        comp = QCompleter([opt_lbl for _, opt_lbl in fld.choices], cb)
+                        comp.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+                        comp.setFilterMode(Qt.MatchFlag.MatchContains)
+                        cb.setCompleter(comp)
                     idx = cb.findData(str(val))
                     if idx >= 0:
                         cb.setCurrentIndex(idx)
+                    elif cb.isEditable():
+                        cb.setCurrentText(str(val))
                     if fld.tooltip:
                         cb.setToolTip(fld.tooltip)
                     lbl_widget = QLabel(fld.label)
@@ -473,7 +484,13 @@ class RollSeedDialog(QDialog):
         for fld in self.spec.fields:
             w = self.field_widgets[fld.key]
             if isinstance(w, QComboBox):
-                out[fld.key] = w.currentData()
+                cdata = w.currentData()
+                if cdata is None and w.isEditable():
+                    txt = w.currentText().strip()
+                    idx = w.findText(txt, Qt.MatchFlag.MatchFixedString)
+                    out[fld.key] = w.itemData(idx) if idx >= 0 else txt
+                else:
+                    out[fld.key] = cdata
             elif isinstance(w, QSpinBox):
                 out[fld.key] = w.value()
             elif isinstance(w, QCheckBox):

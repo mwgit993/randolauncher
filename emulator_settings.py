@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QPushButton,
     QSlider,
+    QSpinBox,
     QTabWidget,
     QVBoxLayout,
     QWidget,
@@ -486,6 +487,34 @@ class TabbedSettingsDialog(QDialog):
         split_row.addWidget(btn_split)
         g_form.addRow("Screen Split:", split_row)
 
+        ap_ov_row = QHBoxLayout()
+        ap_ov_row.setSpacing(8)
+        self.ap_corner_combo = QComboBox()
+        ap_corners = [
+            ("top_right", "Top-Right (Default)"),
+            ("top_left", "Top-Left"),
+            ("bottom_right", "Bottom-Right"),
+            ("bottom_left", "Bottom-Left"),
+            ("off", "Off"),
+        ]
+        saved_corner = str(prefs.get("ap_overlay_corner", "top_right"))
+        for i, (ck, clbl) in enumerate(ap_corners):
+            self.ap_corner_combo.addItem(clbl, ck)
+            if ck == saved_corner:
+                self.ap_corner_combo.setCurrentIndex(i)
+        self.ap_dur_spin = QSpinBox()
+        self.ap_dur_spin.setRange(2, 30)
+        self.ap_dur_spin.setSuffix(" s")
+        try:
+            self.ap_dur_spin.setValue(max(2, min(30, int(round(float(prefs.get("ap_overlay_duration", 6)))))))
+        except (TypeError, ValueError):
+            self.ap_dur_spin.setValue(6)
+        self.ap_dur_spin.setToolTip("How many seconds each Archipelago message stays on screen")
+        ap_ov_row.addWidget(self.ap_corner_combo, 1)
+        ap_ov_row.addWidget(QLabel("Stay:"))
+        ap_ov_row.addWidget(self.ap_dur_spin)
+        g_form.addRow("AP Overlay:", ap_ov_row)
+
         g_lay.addLayout(g_form)
 
         try:
@@ -720,6 +749,8 @@ class TabbedSettingsDialog(QDialog):
     def _save(self) -> None:
         self.prefs["emulator"] = self.emu_combo.currentData() or "retroarch_bsnes_mercury"
         self.prefs["layout"] = self.layout_combo.currentData() or "auto"
+        self.prefs["ap_overlay_corner"] = self.ap_corner_combo.currentData() or "top_right"
+        self.prefs["ap_overlay_duration"] = int(self.ap_dur_spin.value())
         self.prefs["launch_timer"] = self.chk_timer.isChecked()
         self.prefs["enable_sni"] = self.chk_sni.isChecked()
         self.prefs["borderless"] = self.chk_borderless.isChecked()

@@ -349,9 +349,15 @@ def _build_kwin_js(layout: str, cover_taskbar: bool = True) -> str:
             apOverlayWin = w;
             continue;
         }}
-        if (cls.indexOf("archipelago") !== -1 || cap.indexOf("archipelago") !== -1) {{
-            // Keep Archipelago SNI/BizHawk/Text client minimized behind PopTracker & RetroArch
+        if (
+            cls.indexOf("archipelago") !== -1 ||
+            cap.indexOf("archipelago") !== -1 ||
+            cap.indexOf("sni client") !== -1 ||
+            cap.indexOf("bizhawk client") !== -1
+        ) {{
+            // Keep Archipelago client windows minimized & below PopTracker and RetroArch
             w.keepAbove = false;
+            w.keepBelow = true;
             w.minimized = true;
             continue;
         }}

@@ -380,6 +380,10 @@ class ArchipelagoOverlayWindow(QWidget):
         self,
         anchor_right: int,
         anchor_top: int,
+        anchor_left: int = 0,
+        anchor_bottom: int = 800,
+        corner: str = "top_right",
+        duration: float = TOAST_LIFETIME,
         host: str = "",
         slot: str = "",
         password: str = "",
@@ -388,8 +392,12 @@ class ArchipelagoOverlayWindow(QWidget):
         test_mode: bool = False,
     ) -> None:
         super().__init__()
+        self.anchor_left = anchor_left
         self.anchor_right = anchor_right
         self.anchor_top = anchor_top
+        self.anchor_bottom = anchor_bottom
+        self.corner = corner if corner in ("top_right", "top_left", "bottom_right", "bottom_left") else "top_right"
+        self.toast_duration = max(2.0, min(60.0, float(duration)))
         self.standalone = standalone
         self.test_mode = test_mode
         self.toasts: list[ToastItem] = []
@@ -412,7 +420,19 @@ class ArchipelagoOverlayWindow(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
 
-        self.move(max(0, anchor_right - OVERLAY_W - 14), max(0, anchor_top + 14))
+        if self.corner == "top_left":
+            x = max(0, anchor_left + 14)
+            y = max(0, anchor_top + 14)
+        elif self.corner == "bottom_left":
+            x = max(0, anchor_left + 14)
+            y = max(0, anchor_bottom - OVERLAY_H - 14)
+        elif self.corner == "bottom_right":
+            x = max(0, anchor_right - OVERLAY_W - 14)
+            y = max(0, anchor_bottom - OVERLAY_H - 14)
+        else:  # top_right
+            x = max(0, anchor_right - OVERLAY_W - 14)
+            y = max(0, anchor_top + 14)
+        self.move(x, y)
 
         self.title_font = QFont("Noto Sans")
         self.title_font.setWeight(QFont.Weight.Bold)
@@ -454,7 +474,16 @@ class ArchipelagoOverlayWindow(QWidget):
         self.update()
 
     def add_toast(self, title: str, subtitle: str, kind: str = "normal") -> None:
-        self.toasts.insert(0, ToastItem(title=title, subtitle=subtitle, kind=kind, created_at=time.monotonic()))
+        self.toasts.insert(
+            0,
+            ToastItem(
+                title=title,
+                subtitle=subtitle,
+                kind=kind,
+                created_at=time.monotonic(),
+                lifetime=self.toast_duration,
+            ),
+        )
         if len(self.toasts) > MAX_TOASTS:
             self.toasts = self.toasts[:MAX_TOASTS]
         self.update()
@@ -601,8 +630,12 @@ def main() -> int:
     parser.add_argument("--slot", default="", help="Archipelago player slot name")
     parser.add_argument("--password", default="", help="Optional room password")
     parser.add_argument("--filter", default="mine", choices=["mine", "progression", "all"])
+    parser.add_argument("--anchor-left", type=int, default=0)
     parser.add_argument("--anchor-right", type=int, default=2194)
     parser.add_argument("--anchor-top", type=int, default=0)
+    parser.add_argument("--anchor-bottom", type=int, default=800)
+    parser.add_argument("--corner", default="top_right", choices=["top_right", "top_left", "bottom_right", "bottom_left"])
+    parser.add_argument("--duration", type=float, default=TOAST_LIFETIME, help="Seconds each toast stays visible")
     parser.add_argument("--standalone", action="store_true", help="Do not auto-close when emulator exits")
     parser.add_argument("--test", action="store_true", help="Show sample toasts for previewing")
     parser.add_argument("--send-hint", nargs="?", const="!hint", default=None, help="Send !hint (or '!hint <item>') to running overlay and exit")
@@ -634,6 +667,10 @@ def main() -> int:
     win = ArchipelagoOverlayWindow(
         anchor_right=args.anchor_right,
         anchor_top=args.anchor_top,
+        anchor_left=args.anchor_left,
+        anchor_bottom=args.anchor_bottom,
+        corner=args.corner,
+        duration=args.duration,
         host=args.host,
         slot=args.slot,
         password=args.password,
