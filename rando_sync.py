@@ -734,17 +734,37 @@ def run_sync(
 def _find_syncthing_bin() -> str | None:
     cands = [
         shutil.which("syncthing"),
+        str(Path.home() / ".local" / "bin" / "syncthing"),
+        str(Path.home() / "bin" / "syncthing"),
+        str(Path.home() / "Games" / "bin" / "syncthing"),
         "/home/linuxbrew/.linuxbrew/bin/syncthing",
+        "/usr/local/bin/syncthing",
         "/usr/bin/syncthing",
     ]
     if os.name == "nt":
         local_app = os.environ.get("LOCALAPPDATA", "")
+        prog_files = os.environ.get("ProgramFiles", r"C:\Program Files")
         if local_app:
             cands.insert(1, str(Path(local_app) / "Programs" / "Syncthing" / "syncthing.exe"))
+        cands.append(str(Path(prog_files) / "Syncthing" / "syncthing.exe"))
     for cand in cands:
         if cand and os.path.isfile(cand):
             return cand
     return None
+
+
+def _probe_syncthing_http(gui_url: str = "http://127.0.0.1:8384") -> bool:
+    """Check if Syncthing's local REST/Web UI is responding (works for Flatpak & systemd installs)."""
+    import urllib.request
+    for path in ("/rest/noauth/health", "/"):
+        try:
+            req = urllib.request.Request(f"{gui_url}{path}", headers={"User-Agent": "RandoLauncher"})
+            with urllib.request.urlopen(req, timeout=1.2) as resp:
+                if resp.status < 500:
+                    return True
+        except Exception:
+            pass
+    return False
 
 
 def get_syncthing_status() -> dict:
@@ -756,22 +776,28 @@ def get_syncthing_status() -> dict:
         "gui_url": "http://127.0.0.1:8384",
         "peers": 0,
     }
-    if not st_bin:
-        return info
-    try:
-        out = subprocess.check_output([st_bin, "cli", "show", "system"], text=True, stderr=subprocess.DEVNULL, timeout=3)
-        data = json.loads(out)
+    if st_bin:
+        try:
+            out = subprocess.check_output([st_bin, "cli", "show", "system"], text=True, stderr=subprocess.DEVNULL, timeout=3)
+            data = json.loads(out)
+            info["running"] = True
+            info["device_id"] = str(data.get("myID", ""))
+        except Exception:
+            pass
+        if info["running"]:
+            try:
+                out_c = subprocess.check_output([st_bin, "cli", "show", "connections"], text=True, stderr=subprocess.DEVNULL, timeout=3)
+                cdata = json.loads(out_c)
+                conns = cdata.get("connections") or {}
+                info["peers"] = sum(1 for v in conns.values() if isinstance(v, dict) and v.get("connected"))
+            except Exception:
+                pass
+            return info
+
+    # Fallback: detect Flatpak / systemd / custom-path Syncthing listening on 127.0.0.1:8384
+    if _probe_syncthing_http(info["gui_url"]):
+        info["installed"] = True
         info["running"] = True
-        info["device_id"] = str(data.get("myID", ""))
-    except Exception:
-        return info
-    try:
-        out_c = subprocess.check_output([st_bin, "cli", "show", "connections"], text=True, stderr=subprocess.DEVNULL, timeout=3)
-        cdata = json.loads(out_c)
-        conns = cdata.get("connections") or {}
-        info["peers"] = sum(1 for v in conns.values() if isinstance(v, dict) and v.get("connected"))
-    except Exception:
-        pass
     return info
 
 
