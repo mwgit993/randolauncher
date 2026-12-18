@@ -64,7 +64,7 @@ from base_rom_vault import (
     pick_files_native,
     sync_vault_to_ap_host_yaml,
 )
-from game_catalog import SNES_CATALOG, load_favorite_ids
+from game_catalog import GameCatalogDialog, SNES_CATALOG, load_favorite_ids
 from kwin_snap import compute_geometries, detect_screen_size
 from seed_roller import (
     ROLLER_SPECS,
@@ -747,8 +747,9 @@ class ArchipelagoHubDialog(QDialog):
         self.yaml_player_edit.setPlaceholderText("Your Player / Slot Name (max 16 chars, e.g. Mike)")
         top_form.addRow("Player Name:", self.yaml_player_edit)
 
-        self.yaml_game_combo = QComboBox()
+        # Build AP-ready game list (favorites first) and use a Browse AP Games button instead of a tall dropdown
         self._ap_game_entries: list[tuple[str, str, str]] = []  # (catalog_id, display_title, ap_game_name)
+        self._ap_game_map: dict[str, tuple[str, str]] = {}  # catalog_id -> (display_title, ap_game_name)
         fav_ids = load_favorite_ids()
         fav_items: list[tuple[str, str, str]] = []
         other_items: list[tuple[str, str, str]] = []
@@ -758,20 +759,37 @@ class ArchipelagoHubDialog(QDialog):
             if not ap_name:
                 continue
             item = (entry.id, entry.title, ap_name)
+            self._ap_game_map[entry.id] = (entry.title, ap_name)
             if entry.id in fav_ids:
                 fav_items.append(item)
             else:
                 other_items.append(item)
-        for cid, title, ap_name in fav_items:
-            self._ap_game_entries.append((cid, title, ap_name))
-            self.yaml_game_combo.addItem(f"★ {title}", (cid, ap_name))
-        if fav_items and other_items:
-            self.yaml_game_combo.insertSeparator(self.yaml_game_combo.count())
-        for cid, title, ap_name in other_items:
-            self._ap_game_entries.append((cid, title, ap_name))
-            self.yaml_game_combo.addItem(title, (cid, ap_name))
-        self.yaml_game_combo.currentIndexChanged.connect(self._rebuild_yaml_options)
-        top_form.addRow("Game:", self.yaml_game_combo)
+        self._ap_game_entries = fav_items + other_items
+        self._selected_ap_game: tuple[str, str] | None = (
+            (self._ap_game_entries[0][0], self._ap_game_entries[0][2]) if self._ap_game_entries else None
+        )
+
+        # Pre-select the launcher's currently selected game if present
+        if self.selected_game:
+            sg = self.selected_game.lower()
+            for cid, title, ap_nm in self._ap_game_entries:
+                if title.lower() == sg or ap_nm.lower() == sg:
+                    self._selected_ap_game = (cid, ap_nm)
+                    break
+
+        game_row = QHBoxLayout()
+        game_row.setSpacing(8)
+        self.yaml_game_label = QLabel("")
+        self.yaml_game_label.setStyleSheet(
+            "background-color: #10141E; color: #F4F6FB; border: 1px solid #2B354B; "
+            "border-radius: 8px; padding: 6px 11px; font-weight: 600;"
+        )
+        self.btn_browse_ap_games = QPushButton("Browse AP Games...")
+        self.btn_browse_ap_games.clicked.connect(self._browse_ap_games)
+        game_row.addWidget(self.yaml_game_label, 1)
+        game_row.addWidget(self.btn_browse_ap_games)
+        top_form.addRow("Game:", game_row)
+        self._update_yaml_game_label()
 
         preset_row = QHBoxLayout()
         self.yaml_preset_combo = QComboBox()
@@ -853,21 +871,37 @@ class ArchipelagoHubDialog(QDialog):
         btns.addWidget(btn_save)
         lay.addLayout(btns)
 
-        # Pre-select the launcher's currently selected game if present
-        if self.selected_game:
-            sg = self.selected_game.lower()
-            for idx in range(self.yaml_game_combo.count()):
-                cdata = self.yaml_game_combo.itemData(idx)
-                if not cdata:
-                    continue
-                cid, ap_nm = cdata
-                title = next((t for c, t, _ in self._ap_game_entries if c == cid), "")
-                if title.lower() == sg or ap_nm.lower() == sg:
-                    self.yaml_game_combo.setCurrentIndex(idx)
-                    break
-
         self._rebuild_yaml_options()
         return w
+
+    def _update_yaml_game_label(self) -> None:
+        if not self._selected_ap_game:
+            self.yaml_game_label.setText("(Select an Archipelago game)")
+            return
+        cid, ap_nm = self._selected_ap_game
+        title = self._ap_game_map.get(cid, (ap_nm, ap_nm))[0]
+        entry = next((e for e in SNES_CATALOG if e.id == cid), None)
+        con_tag = f"  [{entry.console}]" if entry else ""
+        star = "★ " if cid in load_favorite_ids() else ""
+        self.yaml_game_label.setText(f"{star}{title}{con_tag}")
+
+    def _browse_ap_games(self) -> None:
+        ap_ids = set(self._ap_game_map.keys())
+        dlg = GameCatalogDialog(
+            installed_packs=self.packs,
+            parent=self,
+            allowed_game_ids=ap_ids,
+            pick_only=True,
+            title_override="Pick an Archipelago Game",
+            subtitle_override=f"Showing all {len(ap_ids)} Archipelago-ready games — star favorites to pin them to the top.",
+        )
+        if dlg.exec() == QDialog.DialogCode.Accepted and dlg.picked_game is not None:
+            cid = dlg.picked_game.id
+            if cid in self._ap_game_map:
+                _title, ap_nm = self._ap_game_map[cid]
+                self._selected_ap_game = (cid, ap_nm)
+                self._update_yaml_game_label()
+                self._rebuild_yaml_options()
 
     def _rebuild_yaml_options(self) -> None:
         while self.yaml_opts_form.rowCount() > 0:
@@ -876,7 +910,7 @@ class ArchipelagoHubDialog(QDialog):
         self.yaml_row_meta.clear()
         self.yaml_section_widgets.clear()
 
-        data = self.yaml_game_combo.currentData()
+        data = self._selected_ap_game
         if not data:
             return
         cat_id, ap_game = data
@@ -1022,7 +1056,7 @@ class ArchipelagoHubDialog(QDialog):
         self.saved_preset_combo.blockSignals(False)
 
     def _save_yaml_preset(self) -> None:
-        data = self.yaml_game_combo.currentData()
+        data = self._selected_ap_game
         if not data:
             return
         cat_id, ap_game = data
@@ -1051,7 +1085,7 @@ class ArchipelagoHubDialog(QDialog):
 
     def _load_saved_yaml_preset(self) -> None:
         pname = self.saved_preset_combo.currentData()
-        data = self.yaml_game_combo.currentData()
+        data = self._selected_ap_game
         if not pname or not data:
             return
         cat_id, _ = data
@@ -1076,7 +1110,7 @@ class ArchipelagoHubDialog(QDialog):
 
     def _delete_yaml_preset(self) -> None:
         pname = self.saved_preset_combo.currentData()
-        data = self.yaml_game_combo.currentData()
+        data = self._selected_ap_game
         if not pname or not data:
             return
         cat_id, _ = data
@@ -1098,7 +1132,7 @@ class ArchipelagoHubDialog(QDialog):
                 acc.setCurrentIndex(idx)
 
     def _open_web_options(self) -> None:
-        data = self.yaml_game_combo.currentData()
+        data = self._selected_ap_game
         if not data:
             return
         _cat_id, ap_game = data
@@ -1107,7 +1141,7 @@ class ArchipelagoHubDialog(QDialog):
 
     def _build_yaml_text(self) -> tuple[str, str, str]:
         player = self.yaml_player_edit.text().strip() or "Player1"
-        data = self.yaml_game_combo.currentData()
+        data = self._selected_ap_game
         ap_game = data[1] if data else "A Link to the Past"
 
         # Save player name preference (merge with latest disk prefs so favorites are preserved)

@@ -658,17 +658,36 @@ class GameCard(QFrame):
 class GameCatalogDialog(QDialog):
     """Visual boxart browser for popular SNES randomizer games."""
 
-    def __init__(self, installed_packs: list[dict], on_roll_alttp, on_select_category, on_packs_changed, parent=None) -> None:
+    def __init__(
+        self,
+        installed_packs: list[dict],
+        on_roll_alttp=None,
+        on_select_category=None,
+        on_packs_changed=None,
+        parent=None,
+        allowed_game_ids: set[str] | None = None,
+        pick_only: bool = False,
+        title_override: str = "",
+        subtitle_override: str = "",
+    ) -> None:
         super().__init__(parent)
         self.installed_packs = installed_packs
         self.on_roll_alttp = on_roll_alttp
         self.on_select_category = on_select_category
         self.on_packs_changed = on_packs_changed
+        self.allowed_game_ids = allowed_game_ids
+        self.pick_only = pick_only
+        self.picked_game: SnesRandoGame | None = None
         self.cards: dict[str, GameCard] = {}
         self.installer: PackInstallerWorker | None = None
         self._zip_group: QParallelAnimationGroup | None = None
 
-        self.setWindowTitle("Rando Launcher — Game Library")
+        catalog_games = [
+            g for g in SNES_CATALOG
+            if allowed_game_ids is None or g.id in allowed_game_ids
+        ]
+
+        self.setWindowTitle(title_override or "Rando Launcher — Game Library")
         self.setWindowFlags(
             self.windowFlags()
             | Qt.WindowType.WindowMinimizeButtonHint
@@ -683,20 +702,26 @@ class GameCatalogDialog(QDialog):
 
         hdr = QVBoxLayout()
         hdr.setSpacing(2)
-        t = QLabel("Pick a Randomizer")
+        t = QLabel(title_override or "Pick a Randomizer")
         t.setStyleSheet("color: #F4F6FB; font-size: 18px; font-weight: 800;")
-        s = QLabel("Star your favorites to pin them to the top — click any game to select it and install its tracker.")
+        s = QLabel(
+            subtitle_override
+            or "Star your favorites to pin them to the top — click any game to select it and install its tracker."
+        )
         s.setStyleSheet("color: #94A3B8; font-size: 12px;")
         hdr.addWidget(t)
         hdr.addWidget(s)
         root.addLayout(hdr)
 
-        # Console filter pills (All | SNES | N64 | GBA | NES | GB/GBC | Genesis | PS1)
+        # Console filter pills (only show consoles that have at least 1 game in catalog_games)
+        present_consoles = {g.console for g in catalog_games}
         self._active_console = "All"
         self._console_btns: dict[str, QPushButton] = {}
         pill_row = QHBoxLayout()
         pill_row.setSpacing(6)
         for con in CONSOLE_FILTERS:
+            if con != "All" and con not in present_consoles:
+                continue
             btn = QPushButton(con)
             btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
             btn.setCheckable(True)
@@ -773,7 +798,7 @@ class GameCatalogDialog(QDialog):
         self._ordered_cards: list[GameCard] = []
         self._current_cols = 0
         self._current_card_w = 0
-        for game in SNES_CATALOG:
+        for game in catalog_games:
             installed = has_pack_for_game(game, self.installed_packs)
             card = GameCard(game, installed, is_favorite=(game.id in self._favorites), parent=self.grid_host)
             cached = boxart_cache_path(game)
@@ -828,7 +853,7 @@ class GameCatalogDialog(QDialog):
         root.addLayout(bot)
 
         # Fetch any uncached boxart thumbnails in the background
-        missing = [g for g in SNES_CATALOG if not (boxart_cache_path(g).is_file() and boxart_cache_path(g).stat().st_size > 1000)]
+        missing = [g for g in catalog_games if not (boxart_cache_path(g).is_file() and boxart_cache_path(g).stat().st_size > 1000)]
         self.fetcher: BoxartFetcher | None = None
         if missing:
             self.fetcher = BoxartFetcher(missing)
@@ -982,6 +1007,12 @@ class GameCatalogDialog(QDialog):
             card.set_boxart(path)
 
     def _on_game_clicked(self, game: SnesRandoGame) -> None:
+        if self.pick_only:
+            self.picked_game = game
+            if self.on_select_category:
+                self.on_select_category(game.title)
+            self.accept()
+            return
         # 1. If a verified auto-installable PopTracker pack is available and not installed yet, offer to install it
         if not has_pack_for_game(game, self.installed_packs) and (game.poptracker_uid or game.github_pack_repo):
             ans = QMessageBox.question(
