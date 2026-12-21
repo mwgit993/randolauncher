@@ -118,7 +118,27 @@ def discover_poptracker_packs() -> list[dict]:
     found: list[dict] = []
     seen_keys: set[tuple[str, str]] = set()
 
-    def parse_manifest(raw_bytes: bytes, pack_path: Path) -> None:
+    def _detect_autotracking(all_files: list[str], variant_flags: list[str]) -> tuple[bool, list[str]]:
+        modes: list[str] = []
+        flags_low = {str(fl).lower() for fl in variant_flags}
+        lua_files = [f.lower() for f in all_files if f.lower().endswith(".lua")]
+        has_ap = ("ap" in flags_low) or any("archipelago" in f for f in lua_files)
+        has_snes = bool(flags_low & {"snes", "sni", "usb2snes"}) or any(
+            any(tok in f for tok in ("snes.lua", "sni.lua", "usb2snes", "u2s")) for f in lua_files
+        )
+        has_uat = ("uat" in flags_low) or any("uat" in f for f in lua_files)
+        has_generic = any("autotracking" in f or "autotracker" in f for f in lua_files)
+        if has_ap:
+            modes.append("Archipelago")
+        if has_snes:
+            modes.append("SNES / SNI")
+        if has_uat:
+            modes.append("UAT")
+        if has_generic and not modes:
+            modes.append("Lua Auto-Tracking")
+        return bool(modes), modes
+
+    def parse_manifest(raw_bytes: bytes, pack_path: Path, all_files: list[str]) -> None:
         try:
             text = strip_jsonc(raw_bytes.decode("utf-8-sig", errors="replace"))
             m = json.loads(text)
@@ -131,6 +151,8 @@ def discover_poptracker_packs() -> list[dict]:
         if isinstance(variants, dict) and variants:
             for vkey, vmeta in variants.items():
                 disp = vmeta.get("display_name", vkey) if isinstance(vmeta, dict) else str(vkey)
+                vflags = vmeta.get("flags", []) if isinstance(vmeta, dict) and isinstance(vmeta.get("flags"), list) else []
+                at_ok, at_modes = _detect_autotracking(all_files, vflags)
                 dedup = (str(pack_path.resolve()), vkey)
                 if dedup in seen_keys:
                     continue
@@ -143,8 +165,12 @@ def discover_poptracker_packs() -> list[dict]:
                     "uid": uid,
                     "variant": vkey,
                     "version": version,
+                    "tracking_verified": True,
+                    "autotracking_verified": at_ok,
+                    "autotracking_modes": at_modes,
                 })
         else:
+            at_ok, at_modes = _detect_autotracking(all_files, [])
             dedup = (str(pack_path.resolve()), "")
             if dedup not in seen_keys:
                 seen_keys.add(dedup)
@@ -155,6 +181,9 @@ def discover_poptracker_packs() -> list[dict]:
                     "uid": uid,
                     "variant": "",
                     "version": version,
+                    "tracking_verified": True,
+                    "autotracking_verified": at_ok,
+                    "autotracking_modes": at_modes,
                 })
 
     for d in search_dirs:
@@ -164,16 +193,18 @@ def discover_poptracker_packs() -> list[dict]:
             if entry.is_file() and entry.suffix.lower() == ".zip":
                 try:
                     with zipfile.ZipFile(entry, "r") as z:
-                        manifests = [n for n in z.namelist() if n.endswith("manifest.json")]
+                        znames = z.namelist()
+                        manifests = [n for n in znames if n.endswith("manifest.json")]
                         if manifests:
                             manifests.sort(key=len)
-                            parse_manifest(z.read(manifests[0]), entry)
+                            parse_manifest(z.read(manifests[0]), entry, znames)
                 except Exception:
                     continue
             elif entry.is_dir():
                 mf = entry / "manifest.json"
                 if mf.is_file():
-                    parse_manifest(mf.read_bytes(), entry)
+                    dnames = [str(f.relative_to(entry)) for f in entry.rglob("*") if f.is_file()]
+                    parse_manifest(mf.read_bytes(), entry, dnames)
 
     found.sort(key=lambda p: p["label"].lower())
     return found

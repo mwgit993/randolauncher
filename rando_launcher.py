@@ -287,10 +287,21 @@ class SNESRandomizerLauncher(QWidget):
         rom_row.addWidget(btn_browse)
         form.addRow(self._lbl("ROM File:"), rom_row)
 
-        # PopTracker Pack (filtered strictly to selected game!)
+        # PopTracker Pack (filtered strictly to selected game + Verified Tracking & Auto-Tracking badges!)
+        pack_row = QHBoxLayout()
+        pack_row.setSpacing(6)
         self.pack_combo = QComboBox()
         self.pack_combo.currentIndexChanged.connect(self._on_pack_changed)
-        form.addRow(self._lbl("PopTracker Pack:"), self.pack_combo)
+        self.trk_badge = QLabel("✓")
+        self.trk_badge.setFixedSize(28, 28)
+        self.trk_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.autotracking_badge = QLabel("⚡")
+        self.autotracking_badge.setFixedSize(28, 28)
+        self.autotracking_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        pack_row.addWidget(self.pack_combo, 1)
+        pack_row.addWidget(self.trk_badge)
+        pack_row.addWidget(self.autotracking_badge)
+        form.addRow(self._lbl("PopTracker Pack:"), pack_row)
 
         # MSU-1 Soundtrack + clickable Google Sheet link
         msu_col = QVBoxLayout()
@@ -429,6 +440,41 @@ class SNESRandomizerLauncher(QWidget):
         else:
             self.pack_combo.addItem(f"(No PopTracker pack installed for {self.selected_game} — click Change Game)")
         self.pack_combo.blockSignals(False)
+        self._update_tracker_badges()
+
+    def _update_tracker_badges(self) -> None:
+        idx = self.pack_combo.currentIndex()
+        pack = self.filtered_packs[idx] if (0 <= idx < len(self.filtered_packs)) else None
+        if pack and pack.get("tracking_verified", True):
+            self.trk_badge.setText("✓")
+            self.trk_badge.setStyleSheet(
+                "background-color: #132A1E; color: #4ADE80; border: 1px solid #22C55E; "
+                "border-radius: 7px; font-size: 13px; font-weight: 800;"
+            )
+            self.trk_badge.setToolTip(f"Tracking: Verified ({pack.get('label', 'PopTracker Pack')})")
+        else:
+            self.trk_badge.setText("✗")
+            self.trk_badge.setStyleSheet(
+                "background-color: #24191B; color: #F87171; border: 1px solid #7F1D1D; "
+                "border-radius: 7px; font-size: 12px; font-weight: 800;"
+            )
+            self.trk_badge.setToolTip("Tracking: Not verified (No PopTracker pack installed for this game)")
+
+        if pack and pack.get("autotracking_verified"):
+            modes = ", ".join(pack.get("autotracking_modes") or ["Supported"])
+            self.autotracking_badge.setText("⚡")
+            self.autotracking_badge.setStyleSheet(
+                "background-color: #1C1838; color: #C4BBFF; border: 1px solid #8B7CF6; "
+                "border-radius: 7px; font-size: 13px; font-weight: 800;"
+            )
+            self.autotracking_badge.setToolTip(f"Auto Tracking: Verified ({modes})")
+        else:
+            self.autotracking_badge.setText("⚡")
+            self.autotracking_badge.setStyleSheet(
+                "background-color: #141824; color: #556078; border: 1px solid #263044; "
+                "border-radius: 7px; font-size: 13px; font-weight: 700;"
+            )
+            self.autotracking_badge.setToolTip("Auto Tracking: Not verified")
 
     def _restore_prefs(self) -> None:
         msu = self.prefs.get("msu", "None")
@@ -474,8 +520,10 @@ class SNESRandomizerLauncher(QWidget):
             self.pack_combo.blockSignals(True)
             self.pack_combo.setCurrentIndex(pi)
             self.pack_combo.blockSignals(False)
+        self._update_tracker_badges()
 
     def _on_pack_changed(self) -> None:
+        self._update_tracker_badges()
         idx = self.pack_combo.currentIndex()
         if not (0 <= idx < len(self.filtered_packs)):
             return
