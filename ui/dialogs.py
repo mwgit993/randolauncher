@@ -128,7 +128,7 @@ class RollSeedDialog(QDialog):
         self.roller_prefs = load_roller_prefs()
         self.alttp_cfg = ensure_deck_presets() if game_id == "alttp" else {}
 
-        self.setWindowTitle(f"Roll {self.spec.title} Seed")
+        self.setWindowTitle(f"New Seed — {self.spec.title}")
         self.setMinimumSize(600, 520)
         self.resize(640, 620)
 

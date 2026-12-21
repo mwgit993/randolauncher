@@ -167,7 +167,7 @@ class SNESRandomizerLauncher(QWidget):
         root.setContentsMargins(16, 14, 16, 14)
         root.setSpacing(12)
 
-        # Header (only Roll Seed, Archipelago, History — plenty of room so title never clips!)
+        # Header (Archipelago, History — New Seed sits right next to the selected game!)
         hdr = QHBoxLayout()
         hdr.setSpacing(8)
         if ICON_PATH.is_file():
@@ -182,16 +182,12 @@ class SNESRandomizerLauncher(QWidget):
         t_lbl.setMinimumWidth(260)
         hdr.addWidget(t_lbl, 1)
 
-        self.btn_roll = QPushButton("Roll Seed")
-        self.btn_roll.setObjectName("HeaderBtn")
-        self.btn_roll.clicked.connect(self._open_roll_seed)
         btn_ap = QPushButton("Archipelago")
         btn_ap.setObjectName("HeaderBtn")
         btn_ap.clicked.connect(self._open_archipelago)
         btn_hist = QPushButton("History")
         btn_hist.setObjectName("HeaderBtn")
         btn_hist.clicked.connect(self._open_history)
-        hdr.addWidget(self.btn_roll)
         hdr.addWidget(btn_ap)
         hdr.addWidget(btn_hist)
         root.addLayout(hdr)
@@ -264,11 +260,15 @@ class SNESRandomizerLauncher(QWidget):
         g_text.addWidget(self.game_meta_lbl)
         gb_lay.addLayout(g_text, 1)
 
+        self.btn_roll = QPushButton("New Seed")
+        self.btn_roll.setObjectName("HeaderBtn")
+        self.btn_roll.clicked.connect(self._open_roll_seed)
         btn_change_game = QPushButton("Change Game...")
         btn_change_game.setObjectName("HeaderBtn")
         btn_change_game.clicked.connect(self._open_game_catalog)
         btn_folder = QPushButton("ROM Folder")
         btn_folder.clicked.connect(self._open_rom_folder)
+        gb_lay.addWidget(self.btn_roll)
         gb_lay.addWidget(btn_change_game)
         gb_lay.addWidget(btn_folder)
         c_lay.addWidget(game_bar)
@@ -455,7 +455,7 @@ class SNESRandomizerLauncher(QWidget):
                         self.rom_combo.setCurrentIndex(i)
                         break
         else:
-            self.rom_combo.addItem("(No .sfc/.smc ROMs found — click Browse... or Roll Seed)", "")
+            self.rom_combo.addItem("(No ROMs found — click New Seed or Browse...)", "")
         self.rom_combo.blockSignals(False)
         self._update_game_meta()
         self._on_rom_changed()
@@ -724,7 +724,7 @@ class SNESRandomizerLauncher(QWidget):
     def _on_launch(self) -> None:
         rom_str = self.rom_combo.currentData()
         if not rom_str or not os.path.isfile(rom_str):
-            QMessageBox.warning(self, "No ROM Selected", "Please select a SNES ROM (or click Roll Seed / Browse...).")
+            QMessageBox.warning(self, "No ROM Selected", "Please select a ROM (or click New Seed / Browse...).")
             return
         pack = (
             self.filtered_packs[self.pack_combo.currentIndex()]
