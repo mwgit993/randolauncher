@@ -340,9 +340,6 @@ class ArchipelagoListener(QObject):
             recv_name = self._player_name(recv_slot)
 
             if is_for_me and is_from_me:
-                # Skip noisy self-finds for filler unless progression or filter=all
-                if not is_prog and self.filter_mode != "all":
-                    return
                 kind = "progression" if is_prog else ("trap" if is_trap else ("useful" if is_useful else "normal"))
                 self.toast_ready.emit(f"Found {item_name}", loc_name, kind)
             elif is_for_me:
