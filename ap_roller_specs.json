@@ -41933,5 +41933,2116 @@
         "tier": "all"
       }
     ]
+  },
+  {
+    "game_id": "alttp",
+    "title": "A Link to the Past",
+    "backend": "archipelago",
+    "ap_game_name": "A Link to the Past",
+    "ap_requires_world": "",
+    "apworld_url": "",
+    "ap_client": "sni",
+    "console": "SNES",
+    "ap_only": true,
+    "subtitle": "Archipelago options for A Link to the Past.",
+    "rom_requirements": [
+      {
+        "key": "alttp_jp",
+        "label": "Base JP v1.0 ROM:",
+        "placeholder": "Zelda no Densetsu - Kamigami no Triforce (Japan).sfc",
+        "host_yaml_section": "lttp_options",
+        "default_filename": "Zelda no Densetsu - Kamigami no Triforce (Japan).sfc"
+      }
+    ],
+    "fields": [
+      {
+        "key": "goal",
+        "label": "Goal:",
+        "kind": "choice",
+        "default": "ganon",
+        "choices": [
+          [
+            "ganon",
+            "Ganon"
+          ],
+          [
+            "crystals",
+            "Crystals"
+          ],
+          [
+            "bosses",
+            "Bosses"
+          ],
+          [
+            "pedestal",
+            "Pedestal"
+          ],
+          [
+            "ganon_pedestal",
+            "Ganon Pedestal"
+          ],
+          [
+            "triforce_hunt",
+            "Triforce Hunt"
+          ],
+          [
+            "local_triforce_hunt",
+            "Local Triforce Hunt"
+          ],
+          [
+            "ganon_triforce_hunt",
+            "Ganon Triforce Hunt"
+          ],
+          [
+            "local_ganon_triforce_hunt",
+            "Local Ganon Triforce Hunt"
+          ]
+        ],
+        "tooltip": "",
+        "section": "Core",
+        "tier": "basic"
+      },
+      {
+        "key": "mode",
+        "label": "Mode:",
+        "kind": "choice",
+        "default": "open",
+        "choices": [
+          [
+            "standard",
+            "Standard"
+          ],
+          [
+            "open",
+            "Open"
+          ],
+          [
+            "inverted",
+            "Inverted"
+          ]
+        ],
+        "tooltip": "",
+        "section": "Core",
+        "tier": "basic"
+      },
+      {
+        "key": "glitches_required",
+        "label": "Glitches Required:",
+        "kind": "choice",
+        "default": "no_glitches",
+        "choices": [
+          [
+            "no_glitches",
+            "No Glitches"
+          ],
+          [
+            "minor_glitches",
+            "Minor Glitches"
+          ],
+          [
+            "overworld_glitches",
+            "Overworld Glitches"
+          ],
+          [
+            "hybrid_major_glitches",
+            "Hybrid Major Glitches"
+          ],
+          [
+            "no_logic",
+            "No Logic"
+          ]
+        ],
+        "tooltip": "",
+        "section": "Core",
+        "tier": "basic"
+      },
+      {
+        "key": "dark_room_logic",
+        "label": "Dark Room Logic:",
+        "kind": "choice",
+        "default": "lamp",
+        "choices": [
+          [
+            "lamp",
+            "Lamp"
+          ],
+          [
+            "torches",
+            "Torches"
+          ],
+          [
+            "none",
+            "None"
+          ]
+        ],
+        "tooltip": "",
+        "section": "Core",
+        "tier": "standard"
+      },
+      {
+        "key": "open_pyramid",
+        "label": "Open Pyramid:",
+        "kind": "choice",
+        "default": "goal",
+        "choices": [
+          [
+            "closed",
+            "Closed"
+          ],
+          [
+            "open",
+            "Open"
+          ],
+          [
+            "goal",
+            "Goal"
+          ],
+          [
+            "auto",
+            "Auto"
+          ]
+        ],
+        "tooltip": "",
+        "section": "World & Entrances",
+        "tier": "standard"
+      },
+      {
+        "key": "crystals_needed_for_gt",
+        "label": "Crystals Needed For GT:",
+        "kind": "int",
+        "default": 7,
+        "min_val": 0,
+        "max_val": 7,
+        "tooltip": "",
+        "section": "Core",
+        "tier": "basic"
+      },
+      {
+        "key": "crystals_needed_for_ganon",
+        "label": "Crystals Needed For Ganon:",
+        "kind": "int",
+        "default": 7,
+        "min_val": 0,
+        "max_val": 7,
+        "tooltip": "",
+        "section": "Core",
+        "tier": "basic"
+      },
+      {
+        "key": "triforce_pieces_mode",
+        "label": "Triforce Pieces Mode:",
+        "kind": "choice",
+        "default": "available",
+        "choices": [
+          [
+            "extra",
+            "Extra"
+          ],
+          [
+            "percentage",
+            "Percentage"
+          ],
+          [
+            "available",
+            "Available"
+          ]
+        ],
+        "tooltip": "",
+        "section": "Core",
+        "tier": "basic"
+      },
+      {
+        "key": "triforce_pieces_percentage",
+        "label": "Triforce Pieces Percentage:",
+        "kind": "int",
+        "default": 150,
+        "min_val": 100,
+        "max_val": 1000,
+        "tooltip": "",
+        "section": "Options",
+        "tier": "all"
+      },
+      {
+        "key": "triforce_pieces_required",
+        "label": "Triforce Pieces Required:",
+        "kind": "int",
+        "default": 20,
+        "min_val": 1,
+        "max_val": 90,
+        "tooltip": "",
+        "section": "Options",
+        "tier": "all"
+      },
+      {
+        "key": "triforce_pieces_available",
+        "label": "Triforce Pieces Available:",
+        "kind": "int",
+        "default": 30,
+        "min_val": 1,
+        "max_val": 90,
+        "tooltip": "",
+        "section": "Options",
+        "tier": "all"
+      },
+      {
+        "key": "triforce_pieces_extra",
+        "label": "Triforce Pieces Extra:",
+        "kind": "int",
+        "default": 10,
+        "min_val": 0,
+        "max_val": 89,
+        "tooltip": "",
+        "section": "Options",
+        "tier": "all"
+      },
+      {
+        "key": "entrance_shuffle",
+        "label": "Entrance Shuffle:",
+        "kind": "choice",
+        "default": "vanilla",
+        "choices": [
+          [
+            "vanilla",
+            "Vanilla"
+          ],
+          [
+            "dungeons_simple",
+            "Dungeons Simple"
+          ],
+          [
+            "dungeons_full",
+            "Dungeons Full"
+          ],
+          [
+            "dungeons_crossed",
+            "Dungeons Crossed"
+          ],
+          [
+            "simple",
+            "Simple"
+          ],
+          [
+            "restricted",
+            "Restricted"
+          ],
+          [
+            "full",
+            "Full"
+          ],
+          [
+            "crossed",
+            "Crossed"
+          ],
+          [
+            "insanity",
+            "Insanity"
+          ]
+        ],
+        "tooltip": "",
+        "section": "World & Entrances",
+        "tier": "standard"
+      },
+      {
+        "key": "big_key_shuffle",
+        "label": "Big Key Shuffle:",
+        "kind": "choice",
+        "default": "original_dungeon",
+        "choices": [
+          [
+            "original_dungeon",
+            "Original Dungeon"
+          ],
+          [
+            "own_dungeons",
+            "Own Dungeons"
+          ],
+          [
+            "own_world",
+            "Own World"
+          ],
+          [
+            "any_world",
+            "Any World"
+          ],
+          [
+            "different_world",
+            "Different World"
+          ],
+          [
+            "start_with",
+            "Start With"
+          ]
+        ],
+        "tooltip": "",
+        "section": "Items & Shuffles",
+        "tier": "standard"
+      },
+      {
+        "key": "small_key_shuffle",
+        "label": "Small Key Shuffle:",
+        "kind": "choice",
+        "default": "original_dungeon",
+        "choices": [
+          [
+            "original_dungeon",
+            "Original Dungeon"
+          ],
+          [
+            "own_dungeons",
+            "Own Dungeons"
+          ],
+          [
+            "own_world",
+            "Own World"
+          ],
+          [
+            "any_world",
+            "Any World"
+          ],
+          [
+            "different_world",
+            "Different World"
+          ],
+          [
+            "start_with",
+            "Start With"
+          ],
+          [
+            "universal",
+            "Universal"
+          ]
+        ],
+        "tooltip": "",
+        "section": "Items & Shuffles",
+        "tier": "standard"
+      },
+      {
+        "key": "key_drop_shuffle",
+        "label": "Key Drop Shuffle",
+        "kind": "bool",
+        "default": true,
+        "tooltip": "",
+        "section": "Items & Shuffles",
+        "tier": "standard"
+      },
+      {
+        "key": "compass_shuffle",
+        "label": "Compass Shuffle:",
+        "kind": "choice",
+        "default": "original_dungeon",
+        "choices": [
+          [
+            "original_dungeon",
+            "Original Dungeon"
+          ],
+          [
+            "own_dungeons",
+            "Own Dungeons"
+          ],
+          [
+            "own_world",
+            "Own World"
+          ],
+          [
+            "any_world",
+            "Any World"
+          ],
+          [
+            "different_world",
+            "Different World"
+          ],
+          [
+            "start_with",
+            "Start With"
+          ]
+        ],
+        "tooltip": "",
+        "section": "Items & Shuffles",
+        "tier": "standard"
+      },
+      {
+        "key": "map_shuffle",
+        "label": "Map Shuffle:",
+        "kind": "choice",
+        "default": "original_dungeon",
+        "choices": [
+          [
+            "original_dungeon",
+            "Original Dungeon"
+          ],
+          [
+            "own_dungeons",
+            "Own Dungeons"
+          ],
+          [
+            "own_world",
+            "Own World"
+          ],
+          [
+            "any_world",
+            "Any World"
+          ],
+          [
+            "different_world",
+            "Different World"
+          ],
+          [
+            "start_with",
+            "Start With"
+          ]
+        ],
+        "tooltip": "",
+        "section": "Items & Shuffles",
+        "tier": "standard"
+      },
+      {
+        "key": "restrict_dungeon_item_on_boss",
+        "label": "Restrict Dungeon Item On Boss",
+        "kind": "bool",
+        "default": false,
+        "tooltip": "",
+        "section": "Combat & Enemies",
+        "tier": "all"
+      },
+      {
+        "key": "item_pool",
+        "label": "Item Pool:",
+        "kind": "choice",
+        "default": "normal",
+        "choices": [
+          [
+            "easy",
+            "Easy"
+          ],
+          [
+            "normal",
+            "Normal"
+          ],
+          [
+            "hard",
+            "Hard"
+          ],
+          [
+            "expert",
+            "Expert"
+          ]
+        ],
+        "tooltip": "",
+        "section": "Items & Shuffles",
+        "tier": "standard"
+      },
+      {
+        "key": "item_functionality",
+        "label": "Item Functionality:",
+        "kind": "choice",
+        "default": "normal",
+        "choices": [
+          [
+            "easy",
+            "Easy"
+          ],
+          [
+            "normal",
+            "Normal"
+          ],
+          [
+            "hard",
+            "Hard"
+          ],
+          [
+            "expert",
+            "Expert"
+          ]
+        ],
+        "tooltip": "",
+        "section": "Items & Shuffles",
+        "tier": "standard"
+      },
+      {
+        "key": "enemy_health",
+        "label": "Enemy Health:",
+        "kind": "choice",
+        "default": "default",
+        "choices": [
+          [
+            "easy",
+            "Easy"
+          ],
+          [
+            "default",
+            "Default"
+          ],
+          [
+            "hard",
+            "Hard"
+          ],
+          [
+            "expert",
+            "Expert"
+          ]
+        ],
+        "tooltip": "",
+        "section": "Combat & Enemies",
+        "tier": "all"
+      },
+      {
+        "key": "enemy_damage",
+        "label": "Enemy Damage:",
+        "kind": "choice",
+        "default": "default",
+        "choices": [
+          [
+            "default",
+            "Default"
+          ],
+          [
+            "shuffled",
+            "Shuffled"
+          ],
+          [
+            "chaos",
+            "Chaos"
+          ]
+        ],
+        "tooltip": "",
+        "section": "Combat & Enemies",
+        "tier": "all"
+      },
+      {
+        "key": "progressive",
+        "label": "Progressive:",
+        "kind": "choice",
+        "default": "on",
+        "choices": [
+          [
+            "off",
+            "Off"
+          ],
+          [
+            "grouped_random",
+            "Grouped Random"
+          ],
+          [
+            "on",
+            "On"
+          ]
+        ],
+        "tooltip": "",
+        "section": "Items & Shuffles",
+        "tier": "standard"
+      },
+      {
+        "key": "swordless",
+        "label": "Swordless",
+        "kind": "bool",
+        "default": false,
+        "tooltip": "",
+        "section": "Items & Shuffles",
+        "tier": "basic"
+      },
+      {
+        "key": "dungeon_counters",
+        "label": "Dungeon Counters:",
+        "kind": "choice",
+        "default": "pickup",
+        "choices": [
+          [
+            "on",
+            "On"
+          ],
+          [
+            "pickup",
+            "Pickup"
+          ],
+          [
+            "default",
+            "Default"
+          ],
+          [
+            "off",
+            "Off"
+          ]
+        ],
+        "tooltip": "",
+        "section": "Options",
+        "tier": "all"
+      },
+      {
+        "key": "retro_bow",
+        "label": "Retro Bow",
+        "kind": "bool",
+        "default": false,
+        "tooltip": "",
+        "section": "Items & Shuffles",
+        "tier": "standard"
+      },
+      {
+        "key": "retro_caves",
+        "label": "Retro Caves",
+        "kind": "bool",
+        "default": false,
+        "tooltip": "",
+        "section": "Items & Shuffles",
+        "tier": "standard"
+      },
+      {
+        "key": "hints",
+        "label": "Hints:",
+        "kind": "choice",
+        "default": "on",
+        "choices": [
+          [
+            "off",
+            "Off"
+          ],
+          [
+            "on",
+            "On"
+          ],
+          [
+            "full",
+            "Full"
+          ]
+        ],
+        "tooltip": "",
+        "section": "Cosmetics & QoL",
+        "tier": "all"
+      },
+      {
+        "key": "scams",
+        "label": "Scams:",
+        "kind": "choice",
+        "default": "off",
+        "choices": [
+          [
+            "off",
+            "Off"
+          ],
+          [
+            "king_zora",
+            "King Zora"
+          ],
+          [
+            "bottle_merchant",
+            "Bottle Merchant"
+          ],
+          [
+            "all",
+            "All"
+          ]
+        ],
+        "tooltip": "",
+        "section": "Options",
+        "tier": "all"
+      },
+      {
+        "key": "boss_shuffle",
+        "label": "Boss Shuffle:",
+        "kind": "choice",
+        "default": "none",
+        "choices": [
+          [
+            "none",
+            "None"
+          ],
+          [
+            "basic",
+            "Basic"
+          ],
+          [
+            "full",
+            "Full"
+          ],
+          [
+            "chaos",
+            "Chaos"
+          ],
+          [
+            "singularity",
+            "Singularity"
+          ]
+        ],
+        "tooltip": "",
+        "section": "Combat & Enemies",
+        "tier": "all"
+      },
+      {
+        "key": "pot_shuffle",
+        "label": "Pot Shuffle",
+        "kind": "bool",
+        "default": false,
+        "tooltip": "",
+        "section": "Combat & Enemies",
+        "tier": "all"
+      },
+      {
+        "key": "enemy_shuffle",
+        "label": "Enemy Shuffle",
+        "kind": "bool",
+        "default": false,
+        "tooltip": "",
+        "section": "Combat & Enemies",
+        "tier": "all"
+      },
+      {
+        "key": "killable_thieves",
+        "label": "Killable Thieves",
+        "kind": "bool",
+        "default": false,
+        "tooltip": "",
+        "section": "Options",
+        "tier": "all"
+      },
+      {
+        "key": "bush_shuffle",
+        "label": "Bush Shuffle",
+        "kind": "bool",
+        "default": false,
+        "tooltip": "",
+        "section": "Items & Shuffles",
+        "tier": "all"
+      },
+      {
+        "key": "shop_item_slots",
+        "label": "Shop Item Slots:",
+        "kind": "int",
+        "default": 0,
+        "min_val": 0,
+        "max_val": 30,
+        "tooltip": "",
+        "section": "Items & Shuffles",
+        "tier": "all"
+      },
+      {
+        "key": "randomize_shop_inventories",
+        "label": "Randomize Shop Inventories:",
+        "kind": "choice",
+        "default": "default",
+        "choices": [
+          [
+            "default",
+            "Default"
+          ],
+          [
+            "randomize_by_shop_type",
+            "Randomize By Shop Type"
+          ],
+          [
+            "randomize_each",
+            "Randomize Each"
+          ]
+        ],
+        "tooltip": "",
+        "section": "Items & Shuffles",
+        "tier": "all"
+      },
+      {
+        "key": "shuffle_shop_inventories",
+        "label": "Shuffle Shop Inventories",
+        "kind": "bool",
+        "default": false,
+        "tooltip": "",
+        "section": "Items & Shuffles",
+        "tier": "all"
+      },
+      {
+        "key": "include_witch_hut",
+        "label": "Include Witch Hut",
+        "kind": "bool",
+        "default": false,
+        "tooltip": "",
+        "section": "Options",
+        "tier": "all"
+      },
+      {
+        "key": "randomize_shop_prices",
+        "label": "Randomize Shop Prices",
+        "kind": "bool",
+        "default": false,
+        "tooltip": "",
+        "section": "Items & Shuffles",
+        "tier": "all"
+      },
+      {
+        "key": "randomize_cost_types",
+        "label": "Randomize Cost Types",
+        "kind": "bool",
+        "default": false,
+        "tooltip": "",
+        "section": "Options",
+        "tier": "all"
+      },
+      {
+        "key": "shop_price_modifier",
+        "label": "Shop Price Modifier:",
+        "kind": "int",
+        "default": 100,
+        "min_val": 0,
+        "max_val": 400,
+        "tooltip": "",
+        "section": "Items & Shuffles",
+        "tier": "all"
+      },
+      {
+        "key": "shuffle_capacity_upgrades",
+        "label": "Shuffle Capacity Upgrades:",
+        "kind": "choice",
+        "default": "off",
+        "choices": [
+          [
+            "off",
+            "Off"
+          ],
+          [
+            "on",
+            "On"
+          ],
+          [
+            "on_combined",
+            "On Combined"
+          ]
+        ],
+        "tooltip": "",
+        "section": "Items & Shuffles",
+        "tier": "all"
+      },
+      {
+        "key": "bombless_start",
+        "label": "Bombless Start",
+        "kind": "bool",
+        "default": false,
+        "tooltip": "",
+        "section": "Options",
+        "tier": "all"
+      },
+      {
+        "key": "shuffle_prizes",
+        "label": "Shuffle Prizes:",
+        "kind": "choice",
+        "default": "general",
+        "choices": [
+          [
+            "off",
+            "Off"
+          ],
+          [
+            "general",
+            "General"
+          ],
+          [
+            "bonk",
+            "Bonk"
+          ],
+          [
+            "both",
+            "Both"
+          ]
+        ],
+        "tooltip": "",
+        "section": "Items & Shuffles",
+        "tier": "all"
+      },
+      {
+        "key": "tile_shuffle",
+        "label": "Tile Shuffle",
+        "kind": "bool",
+        "default": false,
+        "tooltip": "",
+        "section": "Items & Shuffles",
+        "tier": "all"
+      },
+      {
+        "key": "misery_mire_medallion",
+        "label": "Misery Mire Medallion:",
+        "kind": "choice",
+        "default": "random",
+        "choices": [
+          [
+            "ether",
+            "Ether"
+          ],
+          [
+            "bombos",
+            "Bombos"
+          ],
+          [
+            "quake",
+            "Quake"
+          ],
+          [
+            "random",
+            "Random"
+          ]
+        ],
+        "tooltip": "",
+        "section": "Options",
+        "tier": "all"
+      },
+      {
+        "key": "turtle_rock_medallion",
+        "label": "Turtle Rock Medallion:",
+        "kind": "choice",
+        "default": "random",
+        "choices": [
+          [
+            "ether",
+            "Ether"
+          ],
+          [
+            "bombos",
+            "Bombos"
+          ],
+          [
+            "quake",
+            "Quake"
+          ],
+          [
+            "random",
+            "Random"
+          ]
+        ],
+        "tooltip": "",
+        "section": "Options",
+        "tier": "all"
+      },
+      {
+        "key": "glitch_boots",
+        "label": "Glitch Boots",
+        "kind": "bool",
+        "default": true,
+        "tooltip": "",
+        "section": "Options",
+        "tier": "all"
+      },
+      {
+        "key": "beemizer_total_chance",
+        "label": "Beemizer Total Chance:",
+        "kind": "int",
+        "default": 0,
+        "min_val": 0,
+        "max_val": 100,
+        "tooltip": "",
+        "section": "Options",
+        "tier": "all"
+      },
+      {
+        "key": "beemizer_trap_chance",
+        "label": "Beemizer Trap Chance:",
+        "kind": "int",
+        "default": 60,
+        "min_val": 0,
+        "max_val": 100,
+        "tooltip": "",
+        "section": "Traps & Multiplayer",
+        "tier": "all"
+      },
+      {
+        "key": "timer",
+        "label": "Timer:",
+        "kind": "choice",
+        "default": "none",
+        "choices": [
+          [
+            "none",
+            "None"
+          ],
+          [
+            "timed",
+            "Timed"
+          ],
+          [
+            "timed_ohko",
+            "Timed Ohko"
+          ],
+          [
+            "ohko",
+            "Ohko"
+          ],
+          [
+            "timed_countdown",
+            "Timed Countdown"
+          ],
+          [
+            "display",
+            "Display"
+          ]
+        ],
+        "tooltip": "",
+        "section": "Options",
+        "tier": "all"
+      },
+      {
+        "key": "countdown_start_time",
+        "label": "Countdown Start Time:",
+        "kind": "int",
+        "default": 10,
+        "min_val": 0,
+        "max_val": 480,
+        "tooltip": "",
+        "section": "Options",
+        "tier": "all"
+      },
+      {
+        "key": "red_clock_time",
+        "label": "Red Clock Time:",
+        "kind": "int",
+        "default": -2,
+        "min_val": -60,
+        "max_val": 60,
+        "tooltip": "",
+        "section": "Options",
+        "tier": "all"
+      },
+      {
+        "key": "blue_clock_time",
+        "label": "Blue Clock Time:",
+        "kind": "int",
+        "default": 2,
+        "min_val": -60,
+        "max_val": 60,
+        "tooltip": "",
+        "section": "Options",
+        "tier": "all"
+      },
+      {
+        "key": "green_clock_time",
+        "label": "Green Clock Time:",
+        "kind": "int",
+        "default": 4,
+        "min_val": -60,
+        "max_val": 60,
+        "tooltip": "",
+        "section": "Options",
+        "tier": "all"
+      },
+      {
+        "key": "death_link",
+        "label": "Death Link",
+        "kind": "bool",
+        "default": false,
+        "tooltip": "",
+        "section": "Traps & Multiplayer",
+        "tier": "all"
+      },
+      {
+        "key": "allow_collect",
+        "label": "Allow Collect",
+        "kind": "bool",
+        "default": true,
+        "tooltip": "",
+        "section": "Options",
+        "tier": "all"
+      },
+      {
+        "key": "ow_palettes",
+        "label": "Ow Palettes:",
+        "kind": "choice",
+        "default": "default",
+        "choices": [
+          [
+            "default",
+            "Default"
+          ],
+          [
+            "good",
+            "Good"
+          ],
+          [
+            "blackout",
+            "Blackout"
+          ],
+          [
+            "puke",
+            "Puke"
+          ],
+          [
+            "classic",
+            "Classic"
+          ],
+          [
+            "grayscale",
+            "Grayscale"
+          ],
+          [
+            "negative",
+            "Negative"
+          ],
+          [
+            "dizzy",
+            "Dizzy"
+          ],
+          [
+            "sick",
+            "Sick"
+          ]
+        ],
+        "tooltip": "",
+        "section": "Cosmetics & QoL",
+        "tier": "all"
+      },
+      {
+        "key": "uw_palettes",
+        "label": "Uw Palettes:",
+        "kind": "choice",
+        "default": "default",
+        "choices": [
+          [
+            "default",
+            "Default"
+          ],
+          [
+            "good",
+            "Good"
+          ],
+          [
+            "blackout",
+            "Blackout"
+          ],
+          [
+            "puke",
+            "Puke"
+          ],
+          [
+            "classic",
+            "Classic"
+          ],
+          [
+            "grayscale",
+            "Grayscale"
+          ],
+          [
+            "negative",
+            "Negative"
+          ],
+          [
+            "dizzy",
+            "Dizzy"
+          ],
+          [
+            "sick",
+            "Sick"
+          ]
+        ],
+        "tooltip": "",
+        "section": "Cosmetics & QoL",
+        "tier": "all"
+      },
+      {
+        "key": "hud_palettes",
+        "label": "HUD Palettes:",
+        "kind": "choice",
+        "default": "default",
+        "choices": [
+          [
+            "default",
+            "Default"
+          ],
+          [
+            "good",
+            "Good"
+          ],
+          [
+            "blackout",
+            "Blackout"
+          ],
+          [
+            "puke",
+            "Puke"
+          ],
+          [
+            "classic",
+            "Classic"
+          ],
+          [
+            "grayscale",
+            "Grayscale"
+          ],
+          [
+            "negative",
+            "Negative"
+          ],
+          [
+            "dizzy",
+            "Dizzy"
+          ],
+          [
+            "sick",
+            "Sick"
+          ]
+        ],
+        "tooltip": "",
+        "section": "Cosmetics & QoL",
+        "tier": "all"
+      },
+      {
+        "key": "sword_palettes",
+        "label": "Sword Palettes:",
+        "kind": "choice",
+        "default": "default",
+        "choices": [
+          [
+            "default",
+            "Default"
+          ],
+          [
+            "good",
+            "Good"
+          ],
+          [
+            "blackout",
+            "Blackout"
+          ],
+          [
+            "puke",
+            "Puke"
+          ],
+          [
+            "classic",
+            "Classic"
+          ],
+          [
+            "grayscale",
+            "Grayscale"
+          ],
+          [
+            "negative",
+            "Negative"
+          ],
+          [
+            "dizzy",
+            "Dizzy"
+          ],
+          [
+            "sick",
+            "Sick"
+          ]
+        ],
+        "tooltip": "",
+        "section": "Cosmetics & QoL",
+        "tier": "all"
+      },
+      {
+        "key": "shield_palettes",
+        "label": "Shield Palettes:",
+        "kind": "choice",
+        "default": "default",
+        "choices": [
+          [
+            "default",
+            "Default"
+          ],
+          [
+            "good",
+            "Good"
+          ],
+          [
+            "blackout",
+            "Blackout"
+          ],
+          [
+            "puke",
+            "Puke"
+          ],
+          [
+            "classic",
+            "Classic"
+          ],
+          [
+            "grayscale",
+            "Grayscale"
+          ],
+          [
+            "negative",
+            "Negative"
+          ],
+          [
+            "dizzy",
+            "Dizzy"
+          ],
+          [
+            "sick",
+            "Sick"
+          ]
+        ],
+        "tooltip": "",
+        "section": "Cosmetics & QoL",
+        "tier": "all"
+      },
+      {
+        "key": "heartbeep",
+        "label": "Heartbeep:",
+        "kind": "choice",
+        "default": "normal",
+        "choices": [
+          [
+            "normal",
+            "Normal"
+          ],
+          [
+            "double",
+            "Double"
+          ],
+          [
+            "half",
+            "Half"
+          ],
+          [
+            "quarter",
+            "Quarter"
+          ],
+          [
+            "off",
+            "Off"
+          ]
+        ],
+        "tooltip": "",
+        "section": "Cosmetics & QoL",
+        "tier": "all"
+      },
+      {
+        "key": "heartcolor",
+        "label": "Heartcolor:",
+        "kind": "choice",
+        "default": "red",
+        "choices": [
+          [
+            "red",
+            "Red"
+          ],
+          [
+            "blue",
+            "Blue"
+          ],
+          [
+            "green",
+            "Green"
+          ],
+          [
+            "yellow",
+            "Yellow"
+          ]
+        ],
+        "tooltip": "",
+        "section": "Cosmetics & QoL",
+        "tier": "all"
+      },
+      {
+        "key": "quickswap",
+        "label": "Quickswap",
+        "kind": "bool",
+        "default": true,
+        "tooltip": "",
+        "section": "Cosmetics & QoL",
+        "tier": "all"
+      },
+      {
+        "key": "menuspeed",
+        "label": "Menuspeed:",
+        "kind": "choice",
+        "default": "normal",
+        "choices": [
+          [
+            "normal",
+            "Normal"
+          ],
+          [
+            "instant",
+            "Instant"
+          ],
+          [
+            "double",
+            "Double"
+          ],
+          [
+            "triple",
+            "Triple"
+          ],
+          [
+            "quadruple",
+            "Quadruple"
+          ],
+          [
+            "half",
+            "Half"
+          ]
+        ],
+        "tooltip": "",
+        "section": "Cosmetics & QoL",
+        "tier": "all"
+      },
+      {
+        "key": "music",
+        "label": "Music",
+        "kind": "bool",
+        "default": true,
+        "tooltip": "",
+        "section": "Cosmetics & QoL",
+        "tier": "all"
+      },
+      {
+        "key": "reduceflashing",
+        "label": "Reduceflashing",
+        "kind": "bool",
+        "default": true,
+        "tooltip": "",
+        "section": "Options",
+        "tier": "all"
+      },
+      {
+        "key": "triforcehud",
+        "label": "Triforcehud:",
+        "kind": "choice",
+        "default": "normal",
+        "choices": [
+          [
+            "normal",
+            "Normal"
+          ],
+          [
+            "hide_goal",
+            "Hide Goal"
+          ],
+          [
+            "hide_required",
+            "Hide Required"
+          ],
+          [
+            "hide_both",
+            "Hide Both"
+          ]
+        ],
+        "tooltip": "",
+        "section": "Cosmetics & QoL",
+        "tier": "all"
+      }
+    ]
+  },
+  {
+    "game_id": "super_metroid",
+    "title": "Super Metroid",
+    "backend": "archipelago",
+    "ap_game_name": "Super Metroid",
+    "ap_requires_world": "",
+    "apworld_url": "",
+    "ap_client": "sni",
+    "console": "SNES",
+    "ap_only": true,
+    "subtitle": "Archipelago options for Super Metroid.",
+    "rom_requirements": [
+      {
+        "key": "sm_ju",
+        "label": "Base Super Metroid (JU) ROM:",
+        "placeholder": "Super Metroid (JU).sfc",
+        "host_yaml_section": "sm_options",
+        "default_filename": "Super Metroid (JU).sfc"
+      }
+    ],
+    "fields": [
+      {
+        "key": "remote_items",
+        "label": "Remote Items",
+        "kind": "bool",
+        "default": false,
+        "tooltip": "",
+        "section": "Traps & Multiplayer",
+        "tier": "all"
+      },
+      {
+        "key": "death_link",
+        "label": "Death Link:",
+        "kind": "choice",
+        "default": "disable",
+        "choices": [
+          [
+            "disable",
+            "Disable"
+          ],
+          [
+            "enable",
+            "Enable"
+          ],
+          [
+            "enable_survive",
+            "Enable Survive"
+          ]
+        ],
+        "tooltip": "",
+        "section": "Traps & Multiplayer",
+        "tier": "all"
+      },
+      {
+        "key": "preset",
+        "label": "Preset:",
+        "kind": "choice",
+        "default": "regular",
+        "choices": [
+          [
+            "newbie",
+            "Newbie"
+          ],
+          [
+            "casual",
+            "Casual"
+          ],
+          [
+            "regular",
+            "Regular"
+          ],
+          [
+            "veteran",
+            "Veteran"
+          ],
+          [
+            "expert",
+            "Expert"
+          ],
+          [
+            "master",
+            "Master"
+          ],
+          [
+            "samus",
+            "Samus"
+          ],
+          [
+            "season_races",
+            "Season Races"
+          ],
+          [
+            "smrat2021",
+            "Smrat2021"
+          ],
+          [
+            "solution",
+            "Solution"
+          ],
+          [
+            "custom",
+            "Custom"
+          ],
+          [
+            "varia_custom",
+            "VARIA Custom"
+          ]
+        ],
+        "tooltip": "",
+        "section": "Core",
+        "tier": "basic"
+      },
+      {
+        "key": "max_difficulty",
+        "label": "Max Difficulty:",
+        "kind": "choice",
+        "default": "hardcore",
+        "choices": [
+          [
+            "easy",
+            "Easy"
+          ],
+          [
+            "medium",
+            "Medium"
+          ],
+          [
+            "hard",
+            "Hard"
+          ],
+          [
+            "harder",
+            "Harder"
+          ],
+          [
+            "hardcore",
+            "Hardcore"
+          ],
+          [
+            "mania",
+            "Mania"
+          ],
+          [
+            "infinity",
+            "Infinity"
+          ]
+        ],
+        "tooltip": "",
+        "section": "Core",
+        "tier": "basic"
+      },
+      {
+        "key": "start_location",
+        "label": "Start Location:",
+        "kind": "choice",
+        "default": "landing_site",
+        "choices": [
+          [
+            "ceres",
+            "Ceres"
+          ],
+          [
+            "landing_site",
+            "Landing Site"
+          ],
+          [
+            "gauntlet_top",
+            "Gauntlet Top"
+          ],
+          [
+            "green_brinstar_elevator",
+            "Green Brinstar Elevator"
+          ],
+          [
+            "big_pink",
+            "Big Pink"
+          ],
+          [
+            "etecoons_supers",
+            "Etecoons Supers"
+          ],
+          [
+            "wrecked_ship_main",
+            "Wrecked Ship Main"
+          ],
+          [
+            "firefleas_top",
+            "Firefleas Top"
+          ],
+          [
+            "business_center",
+            "Business Center"
+          ],
+          [
+            "bubble_mountain",
+            "Bubble Mountain"
+          ],
+          [
+            "mama_turtle",
+            "Mama Turtle"
+          ],
+          [
+            "watering_hole",
+            "Watering Hole"
+          ],
+          [
+            "aqueduct",
+            "Aqueduct"
+          ],
+          [
+            "red_brinstar_elevator",
+            "Red Brinstar Elevator"
+          ],
+          [
+            "golden_four",
+            "Golden Four"
+          ]
+        ],
+        "tooltip": "",
+        "section": "World & Entrances",
+        "tier": "basic"
+      },
+      {
+        "key": "custom_objective",
+        "label": "Custom Objective",
+        "kind": "bool",
+        "default": false,
+        "tooltip": "",
+        "section": "Core",
+        "tier": "basic"
+      },
+      {
+        "key": "custom_objective_count",
+        "label": "Custom Objective Count:",
+        "kind": "int",
+        "default": 4,
+        "min_val": 1,
+        "max_val": 5,
+        "tooltip": "",
+        "section": "Core",
+        "tier": "basic"
+      },
+      {
+        "key": "tourian",
+        "label": "Tourian:",
+        "kind": "choice",
+        "default": "vanilla",
+        "choices": [
+          [
+            "vanilla",
+            "Vanilla"
+          ],
+          [
+            "fast",
+            "Fast"
+          ],
+          [
+            "disabled",
+            "Disabled"
+          ]
+        ],
+        "tooltip": "",
+        "section": "Core",
+        "tier": "basic"
+      },
+      {
+        "key": "escape_rando",
+        "label": "Escape Rando",
+        "kind": "bool",
+        "default": false,
+        "tooltip": "",
+        "section": "World & Entrances",
+        "tier": "basic"
+      },
+      {
+        "key": "remove_escape_enemies",
+        "label": "Remove Escape Enemies",
+        "kind": "bool",
+        "default": false,
+        "tooltip": "",
+        "section": "Combat & Enemies",
+        "tier": "standard"
+      },
+      {
+        "key": "animals",
+        "label": "Animals",
+        "kind": "bool",
+        "default": false,
+        "tooltip": "",
+        "section": "Options",
+        "tier": "all"
+      },
+      {
+        "key": "area_randomization",
+        "label": "Area Randomization:",
+        "kind": "choice",
+        "default": "off",
+        "choices": [
+          [
+            "off",
+            "Off"
+          ],
+          [
+            "light",
+            "Light"
+          ],
+          [
+            "full",
+            "Full"
+          ]
+        ],
+        "tooltip": "",
+        "section": "World & Entrances",
+        "tier": "standard"
+      },
+      {
+        "key": "area_layout",
+        "label": "Area Layout",
+        "kind": "bool",
+        "default": false,
+        "tooltip": "",
+        "section": "World & Entrances",
+        "tier": "standard"
+      },
+      {
+        "key": "doors_colors_rando",
+        "label": "Doors Colors Rando",
+        "kind": "bool",
+        "default": false,
+        "tooltip": "",
+        "section": "Cosmetics & QoL",
+        "tier": "all"
+      },
+      {
+        "key": "allow_grey_doors",
+        "label": "Allow Grey Doors",
+        "kind": "bool",
+        "default": false,
+        "tooltip": "",
+        "section": "World & Entrances",
+        "tier": "standard"
+      },
+      {
+        "key": "boss_randomization",
+        "label": "Boss Randomization",
+        "kind": "bool",
+        "default": false,
+        "tooltip": "",
+        "section": "Combat & Enemies",
+        "tier": "standard"
+      },
+      {
+        "key": "layout_patches",
+        "label": "Layout Patches",
+        "kind": "bool",
+        "default": true,
+        "tooltip": "",
+        "section": "Options",
+        "tier": "all"
+      },
+      {
+        "key": "morph_placement",
+        "label": "Morph Placement:",
+        "kind": "choice",
+        "default": "early",
+        "choices": [
+          [
+            "early",
+            "Early"
+          ],
+          [
+            "normal",
+            "Normal"
+          ]
+        ],
+        "tooltip": "",
+        "section": "Items & Shuffles",
+        "tier": "standard"
+      },
+      {
+        "key": "strict_minors",
+        "label": "Strict Minors",
+        "kind": "bool",
+        "default": false,
+        "tooltip": "",
+        "section": "Items & Shuffles",
+        "tier": "standard"
+      },
+      {
+        "key": "missile_qty",
+        "label": "Missile Qty:",
+        "kind": "int",
+        "default": 30,
+        "min_val": 10,
+        "max_val": 90,
+        "tooltip": "",
+        "section": "Items & Shuffles",
+        "tier": "standard"
+      },
+      {
+        "key": "super_qty",
+        "label": "Super Qty:",
+        "kind": "int",
+        "default": 20,
+        "min_val": 10,
+        "max_val": 90,
+        "tooltip": "",
+        "section": "Items & Shuffles",
+        "tier": "standard"
+      },
+      {
+        "key": "power_bomb_qty",
+        "label": "Power Bomb Qty:",
+        "kind": "int",
+        "default": 10,
+        "min_val": 10,
+        "max_val": 90,
+        "tooltip": "",
+        "section": "Items & Shuffles",
+        "tier": "standard"
+      },
+      {
+        "key": "minor_qty",
+        "label": "Minor Qty:",
+        "kind": "int",
+        "default": 100,
+        "min_val": 7,
+        "max_val": 100,
+        "tooltip": "",
+        "section": "Items & Shuffles",
+        "tier": "standard"
+      },
+      {
+        "key": "energy_qty",
+        "label": "Energy Qty:",
+        "kind": "choice",
+        "default": "vanilla",
+        "choices": [
+          [
+            "ultra_sparse",
+            "Ultra Sparse"
+          ],
+          [
+            "sparse",
+            "Sparse"
+          ],
+          [
+            "medium",
+            "Medium"
+          ],
+          [
+            "vanilla",
+            "Vanilla"
+          ]
+        ],
+        "tooltip": "",
+        "section": "Options",
+        "tier": "all"
+      },
+      {
+        "key": "fun_combat",
+        "label": "Fun Combat",
+        "kind": "bool",
+        "default": false,
+        "tooltip": "",
+        "section": "Options",
+        "tier": "all"
+      },
+      {
+        "key": "fun_movement",
+        "label": "Fun Movement",
+        "kind": "bool",
+        "default": false,
+        "tooltip": "",
+        "section": "Options",
+        "tier": "all"
+      },
+      {
+        "key": "fun_suits",
+        "label": "Fun Suits",
+        "kind": "bool",
+        "default": false,
+        "tooltip": "",
+        "section": "Options",
+        "tier": "all"
+      },
+      {
+        "key": "varia_tweaks",
+        "label": "VARIA Tweaks",
+        "kind": "bool",
+        "default": false,
+        "tooltip": "",
+        "section": "Options",
+        "tier": "all"
+      },
+      {
+        "key": "gravity_behaviour",
+        "label": "Gravity Behaviour:",
+        "kind": "choice",
+        "default": "balanced",
+        "choices": [
+          [
+            "vanilla",
+            "Vanilla"
+          ],
+          [
+            "balanced",
+            "Balanced"
+          ],
+          [
+            "progressive",
+            "Progressive"
+          ]
+        ],
+        "tooltip": "",
+        "section": "Options",
+        "tier": "all"
+      },
+      {
+        "key": "nerfed_charge",
+        "label": "Nerfed Charge",
+        "kind": "bool",
+        "default": false,
+        "tooltip": "",
+        "section": "Options",
+        "tier": "all"
+      },
+      {
+        "key": "spin_jump_restart",
+        "label": "Spin Jump Restart",
+        "kind": "bool",
+        "default": false,
+        "tooltip": "",
+        "section": "Options",
+        "tier": "all"
+      },
+      {
+        "key": "rando_speed",
+        "label": "Rando Speed",
+        "kind": "bool",
+        "default": false,
+        "tooltip": "",
+        "section": "Options",
+        "tier": "all"
+      },
+      {
+        "key": "infinite_space_jump",
+        "label": "Infinite Space Jump",
+        "kind": "bool",
+        "default": false,
+        "tooltip": "",
+        "section": "Options",
+        "tier": "all"
+      },
+      {
+        "key": "relaxed_round_robin_cf",
+        "label": "Relaxed Round Robin Cf",
+        "kind": "bool",
+        "default": false,
+        "tooltip": "",
+        "section": "Options",
+        "tier": "all"
+      },
+      {
+        "key": "elevators_speed",
+        "label": "Elevators Speed",
+        "kind": "bool",
+        "default": true,
+        "tooltip": "",
+        "section": "Options",
+        "tier": "all"
+      },
+      {
+        "key": "fast_doors",
+        "label": "Fast Doors",
+        "kind": "bool",
+        "default": true,
+        "tooltip": "",
+        "section": "World & Entrances",
+        "tier": "standard"
+      },
+      {
+        "key": "refill_before_save",
+        "label": "Refill Before Save",
+        "kind": "bool",
+        "default": false,
+        "tooltip": "",
+        "section": "Options",
+        "tier": "all"
+      },
+      {
+        "key": "hud",
+        "label": "HUD",
+        "kind": "bool",
+        "default": false,
+        "tooltip": "",
+        "section": "Cosmetics & QoL",
+        "tier": "all"
+      },
+      {
+        "key": "hide_items",
+        "label": "Hide Items",
+        "kind": "bool",
+        "default": false,
+        "tooltip": "",
+        "section": "Items & Shuffles",
+        "tier": "standard"
+      },
+      {
+        "key": "no_music",
+        "label": "No Music",
+        "kind": "bool",
+        "default": false,
+        "tooltip": "",
+        "section": "Cosmetics & QoL",
+        "tier": "all"
+      },
+      {
+        "key": "random_music",
+        "label": "Random Music",
+        "kind": "bool",
+        "default": false,
+        "tooltip": "",
+        "section": "Cosmetics & QoL",
+        "tier": "all"
+      }
+    ]
   }
 ]

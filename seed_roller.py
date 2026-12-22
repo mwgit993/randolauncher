@@ -2391,8 +2391,11 @@ ROLLER_SPECS: dict[str, GameRollerSpec] = {
 }
 
 
+AP_ONLY_SPECS: dict[str, GameRollerSpec] = {}
+
+
 def _load_external_ap_specs() -> None:
-    """Load additional Archipelago game specs from ap_roller_specs.json into ROLLER_SPECS."""
+    """Load additional Archipelago game specs from ap_roller_specs.json into ROLLER_SPECS / AP_ONLY_SPECS."""
     specs_path = SCRIPT_DIR / "ap_roller_specs.json"
     if not specs_path.is_file():
         return
@@ -2406,7 +2409,8 @@ def _load_external_ap_specs() -> None:
         if not isinstance(entry, dict):
             continue
         gid = str(entry.get("game_id", "")).strip()
-        if not gid or gid in ROLLER_SPECS:
+        is_ap_only = bool(entry.get("ap_only", False))
+        if not gid or (not is_ap_only and gid in ROLLER_SPECS):
             continue
         apworld_url = str(entry.get("apworld_url", "")).strip()
         req_world = str(entry.get("ap_requires_world", "")).strip()
@@ -2440,7 +2444,7 @@ def _load_external_ap_specs() -> None:
             for f in entry.get("fields", [])
             if isinstance(f, dict) and f.get("key")
         ]
-        ROLLER_SPECS[gid] = GameRollerSpec(
+        spec_obj = GameRollerSpec(
             game_id=gid,
             title=str(entry.get("title", gid)),
             backend=str(entry.get("backend", "archipelago")),
@@ -2452,6 +2456,10 @@ def _load_external_ap_specs() -> None:
             ap_client=str(entry.get("ap_client", "sni")),
             console=str(entry.get("console", "SNES")),
         )
+        if is_ap_only:
+            AP_ONLY_SPECS[gid] = spec_obj
+        else:
+            ROLLER_SPECS[gid] = spec_obj
 
 
 _load_external_ap_specs()
@@ -2459,6 +2467,11 @@ _load_external_ap_specs()
 
 def get_roller_spec(game_id: str) -> GameRollerSpec | None:
     return ROLLER_SPECS.get(game_id)
+
+
+def get_ap_spec(game_id: str) -> GameRollerSpec | None:
+    """Return the official Archipelago YAML spec for a game (prefers AP_ONLY_SPECS for ALttP / Super Metroid)."""
+    return AP_ONLY_SPECS.get(game_id) or ROLLER_SPECS.get(game_id)
 
 
 def can_roll_game(game_id: str) -> bool:

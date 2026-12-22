@@ -71,6 +71,7 @@ from seed_roller import (
     _format_yaml_value,
     field_visible_in_tier,
     find_archipelago_appimage,
+    get_ap_spec,
     load_roller_prefs,
 )
 
@@ -961,11 +962,11 @@ class ArchipelagoHubDialog(QDialog):
         self.yaml_opts_form.addRow("Accessibility:", cb_acc)
         self.yaml_field_widgets["accessibility"] = cb_acc
 
-        spec = ROLLER_SPECS.get(cat_id)
+        spec = get_ap_spec(cat_id)
         if spec and spec.fields:
             filtered_fields = [
                 fld for fld in spec.fields
-                if not (cat_id == "alttp" and fld.key in ("sprite", "quickswap", "msu1_resume"))
+                if fld.key not in ("progression_balancing", "accessibility")
             ]
             # Group by section preserving first-seen order
             sec_order: list[str] = []

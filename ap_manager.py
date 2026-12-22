@@ -50,6 +50,7 @@ from seed_roller import (
     _format_yaml_value,
     field_visible_in_tier,
     find_archipelago_appimage,
+    get_ap_spec,
 )
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -386,7 +387,9 @@ class _SoloGenerateWorker(QObject):
                 slot_to_game: dict[str, dict[str, Any]] = {}
                 multi = len(self.selected_games) > 1
                 for idx, g in enumerate(self.selected_games, start=1):
-                    spec = ROLLER_SPECS[g["game_id"]]
+                    spec = get_ap_spec(g["game_id"])
+                    if spec is None:
+                        continue
                     ap_game = spec.ap_game_name or spec.title
                     # Keep slot names <= 16 chars and unique across games
                     if multi:
@@ -408,13 +411,17 @@ class _SoloGenerateWorker(QObject):
                         f"game: {ap_game}",
                         f"{ap_game}:",
                     ]
+                    written_keys: set[str] = set()
                     if "progression_balancing" in opts:
                         lines.append(f"  progression_balancing: {_format_yaml_value(opts['progression_balancing'])}")
+                        written_keys.add("progression_balancing")
                     if "accessibility" in opts:
                         lines.append(f"  accessibility: {_format_yaml_value(opts['accessibility'])}")
+                        written_keys.add("accessibility")
                     for fld in spec.fields:
-                        if g["game_id"] == "alttp" and fld.key in ("sprite", "quickswap", "msu1_resume"):
+                        if fld.key in written_keys:
                             continue
+                        written_keys.add(fld.key)
                         val = opts.get(fld.key, fld.default)
                         lines.append(f"  {fld.key}: {_format_yaml_value(val)}")
                     (pdir / f"{idx:02d}_{slot_name}.yaml").write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -511,7 +518,10 @@ class SoloGameOptionsDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self.game_id = game_id
-        self.spec = ROLLER_SPECS[game_id]
+        spec = get_ap_spec(game_id)
+        if spec is None:
+            raise ValueError(f"No Archipelago spec for {game_id}")
+        self.spec = spec
         self.options_result: dict[str, Any] = dict(initial_options or {})
         self.field_widgets: dict[str, QWidget] = {}
         self.row_meta: list[tuple[Any, QWidget, QWidget | None, QWidget]] = []
