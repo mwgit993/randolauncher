@@ -20,18 +20,47 @@ Safety guarantees:
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
+import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+IS_WINDOWS = os.name == "nt"
+IS_MACOS = sys.platform == "darwin"
+IS_LINUX = sys.platform.startswith("linux")
+
 APP_DIR = Path(__file__).resolve().parent
-BASE_DIR = (
-    APP_DIR.parent
-    if APP_DIR.name in ("snes-randomizer-launcher", "randolauncher") and (APP_DIR.parent / "A Link to the Past").is_dir()
-    else APP_DIR
-)
+try:
+    from core.paths import resolve_app_dir, safe_game_folder_name
+    BASE_DIR = resolve_app_dir(APP_DIR)
+except Exception:
+    _PARENT_MARKERS = (
+        "A Link to the Past",
+        "launcher-prefs.json",
+        "machine_paths.json",
+        "roller-prefs.json",
+        "tools",
+        "bin",
+        ".venv",
+    )
+    BASE_DIR = (
+        APP_DIR.parent
+        if APP_DIR.name in ("snes-randomizer-launcher", "randolauncher")
+        and any((APP_DIR.parent / m).exists() for m in _PARENT_MARKERS)
+        else APP_DIR
+    )
+
+    def safe_game_folder_name(game: str) -> str:
+        g = (game or "").strip()
+        if not g:
+            return "A Link to the Past"
+        if g.lower() == "the legend of zelda: a link to the past":
+            return "A Link to the Past"
+        return re.sub(r'[<>:"/\\|?*]+', "", g).strip().rstrip(".") or "A Link to the Past"
+
 MANIFEST_PATH = BASE_DIR / ".sync-manifest.json"
 LAST_SESSION_PATH = BASE_DIR / "last-session.json"
 
@@ -54,11 +83,9 @@ def _detect_default_sync_dir() -> Path:
     custom = _read_machine_path("sync_dir")
     if custom is not None:
         return custom
-    return (
-        (Path.home() / "Documents" / "Rando Sync")
-        if os.name == "nt"
-        else (Path.home() / "Games" / "Rando Sync")
-    )
+    if IS_WINDOWS or IS_MACOS:
+        return Path.home() / "Documents" / "Rando Sync"
+    return Path.home() / "Games" / "Rando Sync"
 
 
 DEFAULT_SYNC_DIR = _detect_default_sync_dir()
@@ -68,29 +95,81 @@ def _detect_saves_dir() -> Path:
     custom = _read_machine_path("saves_dir")
     if custom is not None:
         return custom
-    if os.name == "nt":
+    if IS_WINDOWS:
+        try:
+            from emulator_settings import _detect_windows_retroarch_dir
+            ra_saves = _detect_windows_retroarch_dir() / "saves"
+            if ra_saves.is_dir():
+                return ra_saves
+        except Exception:
+            pass
         for pattern in ("tools/snes9x-*/Saves", "snes9x-*/Saves"):
             for cand in sorted(BASE_DIR.glob(pattern)):
                 if cand.is_dir():
                     return cand
         return BASE_DIR / "Saves"
-    return Path.home() / ".var" / "app" / "org.libretro.RetroArch" / "config" / "retroarch" / "saves"
+    if IS_MACOS:
+        return Path.home() / "Library" / "Application Support" / "RetroArch" / "saves"
+    fp_saves = Path.home() / ".var" / "app" / "org.libretro.RetroArch" / "config" / "retroarch" / "saves"
+    native_saves = Path.home() / ".config" / "retroarch" / "saves"
+    if fp_saves.is_dir():
+        return fp_saves
+    if native_saves.is_dir():
+        return native_saves
+    return fp_saves if shutil.which("flatpak") else native_saves
 
 
 def _detect_poptracker_packs_dir() -> Path:
     custom = _read_machine_path("poptracker_packs")
     if custom is not None:
         return custom
-    if os.name == "nt":
+    if IS_WINDOWS:
         local_tools = BASE_DIR / "tools" / "poptracker" / "packs"
         if local_tools.is_dir():
             return local_tools
         return Path.home() / "Documents" / "My Games" / "emu" / "poptracker" / "packs"
+    if IS_MACOS:
+        mac_packs = Path.home() / "Library" / "Application Support" / "PopTracker" / "packs"
+        if mac_packs.is_dir():
+            return mac_packs
+        return Path.home() / "PopTracker" / "packs"
     return Path.home() / "PopTracker" / "packs"
 
 
 RA_SAVES_DIR = _detect_saves_dir()
 POPTRACKER_PACKS_DIR = _detect_poptracker_packs_dir()
+
+SYNC_ROM_EXTS = {
+    ".sfc", ".smc", ".nes", ".gb", ".gbc", ".gba", ".nds",
+    ".z64", ".n64", ".v64", ".md", ".gen", ".sms",
+    ".chd", ".cue", ".bin", ".iso", ".pbp",
+}
+SYNC_SAVE_EXTS = {".srm", ".sav", ".eep", ".fla", ".mpk", ".mcr", ".dsv"}
+
+
+def _discover_sync_game_folders(sync_root: Path) -> list[str]:
+    """Return all sanitized game folder names across GAME_FOLDERS, games.json catalog, and sync_root/ROMs."""
+    folders: list[str] = list(GAME_FOLDERS)
+    seen = {f.lower() for f in folders}
+    games_json = APP_DIR / "games.json"
+    if games_json.is_file():
+        try:
+            raw = json.loads(games_json.read_text(encoding="utf-8-sig"))
+            for item in raw.get("games", []):
+                for key in ("category", "title"):
+                    val = safe_game_folder_name(str(item.get(key, "")))
+                    if val and val.lower() not in seen:
+                        seen.add(val.lower())
+                        folders.append(val)
+        except Exception:
+            pass
+    remote_roms = sync_root / "ROMs"
+    if remote_roms.is_dir():
+        for entry in remote_roms.iterdir():
+            if entry.is_dir() and entry.name != "Base ROMs" and entry.name.lower() not in seen:
+                seen.add(entry.name.lower())
+                folders.append(entry.name)
+    return folders
 
 GAME_FOLDERS = [
     "A Link to the Past",
@@ -589,21 +668,26 @@ def run_sync(
     ensure_sync_layout(sync_root)
     backup_dir = sync_root / ".backups"
 
-    # 1. Sync ROMs per game folder (newest-wins)
+    # 1. Sync multi-console ROMs per game folder (newest-wins)
     all_rom_stems: set[str] = set()
-    for game in GAME_FOLDERS:
+    for game in _discover_sync_game_folders(sync_root):
         local_dir = BASE_DIR / game
         remote_dir = sync_root / "ROMs" / game
-        if not local_dir.is_dir() and not remote_dir.is_dir():
+        try:
+            has_local = local_dir.is_dir()
+            has_remote = remote_dir.is_dir()
+        except OSError:
+            continue
+        if not has_local and not has_remote:
             continue
         names: set[str] = set()
-        if local_dir.is_dir():
+        if has_local:
             for f in local_dir.iterdir():
-                if f.is_file() and f.suffix.lower() in (".sfc", ".smc"):
+                if f.is_file() and f.suffix.lower() in SYNC_ROM_EXTS:
                     names.add(f.name)
-        if remote_dir.is_dir():
+        if has_remote:
             for f in remote_dir.iterdir():
-                if f.is_file() and f.suffix.lower() in (".sfc", ".smc"):
+                if f.is_file() and f.suffix.lower() in SYNC_ROM_EXTS:
                     names.add(f.name)
         for name in sorted(names):
             all_rom_stems.add(Path(name).stem)
@@ -616,16 +700,16 @@ def run_sync(
             except Exception as exc:
                 report.errors.append(f"ROM {name}: {exc}")
 
-    # 2. Sync RetroArch / Snes9x .srm/.sav saves matching any synced/local SNES randomizer ROM
+    # 2. Sync RetroArch / emulator saves matching any synced/local randomizer ROM
     remote_saves_dir = sync_root / "Saves"
     save_names: set[str] = set()
     if remote_saves_dir.is_dir():
         for f in remote_saves_dir.iterdir():
-            if f.is_file() and f.suffix.lower() in (".srm", ".sav"):
+            if f.is_file() and f.suffix.lower() in SYNC_SAVE_EXTS:
                 save_names.add(f.name)
     if local_saves_dir.is_dir():
         for f in local_saves_dir.iterdir():
-            if f.is_file() and f.suffix.lower() in (".srm", ".sav") and f.stem in all_rom_stems:
+            if f.is_file() and f.suffix.lower() in SYNC_SAVE_EXTS and f.stem in all_rom_stems:
                 save_names.add(f.name)
 
     for sname in sorted(save_names):
@@ -710,11 +794,14 @@ def run_sync(
             report.errors.append(f"{jname}: {exc}")
 
     # 6. Sync custom .apworld files across devices (Archipelago/custom_worlds <-> Rando Sync/Archipelago Worlds)
-    ap_custom_dir = (
-        Path(r"C:\ProgramData\Archipelago\custom_worlds")
-        if os.name == "nt"
-        else Path.home() / ".local" / "share" / "Archipelago" / "custom_worlds"
-    )
+    if IS_WINDOWS:
+        ap_custom_dir = Path(r"C:\ProgramData\Archipelago\custom_worlds")
+    elif IS_MACOS:
+        mac_ap = Path.home() / "Library" / "Application Support" / "Archipelago" / "custom_worlds"
+        xdg_ap = Path.home() / ".local" / "share" / "Archipelago" / "custom_worlds"
+        ap_custom_dir = mac_ap if (mac_ap.parent.is_dir() or not xdg_ap.parent.is_dir()) else xdg_ap
+    else:
+        ap_custom_dir = Path.home() / ".local" / "share" / "Archipelago" / "custom_worlds"
     remote_apw_dir = sync_root / "Archipelago Worlds"
     apw_names: set[str] = set()
     if remote_apw_dir.is_dir():
@@ -765,11 +852,13 @@ def _find_syncthing_bin() -> str | None:
         str(Path.home() / ".local" / "bin" / "syncthing"),
         str(Path.home() / "bin" / "syncthing"),
         str(Path.home() / "Games" / "bin" / "syncthing"),
+        "/opt/homebrew/bin/syncthing",
+        "/Applications/Syncthing.app/Contents/Resources/syncthing/syncthing",
         "/home/linuxbrew/.linuxbrew/bin/syncthing",
         "/usr/local/bin/syncthing",
         "/usr/bin/syncthing",
     ]
-    if os.name == "nt":
+    if IS_WINDOWS:
         local_app = os.environ.get("LOCALAPPDATA", "")
         prog_files = os.environ.get("ProgramFiles", r"C:\Program Files")
         if local_app:

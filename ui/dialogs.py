@@ -37,8 +37,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from base_rom_vault import BaseRomVaultDialog
 from core.backend import (
     ensure_deck_presets,
+    list_msu_packs,
     load_json_file,
     save_json_file,
 )
@@ -54,8 +56,9 @@ from core.paths import (
     _popen_detached,
     _win_pythonw,
     open_path_native,
+    safe_game_folder_name,
 )
-from kwin_snap import compute_geometries
+from kwin_snap import compute_geometries, detect_screen_size
 from rando_sync import DEFAULT_SYNC_DIR, get_syncthing_status, run_sync
 from seed_roller import (
     can_roll_game,
@@ -369,7 +372,7 @@ class RollSeedDialog(QDialog):
 
         self._apply_detail_tier()
 
-        self.status_lbl = QLabel(f"Saves into {APP_DIR / self.game_title}")
+        self.status_lbl = QLabel(f"Saves into {APP_DIR / safe_game_folder_name(self.game_title)}")
         self.status_lbl.setObjectName("Subtitle")
         self.status_lbl.setWordWrap(True)
         lay.addWidget(self.status_lbl)
@@ -522,13 +525,14 @@ class RollSeedDialog(QDialog):
         self.roller_prefs.setdefault("game_settings", {})[self.game_id] = settings_values
         save_roller_prefs(self.roller_prefs)
 
+        out_dir = APP_DIR / safe_game_folder_name(self.game_title)
         file_tag = ""
         if self.game_id == "alttp":
             self.alttp_cfg["base_rom"] = base_roms["alttp_jp"]
             self.alttp_cfg["default_sprite"] = settings_values.get("sprite") or "Celes"
             self.alttp_cfg["default_quickswap"] = bool(settings_values.get("quickswap", True))
             self.alttp_cfg["default_msu1_resume"] = bool(settings_values.get("msu1_resume", True))
-            self.alttp_cfg["output_dir"] = str(APP_DIR / self.game_title)
+            self.alttp_cfg["output_dir"] = str(out_dir)
             save_json_file(PRESETS_DECK_PATH, self.alttp_cfg)
             if self.preset_combo is not None and 0 <= self.preset_combo.currentIndex() < len(self.preset_keys):
                 pk = self.preset_keys[self.preset_combo.currentIndex()]
@@ -546,7 +550,7 @@ class RollSeedDialog(QDialog):
             game_id=self.game_id,
             base_roms=base_roms,
             settings_values=settings_values,
-            output_dir=APP_DIR / self.game_title,
+            output_dir=out_dir,
             file_tag=file_tag,
         )
         self.worker.finished.connect(self._on_done)
@@ -808,8 +812,8 @@ class ArchipelagoDialog(QDialog):
             self,
             "Select Archipelago ROM",
             str(APP_DIR),
-            "All Retro ROMs (*.sfc *.smc *.nes *.gb *.gbc *.gba *.z64 *.n64 *.v64 *.md *.gen *.chd *.cue *.iso *.pbp);;All Files (*)",
-            "Retro ROMs (*.sfc *.smc *.nes *.gb *.gbc *.gba *.z64 *.n64 *.v64 *.md *.gen *.chd *.cue *.iso *.pbp)|All Files (*)",
+            "All Retro ROMs (*.sfc *.smc *.nes *.gb *.gbc *.gba *.nds *.z64 *.n64 *.v64 *.md *.gen *.sms *.chd *.cue *.iso *.pbp);;All Files (*)",
+            "Retro ROMs (*.sfc *.smc *.nes *.gb *.gbc *.gba *.nds *.z64 *.n64 *.v64 *.md *.gen *.sms *.chd *.cue *.iso *.pbp)|All Files (*)",
         )
         if path:
             self.rom_edit.setText(path)

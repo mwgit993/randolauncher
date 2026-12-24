@@ -16,11 +16,8 @@ import datetime
 import glob
 import json
 import os
-if os.name != "nt":
-    import fcntl
-else:
-    fcntl = None
 import select
+import shutil
 import struct
 import subprocess
 import sys
@@ -28,10 +25,15 @@ import threading
 import time
 from pathlib import Path
 
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
+
 from PySide6.QtCore import QObject, QPoint, QRect, QRectF, SLOT, Qt, QTimer, Signal, Slot
-if os.name != "nt":
+try:
     from PySide6.QtDBus import QDBusConnection, QDBusInterface
-else:
+except ImportError:
     QDBusConnection = None
     QDBusInterface = None
 from PySide6.QtGui import (
@@ -48,8 +50,69 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QApplication, QMenu, QToolTip, QWidget
 
-APP_DIR = Path(__file__).resolve().parent
-SNAPPER_PATH = APP_DIR / "kwin_snap.py"
+IS_WINDOWS = os.name == "nt"
+IS_MACOS = sys.platform == "darwin"
+IS_LINUX = sys.platform.startswith("linux")
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+try:
+    from core.paths import APP_DIR, PREFS_PATH, SNAPPER_PATH, _popen_detached, _win_pythonw
+except Exception:
+    APP_DIR = SCRIPT_DIR
+    PREFS_PATH = APP_DIR / "launcher-prefs.json"
+    SNAPPER_PATH = SCRIPT_DIR / "kwin_snap.py"
+
+    def _win_pythonw() -> str:
+        if IS_WINDOWS:
+            pw = Path(sys.executable).with_name("pythonw.exe")
+            if pw.is_file():
+                return str(pw)
+        return sys.executable
+
+    def _popen_detached(cmd: list[str], **extra) -> subprocess.Popen:
+        kwargs = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+        kwargs.update(extra)
+        if IS_WINDOWS:
+            kwargs.setdefault("creationflags", getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        else:
+            kwargs.setdefault("start_new_session", True)
+        return subprocess.Popen(cmd, **kwargs)
+
+
+def _should_auto_sync() -> bool:
+    try:
+        if PREFS_PATH.is_file():
+            prefs = json.loads(PREFS_PATH.read_text(encoding="utf-8-sig"))
+            if isinstance(prefs, dict):
+                return bool(prefs.get("sync_enabled", bool(prefs.get("sync_dir")))) and bool(prefs.get("auto_sync", True))
+    except Exception:
+        pass
+    return False
+
+
+def _trigger_sync_if_enabled() -> None:
+    if not _should_auto_sync():
+        return
+    sync_py = SCRIPT_DIR / "rando_sync.py"
+    if sync_py.is_file():
+        try:
+            _popen_detached([_win_pythonw(), str(sync_py)])
+        except Exception:
+            pass
+
+
+def _run_quiet(cmd: list[str], timeout: float = 4.0, creationflags: int = 0) -> None:
+    try:
+        kwargs: dict = {
+            "stdout": subprocess.DEVNULL,
+            "stderr": subprocess.DEVNULL,
+            "timeout": timeout,
+        }
+        if IS_WINDOWS and creationflags:
+            kwargs["creationflags"] = creationflags
+        subprocess.run(cmd, **kwargs)
+    except Exception:
+        pass
 
 
 def format_elapsed(total_seconds: float) -> str:
@@ -102,18 +165,24 @@ def any_emulator_running() -> bool:
         except Exception:
             return False
     for pat in ("[r]etroarch", "[E]muHawk.exe", "[s]nes9x"):
-        res = subprocess.run(
-            ["pgrep", "-fi", pat],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        if res.returncode == 0:
-            return True
+        try:
+            res = subprocess.run(
+                ["pgrep", "-fi", pat],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=2,
+            )
+            if res.returncode == 0:
+                return True
+        except Exception:
+            continue
     return False
 
 
 def _graceful_close_apps() -> None:
     """Ask KWin to close PopTracker & Archipelago windows cleanly (avoids SDL2/Kivy/SIGBUS crash dialogs)."""
+    if not IS_LINUX or not shutil.which("qdbus6"):
+        return
     try:
         from core.backend import _graceful_close_kwin_windows
         _graceful_close_kwin_windows(wait_secs=0.6)
@@ -144,15 +213,11 @@ def _graceful_close_apps() -> None:
         with tempfile.NamedTemporaryFile(mode="w", suffix=".js", prefix="kwin_close_apps_", delete=False) as f:
             f.write(js)
             tmp = f.name
-        subprocess.run(["qdbus6", "org.kde.KWin", "/Scripting", "unloadScript", "snes_close_pt"],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
-        subprocess.run(["qdbus6", "org.kde.KWin", "/Scripting", "loadScript", tmp, "snes_close_pt"],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
-        subprocess.run(["qdbus6", "org.kde.KWin", "/Scripting", "start"],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
+        _run_quiet(["qdbus6", "org.kde.KWin", "/Scripting", "unloadScript", "snes_close_pt"], timeout=2)
+        _run_quiet(["qdbus6", "org.kde.KWin", "/Scripting", "loadScript", tmp, "snes_close_pt"], timeout=2)
+        _run_quiet(["qdbus6", "org.kde.KWin", "/Scripting", "start"], timeout=2)
         time.sleep(0.6)
-        subprocess.run(["qdbus6", "org.kde.KWin", "/Scripting", "unloadScript", "snes_close_pt"],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
+        _run_quiet(["qdbus6", "org.kde.KWin", "/Scripting", "unloadScript", "snes_close_pt"], timeout=2)
     except Exception:
         pass
     finally:
@@ -164,7 +229,7 @@ def _graceful_close_apps() -> None:
 
 
 def close_all_stack() -> None:
-    if os.name == "nt":
+    if IS_WINDOWS:
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         for img in (
             "snes9x-x64.exe",
@@ -178,7 +243,7 @@ def close_all_stack() -> None:
             "ArchipelagoZelda1Client.exe",
             "ArchipelagoServer.exe",
         ):
-            subprocess.run(["taskkill", "/IM", img], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
+            _run_quiet(["taskkill", "/IM", img], timeout=5, creationflags=flags)
         time.sleep(0.35)
         for img in (
             "snes9x-x64.exe",
@@ -193,7 +258,7 @@ def close_all_stack() -> None:
             "ArchipelagoServer.exe",
             "sni.exe",
         ):
-            subprocess.run(["taskkill", "/F", "/IM", img], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
+            _run_quiet(["taskkill", "/F", "/IM", img], timeout=5, creationflags=flags)
         # Wait ~500ms so emulator flushes SRAM to disk before pushing saves
         time.sleep(0.5)
         try:
@@ -201,22 +266,23 @@ def close_all_stack() -> None:
             restore_plasma_panel()
         except Exception:
             pass
-        sync_py = APP_DIR / "rando_sync.py"
-        if sync_py.is_file():
-            try:
-                subprocess.Popen([sys.executable, str(sync_py)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
-            except Exception:
-                pass
+        _trigger_sync_if_enabled()
         return
-    # Close PopTracker & Archipelago gracefully via KWin first so SDL2/Kivy/Qt exit cleanly without a crash report
-    _graceful_close_apps()
-    # Safely close any remaining Archipelago / PopTracker AppImage children BEFORE their FUSE mount wrapper
-    try:
-        from core.backend import terminate_appimage_safely
-        terminate_appimage_safely("archipelago", wait_secs=2.0)
-        terminate_appimage_safely("poptracker", wait_secs=1.5)
-    except Exception:
-        pass
+
+    if IS_LINUX:
+        # Close PopTracker & Archipelago gracefully via KWin first so SDL2/Kivy/Qt exit cleanly without a crash report
+        _graceful_close_apps()
+        # Safely close any remaining Archipelago / PopTracker AppImage children BEFORE their FUSE mount wrapper
+        try:
+            from core.backend import terminate_appimage_safely
+            terminate_appimage_safely("archipelago", wait_secs=2.0)
+            terminate_appimage_safely("poptracker", wait_secs=1.5)
+        except Exception:
+            pass
+    elif IS_MACOS:
+        _run_quiet(["pkill", "-fi", "[A]rchipelago"], timeout=4)
+        _run_quiet(["pkill", "-fi", "[P]opTracker"], timeout=4)
+
     patterns = [
         "[k]win_snap.py",
         "[a]p-overlay.py",
@@ -225,50 +291,30 @@ def close_all_stack() -> None:
         "[s]nes9x",
     ]
     for pat in patterns:
-        subprocess.run(
-            ["pkill", "-fi", pat],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
+        _run_quiet(["pkill", "-fi", pat], timeout=4)
     # Use exact comm match (-x) for SNI so we NEVER match ArchipelagoSNIClient or its AppImage FUSE wrapper
-    subprocess.run(["pkill", "-x", "sni"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    _run_quiet(["pkill", "-x", "sni"], timeout=4)
     # Unload KWin timer-pin hook and restore KDE taskbar panel cleanly
-    subprocess.run(
-        ["qdbus6", "org.kde.KWin", "/Scripting", "unloadScript", "snes_rando_timer_pin"],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
+    if IS_LINUX and shutil.which("qdbus6"):
+        _run_quiet(["qdbus6", "org.kde.KWin", "/Scripting", "unloadScript", "snes_rando_timer_pin"], timeout=3)
     marker = APP_DIR / ".taskbar-restore"
     if marker.is_file():
-        subprocess.run(
-            ["qdbus6", "org.kde.plasmashell", "/PlasmaShell", "evaluateScript",
-             "for (var i = 0; i < panelIds.length; i++) panelById(panelIds[i]).hiding = 'none';"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
+        if IS_LINUX and shutil.which("qdbus6"):
+            _run_quiet(
+                ["qdbus6", "org.kde.plasmashell", "/PlasmaShell", "evaluateScript",
+                 "for (var i = 0; i < panelIds.length; i++) panelById(panelIds[i]).hiding = 'none';"],
+                timeout=3,
+            )
         try:
             marker.unlink()
         except OSError:
             pass
     # Also close retroarch flatpak cleanly if still alive
-    subprocess.run(
-        ["flatpak", "kill", "org.libretro.RetroArch"],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    # Wait ~500ms so emulator flushes SRAM to disk, then auto-push updated save + timer state
+    if IS_LINUX and shutil.which("flatpak"):
+        _run_quiet(["flatpak", "kill", "org.libretro.RetroArch"], timeout=4)
+    # Wait ~500ms so emulator flushes SRAM to disk, then auto-push updated save + timer state (if opt-in sync enabled)
     time.sleep(0.5)
-    sync_py = APP_DIR / "rando_sync.py"
-    if sync_py.is_file():
-        try:
-            subprocess.Popen(
-                [sys.executable, str(sync_py)],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                start_new_session=True,
-            )
-        except Exception:
-            pass
+    _trigger_sync_if_enabled()
 
 
 class DeckGripListener(QObject):
@@ -291,6 +337,8 @@ class DeckGripListener(QObject):
         self._thread: threading.Thread | None = None
 
     def start(self) -> None:
+        if not IS_LINUX:
+            return
         self._thread = threading.Thread(target=self._loop, daemon=True)
         self._thread.start()
 
@@ -378,18 +426,18 @@ class ControllerCursorHider:
         self._last_pulse = 0.0
 
     def start(self) -> None:
+        if not IS_LINUX or fcntl is None:
+            return
         # Ensure KDE Plasma 6's built-in hidecursor effect is loaded with HideOnTyping enabled
-        for cmd in (
-            ["kwriteconfig6", "--file", "kwinrc", "--group", "Plugins", "--key", "hidecursorEnabled", "true"],
-            ["kwriteconfig6", "--file", "kwinrc", "--group", "Effect-hidecursor", "--key", "HideOnTyping", "true"],
-            ["kwriteconfig6", "--file", "kwinrc", "--group", "Effect-hidecursor", "--key", "InactivityDuration", "2"],
-            ["qdbus6", "org.kde.KWin", "/Effects", "org.kde.kwin.Effects.loadEffect", "hidecursor"],
-            ["qdbus6", "org.kde.KWin", "/Effects", "org.kde.kwin.Effects.reconfigureEffect", "hidecursor"],
-        ):
-            try:
-                subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
-            except Exception:
-                pass
+        if shutil.which("kwriteconfig6") and shutil.which("qdbus6"):
+            for cmd in (
+                ["kwriteconfig6", "--file", "kwinrc", "--group", "Plugins", "--key", "hidecursorEnabled", "true"],
+                ["kwriteconfig6", "--file", "kwinrc", "--group", "Effect-hidecursor", "--key", "HideOnTyping", "true"],
+                ["kwriteconfig6", "--file", "kwinrc", "--group", "Effect-hidecursor", "--key", "InactivityDuration", "2"],
+                ["qdbus6", "org.kde.KWin", "/Effects", "org.kde.kwin.Effects.loadEffect", "hidecursor"],
+                ["qdbus6", "org.kde.KWin", "/Effects", "org.kde.kwin.Effects.reconfigureEffect", "hidecursor"],
+            ):
+                _run_quiet(cmd, timeout=2)
         self._thread = threading.Thread(target=self._loop, daemon=True)
         self._thread.start()
 
@@ -609,6 +657,7 @@ class FloatingTimerWindow(QWidget):
         self.last_persist = 0.0
         self.saw_emulator = any_emulator_running()
         self.launch_mono = time.monotonic()
+        self._last_emu_poll = self.launch_mono
 
         self.close_rect = QRect(262, 21, 22, 22)
         self.hover_close = False
@@ -645,7 +694,8 @@ class FloatingTimerWindow(QWidget):
         self.grip_listener = None
         self.cursor_hider = None
         self._win_hotkeys_registered = False
-        if os.name == "nt":
+        self._closing_all = False
+        if IS_WINDOWS:
             try:
                 import ctypes
                 hwnd = int(self.winId())
@@ -656,11 +706,12 @@ class FloatingTimerWindow(QWidget):
                 self._win_hotkeys_registered = True
             except Exception:
                 pass
-        else:
-            self.global_hotkeys = KGlobalAccelBridge(self)
-            self.global_hotkeys.toggle_pressed.connect(self.toggle_start_pause)
-            self.global_hotkeys.reset_pressed.connect(self.reset_timer)
-            self.global_hotkeys.save_pressed.connect(self.save_run)
+        elif IS_LINUX:
+            if QDBusConnection is not None and QDBusInterface is not None:
+                self.global_hotkeys = KGlobalAccelBridge(self)
+                self.global_hotkeys.toggle_pressed.connect(self.toggle_start_pause)
+                self.global_hotkeys.reset_pressed.connect(self.reset_timer)
+                self.global_hotkeys.save_pressed.connect(self.save_run)
 
             # Global Steam Deck back-grip listener (R4=Start/Pause, R5=Reset, L4=Save)
             self.grip_listener = DeckGripListener()
@@ -690,14 +741,16 @@ class FloatingTimerWindow(QWidget):
         return self.base_seconds
 
     def _on_tick(self) -> None:
-        emu_up = any_emulator_running()
-        if emu_up:
-            self.saw_emulator = True
-        elif self.saw_emulator and (time.monotonic() - self.launch_mono > 4.0):
-            self.close()
-            return
-
         now = time.monotonic()
+        if (now - self._last_emu_poll) >= 1.5:
+            self._last_emu_poll = now
+            emu_up = any_emulator_running()
+            if emu_up:
+                self.saw_emulator = True
+            elif self.saw_emulator and (now - self.launch_mono > 4.0):
+                self.close()
+                return
+
         if self.running and (now - self.last_persist) >= 5.0:
             self.persist_state(clear=False)
             self.last_persist = now
@@ -780,14 +833,10 @@ class FloatingTimerWindow(QWidget):
 
     def snap_to_emulator(self) -> None:
         if SNAPPER_PATH.is_file():
-            subprocess.Popen(
-                [sys.executable, str(SNAPPER_PATH), self.layout_mode],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                start_new_session=True,
-            )
+            _popen_detached([_win_pythonw(), str(SNAPPER_PATH), self.layout_mode])
 
     def trigger_close_all(self) -> None:
+        self._closing_all = True
         if not self.run_completed and self.get_total_seconds() >= 1.0:
             self.base_seconds = self.get_total_seconds()
             self.running = False
@@ -851,15 +900,9 @@ class FloatingTimerWindow(QWidget):
             restore_plasma_panel()
         except Exception:
             pass
-        # Auto-sync ROMs, saves, and timer state after session ends
-        sync_script = APP_DIR / "rando_sync.py"
-        if sync_script.is_file():
-            kwargs = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
-            if os.name == "nt":
-                kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-            else:
-                kwargs["start_new_session"] = True
-            subprocess.Popen([sys.executable, str(sync_script)], **kwargs)
+        # Auto-sync ROMs, saves, and timer state after session ends (skip if close_all_stack already synced)
+        if not self._closing_all:
+            _trigger_sync_if_enabled()
         super().closeEvent(event)
 
     def mouseMoveEvent(self, event) -> None:
@@ -1029,15 +1072,16 @@ def main() -> None:
     args = parser.parse_args()
 
     # Ensure only one timer instance runs at a time
-    my_pid = os.getpid()
-    try:
-        out = subprocess.check_output(["pgrep", "-f", "rando_timer.py"], text=True)
-        for line in out.splitlines():
-            pid = int(line.strip())
-            if pid != my_pid:
-                os.kill(pid, 15)
-    except Exception:
-        pass
+    if not IS_WINDOWS:
+        my_pid = os.getpid()
+        try:
+            out = subprocess.check_output(["pgrep", "-f", "rando_timer.py"], text=True, timeout=2)
+            for line in out.splitlines():
+                pid = int(line.strip())
+                if pid != my_pid:
+                    os.kill(pid, 15)
+        except Exception:
+            pass
 
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
@@ -1059,7 +1103,7 @@ def main() -> None:
         sys.stderr.flush()
     except Exception:
         pass
-    if os.name != "nt":
+    if IS_LINUX:
         os._exit(rc)
     sys.exit(rc)
 

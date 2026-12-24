@@ -19,6 +19,9 @@ from core.paths import (
     ARCHIPELAGO_BIN,
     BIN_DIR,
     BIZHAWK_BIN,
+    IS_LINUX,
+    IS_MACOS,
+    IS_WINDOWS,
     MSU_ACTIVE_PATH,
     MSU_DIR,
     POPTRACKER_BIN,
@@ -29,6 +32,7 @@ from core.paths import (
     SCRIPT_DIR,
     SNES9X_BIN,
     SNI_BIN,
+    safe_game_folder_name,
 )
 from game_catalog import SNES_CATALOG
 from rando_sync import DEFAULT_SYNC_DIR, run_sync
@@ -112,6 +116,7 @@ def discover_poptracker_packs() -> list[dict]:
         APP_DIR / "tools" / "poptracker" / "packs",
         Path.home() / "Documents" / "My Games" / "emu" / "poptracker" / "packs",
         Path.home() / "PopTracker" / "packs",
+        Path.home() / "Library" / "Application Support" / "PopTracker" / "packs",
         Path.home() / ".local" / "share" / "PopTracker" / "packs",
         BIN_DIR / "packs",
     ]
@@ -263,29 +268,46 @@ def best_pack_for_game(game: str, packs: list[dict], prefs: dict) -> int:
 
 
 def scan_roms(game_filter: str) -> list[Path]:
-    exts = {".sfc", ".smc", ".nes", ".gb", ".gbc", ".gba", ".z64", ".n64", ".v64", ".md", ".gen", ".chd", ".cue", ".iso", ".pbp"}
+    exts = {
+        ".sfc", ".smc", ".nes", ".gb", ".gbc", ".gba", ".nds",
+        ".z64", ".n64", ".v64", ".md", ".gen", ".sms",
+        ".chd", ".cue", ".iso", ".pbp",
+    }
     dirs: list[Path] = []
     if game_filter == "All SNES Games":
         for g in GAME_FILTERS[1:]:
-            d = APP_DIR / g
-            if d.is_dir():
-                dirs.append(d)
+            d = APP_DIR / safe_game_folder_name(g)
+            try:
+                if d.is_dir():
+                    dirs.append(d)
+            except OSError:
+                pass
         # Also include Desktop ALttP folder if present
         desk_alttp = Path.home() / "Desktop" / "Emulation & Randomizers" / "A Link to the Past Randomizer ROMs"
         if desk_alttp.is_dir():
             dirs.append(desk_alttp)
     else:
-        cand_names = [game_filter]
+        cand_names: list[str] = []
+        for raw_name in (game_filter, safe_game_folder_name(game_filter)):
+            if raw_name and raw_name not in cand_names:
+                cand_names.append(raw_name)
         for entry in SNES_CATALOG:
             if entry.title.lower() == game_filter.lower() or entry.category.lower() == game_filter.lower():
-                if entry.category not in cand_names:
-                    cand_names.append(entry.category)
-                if entry.title not in cand_names:
-                    cand_names.append(entry.title)
+                for candidate in (
+                    entry.category,
+                    safe_game_folder_name(entry.category),
+                    entry.title,
+                    safe_game_folder_name(entry.title),
+                ):
+                    if candidate and candidate not in cand_names:
+                        cand_names.append(candidate)
         for cname in cand_names:
-            d = APP_DIR / cname
-            if d.is_dir() and d not in dirs:
-                dirs.append(d)
+            try:
+                d = APP_DIR / cname
+                if d.is_dir() and d not in dirs:
+                    dirs.append(d)
+            except OSError:
+                continue
         if any("link to the past" in c.lower() for c in cand_names):
             desk_alttp = Path.home() / "Desktop" / "Emulation & Randomizers" / "A Link to the Past Randomizer ROMs"
             if desk_alttp.is_dir():
@@ -332,6 +354,25 @@ def cleanup_msu_links() -> None:
         pass
 
 
+def _link_or_copy_msu_file(src: Path, dst: Path) -> bool:
+    """Create symlink, falling back to hardlink (no admin needed on Windows) or copy."""
+    try:
+        os.symlink(src, dst)
+        return True
+    except OSError:
+        pass
+    try:
+        os.link(src, dst)
+        return True
+    except OSError:
+        pass
+    try:
+        shutil.copy2(src, dst)
+        return True
+    except OSError:
+        return False
+
+
 def apply_msu_pack(rom_path: Path, msu_choice: str) -> None:
     cleanup_msu_links()
     if not msu_choice or msu_choice == "None":
@@ -355,10 +396,14 @@ def apply_msu_pack(rom_path: Path, msu_choice: str) -> None:
     src_msus = [f for f in pack_dir.iterdir() if f.is_file() and f.suffix.lower() == ".msu"]
     if not msu_target.exists():
         if src_msus:
-            os.symlink(src_msus[0], msu_target)
+            if _link_or_copy_msu_file(src_msus[0], msu_target):
+                created.append(str(msu_target))
         else:
-            msu_target.write_bytes(b"")
-        created.append(str(msu_target))
+            try:
+                msu_target.write_bytes(b"")
+                created.append(str(msu_target))
+            except OSError:
+                pass
 
     for f in pack_dir.iterdir():
         if f.is_file() and f.suffix.lower() == ".pcm":
@@ -368,8 +413,8 @@ def apply_msu_pack(rom_path: Path, msu_choice: str) -> None:
             track_num = m.group(1)
             dst = rom_dir / f"{rom_base}-{track_num}.pcm"
             if not dst.exists():
-                os.symlink(f, dst)
-                created.append(str(dst))
+                if _link_or_copy_msu_file(f, dst):
+                    created.append(str(dst))
 
     save_json_file(MSU_ACTIVE_PATH, created)
 
@@ -441,7 +486,7 @@ def preflight_check_launch(
         except OSError as exc:
             errors.append(f"ROM file cannot be read:\n{rom_path}\n({exc})")
 
-    if os.name == "nt":
+    if IS_WINDOWS:
         if emu_key == "snes9x_nwa":
             if not SNES9X_BIN.is_file():
                 errors.append(f"Snes9x-nwa executable not found:\n{SNES9X_BIN}")
@@ -456,10 +501,36 @@ def preflight_check_launch(
         elif emu_key == "bizhawk":
             if not BIZHAWK_BIN.is_file():
                 errors.append(f"BizHawk executable not found:\n{BIZHAWK_BIN}")
+    elif IS_MACOS:
+        if emu_key.startswith("retroarch"):
+            try:
+                from emulator_settings import _detect_macos_retroarch_bin, resolve_logical_path
+                ra_exe = resolve_logical_path("retroarch")
+                if not ra_exe.is_file():
+                    ra_exe = _detect_macos_retroarch_bin()
+            except Exception:
+                ra_exe = Path("/Applications/RetroArch.app/Contents/MacOS/RetroArch")
+            if not ra_exe.is_file() and not shutil.which("retroarch"):
+                errors.append(f"RetroArch not found on macOS:\n{ra_exe}")
+        elif emu_key == "bizhawk":
+            if not BIZHAWK_BIN.exists():
+                errors.append(f"BizHawk not found:\n{BIZHAWK_BIN}")
     else:
         if emu_key.startswith("retroarch"):
-            if not shutil.which("flatpak") and not shutil.which("retroarch"):
-                errors.append("RetroArch not found (neither Flatpak nor native retroarch is installed).")
+            has_fp_ra = False
+            if shutil.which("flatpak"):
+                try:
+                    r = subprocess.run(
+                        ["flatpak", "info", "org.libretro.RetroArch"],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        timeout=3,
+                    )
+                    has_fp_ra = r.returncode == 0
+                except Exception:
+                    pass
+            if not has_fp_ra and not shutil.which("retroarch"):
+                errors.append("RetroArch not found (neither Flatpak org.libretro.RetroArch nor native retroarch is installed).")
         elif emu_key == "bizhawk":
             if not BIZHAWK_BIN.is_file():
                 errors.append(f"BizHawk script not found:\n{BIZHAWK_BIN}")
@@ -490,7 +561,7 @@ def _pid_alive(pid: int) -> bool:
 
 def _graceful_close_kwin_windows(wait_secs: float = 0.6) -> None:
     """Ask KWin to close PopTracker and Archipelago windows cleanly so SDL2/Kivy/Qt exit with no crash report."""
-    if os.name == "nt":
+    if not IS_LINUX or not shutil.which("qdbus6"):
         return
     import tempfile
     js = """
@@ -537,7 +608,7 @@ def _graceful_close_kwin_windows(wait_secs: float = 0.6) -> None:
 
 def terminate_appimage_safely(keyword: str, wait_secs: float = 3.0) -> None:
     """Terminate an AppImage's inner processes bottom-up BEFORE AppRun / FUSE mount so Linux never raises SIGBUS."""
-    if os.name == "nt":
+    if not IS_LINUX:
         return
     kw = keyword.lower()
     self_pid = os.getpid()
@@ -661,9 +732,24 @@ def terminate_appimage_safely(keyword: str, wait_secs: float = 3.0) -> None:
                 pass
 
 
+def _run_quiet(cmd: list[str], timeout: float = 4.0, creationflags: int = 0) -> None:
+    """Run a helper command safely with a timeout, never raising if the binary is absent or slow."""
+    try:
+        kwargs: dict = {
+            "stdout": subprocess.DEVNULL,
+            "stderr": subprocess.DEVNULL,
+            "timeout": timeout,
+        }
+        if IS_WINDOWS and creationflags:
+            kwargs["creationflags"] = creationflags
+        subprocess.run(cmd, **kwargs)
+    except Exception:
+        pass
+
+
 def cleanup_stale_processes() -> None:
     """Terminate leftover zombie SNI, Archipelago, timer, overlay, and snapper processes before launch."""
-    if os.name == "nt":
+    if IS_WINDOWS:
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         for img in (
             "sni.exe",
@@ -673,30 +759,26 @@ def cleanup_stale_processes() -> None:
             "ArchipelagoZelda1Client.exe",
             "ArchipelagoServer.exe",
         ):
-            subprocess.run(
-                ["taskkill", "/F", "/IM", img],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                creationflags=flags,
-            )
+            _run_quiet(["taskkill", "/F", "/IM", img], timeout=5, creationflags=flags)
         _kill_windows_helper_scripts(("rando_timer.py", "ap-overlay.py", "kwin_snap.py"))
         return
 
-    _graceful_close_kwin_windows(wait_secs=0.45)
-    terminate_appimage_safely("archipelago", wait_secs=1.5)
+    if IS_LINUX:
+        _graceful_close_kwin_windows(wait_secs=0.45)
+        terminate_appimage_safely("archipelago", wait_secs=1.5)
+    elif IS_MACOS:
+        _run_quiet(["pkill", "-fi", "[A]rchipelago"], timeout=4)
+
     for pat in (
         "[k]win_snap.py",
         "[r]ando_timer.py",
         "[a]p-overlay.py",
     ):
-        subprocess.run(["pkill", "-fi", pat], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        _run_quiet(["pkill", "-fi", pat], timeout=4)
     # Use exact comm match (-x) for SNI so we NEVER match ArchipelagoSNIClient or its AppImage FUSE wrapper
-    subprocess.run(["pkill", "-x", "sni"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    subprocess.run(
-        ["qdbus6", "org.kde.KWin", "/Scripting", "unloadScript", "snes_rando_timer_pin"],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
+    _run_quiet(["pkill", "-x", "sni"], timeout=4)
+    if IS_LINUX and shutil.which("qdbus6"):
+        _run_quiet(["qdbus6", "org.kde.KWin", "/Scripting", "unloadScript", "snes_rando_timer_pin"], timeout=3)
 
 
 def close_all_apps(sync_dir: Path | str | None = None) -> None:
@@ -704,7 +786,7 @@ def close_all_apps(sync_dir: Path | str | None = None) -> None:
     target_sync = sync_dir or prefs.get("sync_dir") or DEFAULT_SYNC_DIR
     auto_sync = bool(prefs.get("sync_enabled", bool(prefs.get("sync_dir")))) and bool(prefs.get("auto_sync", True))
 
-    if os.name == "nt":
+    if IS_WINDOWS:
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         for img in (
             "snes9x-x64.exe",
@@ -718,7 +800,7 @@ def close_all_apps(sync_dir: Path | str | None = None) -> None:
             "ArchipelagoZelda1Client.exe",
             "ArchipelagoServer.exe",
         ):
-            subprocess.run(["taskkill", "/IM", img], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
+            _run_quiet(["taskkill", "/IM", img], timeout=5, creationflags=flags)
         time.sleep(0.35)
         for img in (
             "snes9x-x64.exe",
@@ -733,7 +815,7 @@ def close_all_apps(sync_dir: Path | str | None = None) -> None:
             "ArchipelagoServer.exe",
             "sni.exe",
         ):
-            subprocess.run(["taskkill", "/F", "/IM", img], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
+            _run_quiet(["taskkill", "/F", "/IM", img], timeout=5, creationflags=flags)
         _kill_windows_helper_scripts(("rando_timer.py", "ap-overlay.py", "kwin_snap.py"))
         # Wait ~500ms after emulator termination so SRAM flushes cleanly to disk before pushing saves
         time.sleep(0.5)
@@ -748,12 +830,16 @@ def close_all_apps(sync_dir: Path | str | None = None) -> None:
             except Exception:
                 pass
         return
-    # Close PopTracker & Archipelago gracefully via KWin first so SDL2/Kivy/Qt exit cleanly without a crash dialog
-    _graceful_close_kwin_windows(wait_secs=0.6)
 
-    # Safely close any remaining Archipelago / PopTracker AppImage children BEFORE their FUSE mount wrapper
-    terminate_appimage_safely("archipelago", wait_secs=2.0)
-    terminate_appimage_safely("poptracker", wait_secs=1.5)
+    if IS_LINUX:
+        # Close PopTracker & Archipelago gracefully via KWin first so SDL2/Kivy/Qt exit cleanly without a crash dialog
+        _graceful_close_kwin_windows(wait_secs=0.6)
+        # Safely close any remaining Archipelago / PopTracker AppImage children BEFORE their FUSE mount wrapper
+        terminate_appimage_safely("archipelago", wait_secs=2.0)
+        terminate_appimage_safely("poptracker", wait_secs=1.5)
+    elif IS_MACOS:
+        _run_quiet(["pkill", "-fi", "[A]rchipelago"], timeout=4)
+        _run_quiet(["pkill", "-fi", "[P]opTracker"], timeout=4)
 
     for pat in (
         "[k]win_snap.py",
@@ -763,19 +849,21 @@ def close_all_apps(sync_dir: Path | str | None = None) -> None:
         "[E]muHawk.exe",
         "[s]nes9x",
     ):
-        subprocess.run(["pkill", "-fi", pat], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        _run_quiet(["pkill", "-fi", pat], timeout=4)
     # Use exact comm match (-x) for SNI so we NEVER match ArchipelagoSNIClient or its AppImage FUSE wrapper
-    subprocess.run(["pkill", "-x", "sni"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    subprocess.run(["flatpak", "kill", "org.libretro.RetroArch"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    subprocess.run(["qdbus6", "org.kde.KWin", "/Scripting", "unloadScript", "snes_rando_timer_pin"],
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    _run_quiet(["pkill", "-x", "sni"], timeout=4)
+    if IS_LINUX and shutil.which("flatpak"):
+        _run_quiet(["flatpak", "kill", "org.libretro.RetroArch"], timeout=4)
+    if IS_LINUX and shutil.which("qdbus6"):
+        _run_quiet(["qdbus6", "org.kde.KWin", "/Scripting", "unloadScript", "snes_rando_timer_pin"], timeout=3)
     marker = APP_DIR / ".taskbar-restore"
     if marker.is_file():
-        subprocess.run(
-            ["qdbus6", "org.kde.plasmashell", "/PlasmaShell", "evaluateScript",
-             "for (var i = 0; i < panelIds.length; i++) panelById(panelIds[i]).hiding = 'none';"],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        )
+        if IS_LINUX and shutil.which("qdbus6"):
+            _run_quiet(
+                ["qdbus6", "org.kde.plasmashell", "/PlasmaShell", "evaluateScript",
+                 "for (var i = 0; i < panelIds.length; i++) panelById(panelIds[i]).hiding = 'none';"],
+                timeout=3,
+            )
         try:
             marker.unlink()
         except OSError:

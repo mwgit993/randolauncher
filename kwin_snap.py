@@ -11,20 +11,21 @@ Supports:
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import time
+from pathlib import Path
 
 PLUGIN_NAME = "snes_rando_deck_snapper"
 PIN_PLUGIN_NAME = "snes_rando_timer_pin"
-_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-_BASE_DIR = (
-    os.path.dirname(_SCRIPT_DIR)
-    if os.path.basename(_SCRIPT_DIR) in ("snes-randomizer-launcher", "randolauncher")
-    and os.path.isdir(os.path.join(os.path.dirname(_SCRIPT_DIR), "A Link to the Past"))
-    else _SCRIPT_DIR
-)
+_SCRIPT_DIR = Path(__file__).resolve().parent
+try:
+    from core.paths import resolve_app_dir
+    _BASE_DIR = str(resolve_app_dir(_SCRIPT_DIR))
+except Exception:
+    _BASE_DIR = str(_SCRIPT_DIR)
 TASKBAR_MARKER = os.path.join(_BASE_DIR, ".taskbar-restore")
 PREFS_FILE = os.path.join(_BASE_DIR, "launcher-prefs.json")
 
@@ -131,6 +132,8 @@ def _win32_find_windows() -> tuple[int | None, int | None]:
             emu_hwnd = hwnd
         elif trk_hwnd is None and proc_name == "poptracker.exe":
             trk_hwnd = hwnd
+        elif proc_name in ("archipelagosniclient.exe", "archipelagobizhawkclient.exe", "archipelagozelda1client.exe", "archipelagotextclient.exe"):
+            user32.ShowWindow(hwnd, 6)  # SW_MINIMIZE so AP client doesn't cover PopTracker/RetroArch
         return True
 
     user32.EnumWindows(WNDENUMPROC(_cb), 0)
@@ -176,6 +179,8 @@ def hide_plasma_panel() -> None:
         except Exception:
             pass
         return
+    if sys.platform == "darwin" or not shutil.which("qdbus6"):
+        return
     try:
         cur = subprocess.check_output(
             ["qdbus6", "org.kde.plasmashell", "/PlasmaShell", "evaluateScript",
@@ -208,6 +213,12 @@ def restore_plasma_panel() -> None:
         except OSError:
             pass
         return
+    if sys.platform == "darwin" or not shutil.which("qdbus6"):
+        try:
+            os.remove(TASKBAR_MARKER)
+        except OSError:
+            pass
+        return
     try:
         subprocess.run(
             ["qdbus6", "org.kde.plasmashell", "/PlasmaShell", "evaluateScript",
@@ -231,28 +242,41 @@ def detect_screen_size() -> tuple[int, int]:
             return int(user32.GetSystemMetrics(0)), int(user32.GetSystemMetrics(1))
         except Exception:
             return 1920, 1080
-    try:
-        out = subprocess.check_output(["kscreen-doctor", "-o"], text=True, stderr=subprocess.DEVNULL, timeout=3)
-        for line in out.splitlines():
-            if "Geometry:" in line:
-                # Example: Geometry: 0,0 1280x800
-                parts = line.split("Geometry:", 1)[1].strip().split()
-                if len(parts) >= 2 and "x" in parts[1]:
-                    w, h = parts[1].split("x", 1)
-                    return int(w), int(h)
-    except Exception:
-        pass
-    try:
-        out = subprocess.check_output(["xrandr"], text=True, stderr=subprocess.DEVNULL, timeout=3)
-        for line in out.splitlines():
-            if " connected" in line:
-                for tok in line.split():
-                    if "x" in tok and "+" in tok:
-                        wh = tok.split("+", 1)[0]
-                        w, h = wh.split("x", 1)
+    if sys.platform == "darwin":
+        try:
+            out = subprocess.check_output(
+                ["osascript", "-e", 'tell application "Finder" to get bounds of window of desktop'],
+                text=True, stderr=subprocess.DEVNULL, timeout=3,
+            ).strip()
+            parts = [int(x.strip()) for x in out.split(",")]
+            if len(parts) == 4 and parts[2] > 0 and parts[3] > 0:
+                return parts[2] - parts[0], parts[3] - parts[1]
+        except Exception:
+            pass
+        return 1440, 900
+    if shutil.which("kscreen-doctor"):
+        try:
+            out = subprocess.check_output(["kscreen-doctor", "-o"], text=True, stderr=subprocess.DEVNULL, timeout=3)
+            for line in out.splitlines():
+                if "Geometry:" in line:
+                    parts = line.split("Geometry:", 1)[1].strip().split()
+                    if len(parts) >= 2 and "x" in parts[1]:
+                        w, h = parts[1].split("x", 1)
                         return int(w), int(h)
-    except Exception:
-        pass
+        except Exception:
+            pass
+    if shutil.which("xrandr"):
+        try:
+            out = subprocess.check_output(["xrandr"], text=True, stderr=subprocess.DEVNULL, timeout=3)
+            for line in out.splitlines():
+                if " connected" in line:
+                    for tok in line.split():
+                        if "x" in tok and "+" in tok:
+                            wh = tok.split("+", 1)[0]
+                            w, h = wh.split("x", 1)
+                            return int(w), int(h)
+        except Exception:
+            pass
     return 1280, 800
 
 
@@ -527,6 +551,8 @@ def snap_once(layout: str = "auto", cover_taskbar: bool = True) -> bool:
             tx, ty, tw, th = geo["trk"]
             _win32_snap_window(trk_hwnd, sx + tx, sy + ty, tw, th)
         return bool(emu_hwnd or trk_hwnd)
+    if sys.platform == "darwin" or not shutil.which("qdbus6"):
+        return False
     script = _build_kwin_js(layout, cover_taskbar=cover_taskbar)
     tmp_path = None
     try:
@@ -557,7 +583,7 @@ def snap_once(layout: str = "auto", cover_taskbar: bool = True) -> bool:
 
 def install_timer_pin() -> bool:
     """Keep a tiny KWin hook loaded so clicking RetroArch/PopTracker immediately re-raises the Timer."""
-    if os.name == "nt":
+    if os.name == "nt" or sys.platform == "darwin" or not shutil.which("qdbus6"):
         return True
     pin_js = """
 (function() {
@@ -597,10 +623,13 @@ def install_timer_pin() -> bool:
 
 
 def unload_timer_pin() -> None:
-    if os.name == "nt":
+    if os.name == "nt" or sys.platform == "darwin" or not shutil.which("qdbus6"):
         return
-    subprocess.run(["qdbus6", "org.kde.KWin", "/Scripting", "unloadScript", PIN_PLUGIN_NAME],
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
+    try:
+        subprocess.run(["qdbus6", "org.kde.KWin", "/Scripting", "unloadScript", PIN_PLUGIN_NAME],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
+    except Exception:
+        pass
 
 
 def snap_watch(layout: str = "auto", cover_taskbar: bool = True, duration: float = 20.0, interval: float = 0.8) -> None:

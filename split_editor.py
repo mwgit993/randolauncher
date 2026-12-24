@@ -7,6 +7,7 @@ and immediately re-snaps open windows via kwin_snap.py.
 """
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -15,16 +16,8 @@ from PySide6.QtCore import QPoint, QRectF, Qt
 from PySide6.QtGui import QColor, QCursor, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QPushButton, QWidget
 
+from core.paths import PREFS_PATH, SNAPPER_PATH
 from kwin_snap import detect_screen_size
-
-SCRIPT_DIR = Path(__file__).resolve().parent
-APP_DIR = (
-    SCRIPT_DIR.parent
-    if SCRIPT_DIR.name in ("snes-randomizer-launcher", "randolauncher") and (SCRIPT_DIR.parent / "A Link to the Past").is_dir()
-    else SCRIPT_DIR
-)
-PREFS_PATH = APP_DIR / "launcher-prefs.json"
-SNAPPER_PATH = SCRIPT_DIR / "kwin_snap.py"
 
 
 def load_prefs() -> dict:
@@ -37,7 +30,10 @@ def load_prefs() -> dict:
 
 
 def save_prefs(data: dict) -> None:
-    PREFS_PATH.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    PREFS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    tmp = PREFS_PATH.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, PREFS_PATH)
 
 
 class SplitEditorOverlay(QWidget):
@@ -280,7 +276,15 @@ def main() -> int:
     app.setApplicationName("snes-rando-split-editor")
     win = SplitEditorOverlay(tracker_on_left=tracker_left, initial_emu_ratio=emu_ratio)
     win.showFullScreen()
-    return app.exec()
+    rc = app.exec()
+    if sys.platform.startswith("linux"):
+        try:
+            sys.stdout.flush()
+            sys.stderr.flush()
+        except Exception:
+            pass
+        os._exit(rc)
+    return rc
 
 
 if __name__ == "__main__":

@@ -6,6 +6,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 from PySide6.QtWidgets import QFileDialog
@@ -34,12 +35,21 @@ EMULATOR_OPTIONS = (
         ("bizhawk", "BizHawk"),
     ]
     if os.name == "nt"
-    else [
-        ("retroarch_bsnes_mercury", "RetroArch — bsnes-mercury (SNI Auto-Tracking, Recommended)"),
-        ("retroarch_bsnes", "RetroArch — bsnes"),
-        ("retroarch_snes9x", "RetroArch — snes9x"),
-        ("bizhawk", "BizHawk (Distrobox)"),
-    ]
+    else (
+        [
+            ("retroarch_bsnes_mercury", "RetroArch — bsnes-mercury (SNI Auto-Tracking, Recommended)"),
+            ("retroarch_bsnes", "RetroArch — bsnes"),
+            ("retroarch_snes9x", "RetroArch — snes9x"),
+            ("bizhawk", "BizHawk"),
+        ]
+        if sys.platform == "darwin"
+        else [
+            ("retroarch_bsnes_mercury", "RetroArch — bsnes-mercury (SNI Auto-Tracking, Recommended)"),
+            ("retroarch_bsnes", "RetroArch — bsnes"),
+            ("retroarch_snes9x", "RetroArch — snes9x"),
+            ("bizhawk", "BizHawk (Distrobox)"),
+        ]
+    )
 )
 
 DARK_QSS = """
@@ -347,33 +357,40 @@ QTabBar::tab:selected {
 
 def pick_file_native(parent, title: str, start_dir: str, qt_filter: str, kdialog_filter: str = "") -> str:
     """Use KDE's native Dolphin file picker (kdialog) on Linux so all drives & Places show up."""
-    kdialog = shutil.which("kdialog")
-    if kdialog and os.name != "nt":
-        try:
-            cmd = [kdialog, "--title", title, "--getopenfilename", start_dir]
-            if kdialog_filter:
-                cmd.append(kdialog_filter)
-            res = subprocess.run(cmd, capture_output=True, text=True)
-            if res.returncode == 0:
-                return res.stdout.strip()
-            return ""
-        except Exception:
-            pass
+    if sys.platform.startswith("linux"):
+        kdialog = shutil.which("kdialog")
+        if kdialog:
+            try:
+                cmd = [kdialog, "--title", title, "--getopenfilename", start_dir]
+                if kdialog_filter:
+                    cmd.append(kdialog_filter)
+                res = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+                if res.returncode == 0:
+                    return res.stdout.strip()
+                return ""
+            except Exception:
+                pass
     path, _ = QFileDialog.getOpenFileName(parent, title, start_dir, qt_filter)
     return path or ""
 
 
 def pick_dir_native(parent, title: str, start_dir: str) -> str:
     """Use KDE's native Dolphin folder picker (kdialog) on Linux so all drives & Places show up."""
-    kdialog = shutil.which("kdialog")
-    if kdialog and os.name != "nt":
-        try:
-            res = subprocess.run([kdialog, "--title", title, "--getexistingdirectory", start_dir], capture_output=True, text=True)
-            if res.returncode == 0:
-                return res.stdout.strip()
-            return ""
-        except Exception:
-            pass
+    if sys.platform.startswith("linux"):
+        kdialog = shutil.which("kdialog")
+        if kdialog:
+            try:
+                res = subprocess.run(
+                    [kdialog, "--title", title, "--getexistingdirectory", start_dir],
+                    capture_output=True,
+                    text=True,
+                    timeout=600,
+                )
+                if res.returncode == 0:
+                    return res.stdout.strip()
+                return ""
+            except Exception:
+                pass
     return QFileDialog.getExistingDirectory(parent, title, start_dir) or ""
 
 

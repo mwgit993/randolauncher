@@ -67,6 +67,9 @@ from core.paths import (
     BIN_DIR,
     BIZHAWK_CMD,
     ICON_PATH,
+    IS_LINUX,
+    IS_MACOS,
+    IS_WINDOWS,
     MSU_ACTIVE_PATH,
     MSU_DIR,
     POPTRACKER_BIN,
@@ -88,9 +91,12 @@ from core.paths import (
     _popen_detached,
     _win_pythonw,
     open_path_native,
+    safe_game_folder_name,
 )
 from emulator_settings import (
     TabbedSettingsDialog,
+    build_retroarch_launch_cmd,
+    libretro_buildbot_platform_slug,
     resolve_emulator_for_host,
     resolve_logical_path,
     write_retroarch_rando_cfg,
@@ -532,7 +538,23 @@ class SNESRandomizerLauncher(QWidget):
         save_json_file(PREFS_PATH, self.prefs)
 
     def _open_rom_folder(self) -> None:
-        target = APP_DIR / self.selected_game if (APP_DIR / self.selected_game).is_dir() else APP_DIR
+        entry = self._find_catalog_entry(self.selected_game)
+        candidates = [
+            safe_game_folder_name(self.selected_game),
+            self.selected_game,
+        ]
+        if entry:
+            candidates.insert(0, safe_game_folder_name(entry.category))
+            candidates.insert(1, entry.category)
+        target = APP_DIR
+        for cname in candidates:
+            try:
+                cand = APP_DIR / cname
+                if cand.is_dir():
+                    target = cand
+                    break
+            except OSError:
+                continue
         open_path_native(str(target))
 
     def _browse_rom(self) -> None:
@@ -540,8 +562,8 @@ class SNESRandomizerLauncher(QWidget):
             self,
             "Select Randomizer ROM",
             str(APP_DIR),
-            "All Retro ROMs (*.sfc *.smc *.nes *.gb *.gbc *.gba *.z64 *.n64 *.v64 *.md *.gen *.chd *.cue *.iso *.pbp);;All Files (*)",
-            "Retro ROMs (*.sfc *.smc *.nes *.gb *.gbc *.gba *.z64 *.n64 *.v64 *.md *.gen *.chd *.cue *.iso *.pbp)|All Files (*)",
+            "All Retro ROMs (*.sfc *.smc *.nes *.gb *.gbc *.gba *.nds *.z64 *.n64 *.v64 *.md *.gen *.sms *.chd *.cue *.iso *.pbp);;All Files (*)",
+            "Retro ROMs (*.sfc *.smc *.nes *.gb *.gbc *.gba *.nds *.z64 *.n64 *.v64 *.md *.gen *.sms *.chd *.cue *.iso *.pbp)|All Files (*)",
         )
         if path:
             p = Path(path)
@@ -882,7 +904,7 @@ class SNESRandomizerLauncher(QWidget):
             subprocess.Popen(emu_cmd, cwd=str(SNES9X_BIN.parent))
         elif emu_key.startswith("retroarch"):
             write_retroarch_rando_cfg(RA_APPEND_CFG, self.prefs)
-            core_ext = ".dll" if os.name == "nt" else ".so"
+            plat_slug, core_ext = libretro_buildbot_platform_slug()
             core_map = {
                 "retroarch_bsnes_mercury": f"bsnes_mercury_balanced_libretro{core_ext}",
                 "retroarch_bsnes": f"bsnes_libretro{core_ext}",
@@ -912,48 +934,49 @@ class SNESRandomizerLauncher(QWidget):
                 core_name = ext_core_map[rom_ext]
             elif entry and entry.console != "SNES":
                 core_name = default_core_for_game(entry)
-                if os.name == "nt" and core_name.endswith(".so"):
-                    core_name = core_name[:-3] + ".dll"
+                if core_name.endswith(".so") and core_ext != ".so":
+                    core_name = core_name[:-3] + core_ext
             else:
                 core_name = core_map.get(emu_key, f"bsnes_mercury_balanced_libretro{core_ext}")
             core_path = RA_CORES_DIR / core_name
             if not core_path.is_file():
-                # Auto-download missing RetroArch core from Libretro buildbot (Windows & Linux)
+                # Auto-download missing RetroArch core from Libretro buildbot (Windows, Linux, macOS)
                 try:
                     import tempfile as _tf
                     import urllib.request
                     RA_CORES_DIR.mkdir(parents=True, exist_ok=True)
                     tmp_zip = Path(_tf.gettempdir()) / f"{core_name}.zip"
-                    plat_slug = "windows/x86_64" if os.name == "nt" else "linux/x86_64"
                     url = f"https://buildbot.libretro.com/nightly/{plat_slug}/latest/{core_name}.zip"
-                    req = urllib.request.Request(url, headers={"User-Agent": "SNES-Randomizer-Launcher"})
+                    req = urllib.request.Request(url, headers={"User-Agent": "Rando-Launcher"})
                     with urllib.request.urlopen(req, timeout=30) as resp:
                         tmp_zip.write_bytes(resp.read())
                     with zipfile.ZipFile(tmp_zip, "r") as zf:
                         zf.extractall(RA_CORES_DIR)
                     tmp_zip.unlink(missing_ok=True)
-                    if os.name != "nt" and core_path.is_file():
+                    if not IS_WINDOWS and core_path.is_file():
                         os.chmod(core_path, 0o755)
                 except Exception:
                     pass
-            if os.name == "nt":
-                ra_exe = resolve_logical_path("retroarch")
-                ra_cmd = [str(ra_exe)]
-            else:
-                ra_cmd = ["flatpak", "run"]
-                if self.prefs.get("bg_gamepad_input", True):
-                    ra_cmd.append("--env=SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS=1")
-                ra_cmd.append("org.libretro.RetroArch")
+            ra_cmd = build_retroarch_launch_cmd(bg_gamepad_input=bool(self.prefs.get("bg_gamepad_input", True)))
             if RA_APPEND_CFG.is_file() and layout_key != "handheld_fullscreen":
                 ra_cmd.extend(["--appendconfig", str(RA_APPEND_CFG)])
             if core_path.is_file():
                 ra_cmd.extend(["-L", str(core_path)])
             if rom_path and rom_path.is_file():
                 ra_cmd.append(str(rom_path))
-            if os.name == "nt":
+            if IS_WINDOWS:
                 subprocess.Popen(ra_cmd, cwd=str(Path(ra_cmd[0]).parent))
             else:
-                subprocess.Popen(ra_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                ra_env = os.environ.copy()
+                if self.prefs.get("bg_gamepad_input", True) and ra_cmd and ra_cmd[0] != "flatpak":
+                    ra_env["SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS"] = "1"
+                subprocess.Popen(
+                    ra_cmd,
+                    env=ra_env,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                )
         else:
             bh_cmd = list(BIZHAWK_CMD)
             if rom_path and rom_path.is_file():
@@ -971,10 +994,13 @@ class SNESRandomizerLauncher(QWidget):
             import tempfile
             win_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
             if use_sni and SNI_BIN.is_file():
-                if os.name == "nt":
-                    subprocess.run(["taskkill", "/F", "/IM", "sni.exe"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=win_flags)
-                else:
-                    subprocess.run(["pkill", "-x", "sni"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                try:
+                    if IS_WINDOWS:
+                        subprocess.run(["taskkill", "/F", "/IM", "sni.exe"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=win_flags, timeout=5)
+                    else:
+                        subprocess.run(["pkill", "-x", "sni"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=4)
+                except Exception:
+                    pass
                 time.sleep(0.2)
                 _popen_detached([str(SNI_BIN)], cwd=str(SNI_BIN.parent))
                 time.sleep(0.4)
@@ -1069,23 +1095,29 @@ class SNESRandomizerLauncher(QWidget):
                 _popen_detached(ov_cmd)
 
             if POPTRACKER_BIN.is_file():
-                if os.name == "nt":
-                    subprocess.run(["taskkill", "/IM", "poptracker.exe"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=win_flags)
-                    time.sleep(0.25)
-                else:
-                    terminate_appimage_safely("poptracker", wait_secs=1.5)
-                    time.sleep(0.15)
+                try:
+                    if IS_WINDOWS:
+                        subprocess.run(["taskkill", "/IM", "poptracker.exe"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=win_flags, timeout=5)
+                        time.sleep(0.25)
+                    elif IS_LINUX:
+                        terminate_appimage_safely("poptracker", wait_secs=1.5)
+                        time.sleep(0.15)
+                    elif IS_MACOS:
+                        subprocess.run(["pkill", "-fi", "[P]opTracker"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=4)
+                        time.sleep(0.2)
+                except Exception:
+                    pass
                 pop_cmd = [str(POPTRACKER_BIN)]
-                if os.name != "nt":
+                if not IS_WINDOWS:
                     if pack and pack.get("variant"):
                         pop_cmd.extend(["--pack-variant", pack["variant"]])
                     if pack and pack.get("path"):
                         pop_cmd.append(pack["path"])
                 pop_env = os.environ.copy()
                 pop_env.pop("VIRTUAL_ENV", None)
-                pop_log = open(os.path.join(tempfile.gettempdir(), "snes-rando-poptracker.log"), "wb")
-                pop_cwd = str(POPTRACKER_BIN.parent) if os.name == "nt" else str(Path.home())
-                _popen_detached(pop_cmd, cwd=pop_cwd, env=pop_env, stdout=pop_log, stderr=subprocess.STDOUT)
+                pop_cwd = str(POPTRACKER_BIN.parent) if IS_WINDOWS else str(Path.home())
+                with open(os.path.join(tempfile.gettempdir(), "snes-rando-poptracker.log"), "wb") as pop_log:
+                    _popen_detached(pop_cmd, cwd=pop_cwd, env=pop_env, stdout=pop_log, stderr=subprocess.STDOUT)
 
             if use_timer and TIMER_PATH.is_file():
                 geo = compute_geometries(self.screen_w, self.screen_h, layout_key)
@@ -1200,7 +1232,7 @@ def main() -> None:
         sys.stderr.flush()
     except Exception:
         pass
-    if os.name != "nt":
+    if IS_LINUX:
         os._exit(rc)
     sys.exit(rc)
 

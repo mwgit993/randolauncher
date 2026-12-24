@@ -15,7 +15,12 @@ echo ""
 
 echo "[1/3] Creating local Python virtual environment (.venv)..."
 python3 -m venv "$BASE_DIR/.venv"
-"$BASE_DIR/.venv/bin/pip" install --upgrade pip PySide6 pyz3r websockets
+"$BASE_DIR/.venv/bin/pip" install --upgrade pip >/dev/null 2>&1 || true
+if [ -f "$REPO_DIR/requirements.txt" ]; then
+    "$BASE_DIR/.venv/bin/pip" install -r "$REPO_DIR/requirements.txt"
+else
+    "$BASE_DIR/.venv/bin/pip" install PySide6 pyz3r websockets Pillow
+fi
 
 echo "[2/3] Creating Desktop & Application Menu shortcuts..."
 mkdir -p "$HOME/.local/share/applications" "$HOME/Desktop"

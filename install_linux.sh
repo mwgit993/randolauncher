@@ -43,9 +43,12 @@ if [[ "$SHORTCUTS_ONLY" == false ]]; then
     fi
 fi
 
-# Resolve Python binary for .desktop Exec= (prefer repo .venv, fallback to system python3)
+# Resolve Python binary for .desktop Exec= (prefer repo .venv, then parent .venv, fallback to system python3)
+PARENT_VENV_PYTHON="$(dirname "$REPO_DIR")/.venv/bin/python"
 if [[ -x "$VENV_PYTHON" ]]; then
     EXEC_PYTHON="$VENV_PYTHON"
+elif [[ -x "$PARENT_VENV_PYTHON" ]]; then
+    EXEC_PYTHON="$PARENT_VENV_PYTHON"
 else
     EXEC_PYTHON="$(command -v python3)"
 fi

@@ -39,8 +39,20 @@ ask_yesno() {
     fi
 }
 
+resolve_venv_dir() {
+    if [[ -x "$REPO_DIR/.venv/bin/python" ]]; then
+        echo "$REPO_DIR/.venv"
+    elif [[ -x "$(dirname "$REPO_DIR")/.venv/bin/python" ]]; then
+        echo "$(dirname "$REPO_DIR")/.venv"
+    else
+        echo "$REPO_DIR/.venv"
+    fi
+}
+
 launch_app() {
-    local py="$REPO_DIR/.venv/bin/python"
+    local vdir
+    vdir="$(resolve_venv_dir)"
+    local py="$vdir/bin/python"
     [[ -x "$py" ]] || py="$(command -v python3)"
     nohup "$py" "$REPO_DIR/rando_launcher.py" >/dev/null 2>&1 &
 }
@@ -48,17 +60,19 @@ launch_app() {
 post_update_sync() {
     local old_head="${1:-}"
     local new_head="${2:-}"
+    local vdir
+    vdir="$(resolve_venv_dir)"
 
     # Ensure venv exists and install/update requirements when changed (or venv missing)
-    if [[ ! -x "$REPO_DIR/.venv/bin/python" ]]; then
+    if [[ ! -x "$vdir/bin/python" ]]; then
         "$REPO_DIR/install_linux.sh" >/dev/null 2>&1 || true
         return
     fi
 
     if [[ -f "$REPO_DIR/requirements.txt" ]]; then
         if [[ -z "$old_head" || -z "$new_head" ]] || git diff --name-only "$old_head" "$new_head" | grep -qx "requirements.txt"; then
-            if [[ -x "$REPO_DIR/.venv/bin/pip" ]]; then
-                "$REPO_DIR/.venv/bin/pip" install -r "$REPO_DIR/requirements.txt" >/dev/null 2>&1 || true
+            if [[ -x "$vdir/bin/pip" ]]; then
+                "$vdir/bin/pip" install -r "$REPO_DIR/requirements.txt" >/dev/null 2>&1 || true
             fi
         fi
     fi

@@ -14,9 +14,11 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import platform
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import threading
@@ -46,6 +48,18 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from core.paths import (
+    APP_DIR,
+    BIN_DIR,
+    IS_LINUX,
+    IS_MACOS,
+    IS_WINDOWS,
+    POPTRACKER_BIN,
+    SCRIPT_DIR,
+    SNES9X_BIN,
+    SNI_BIN,
+    open_path_native,
+)
 from seed_roller import (
     ROLLER_SPECS,
     _update_ap_host_yaml_rom,
@@ -53,22 +67,6 @@ from seed_roller import (
     load_roller_prefs,
     save_roller_prefs,
 )
-
-SCRIPT_DIR = Path(__file__).resolve().parent
-APP_DIR = (
-    SCRIPT_DIR.parent
-    if SCRIPT_DIR.name in ("snes-randomizer-launcher", "randolauncher") and (SCRIPT_DIR.parent / "A Link to the Past").is_dir()
-    else SCRIPT_DIR
-)
-BIN_DIR = APP_DIR / "bin"
-if os.name == "nt":
-    POPTRACKER_BIN = APP_DIR / "tools" / "poptracker" / "poptracker.exe"
-    SNI_BIN = APP_DIR / "tools" / "sni" / "sni.exe"
-    SNES9X_BIN = APP_DIR / "tools" / "snes9x-1.63-nwa-win32-x64" / "snes9x-x64.exe"
-else:
-    POPTRACKER_BIN = BIN_DIR / "PopTracker.AppImage"
-    SNI_BIN = BIN_DIR / "sni"
-    SNES9X_BIN = BIN_DIR / "snes9x"
 
 
 # ---------------------------------------------------------------------------
@@ -82,8 +80,8 @@ def pick_file_native(
     qt_filter: str,
     kdialog_filter: str | None = None,
 ) -> str:
-    """Open native KDE Dolphin file picker via kdialog when available, else QFileDialog."""
-    if shutil.which("kdialog"):
+    """Open native KDE Dolphin file picker via kdialog on Linux when available, else QFileDialog."""
+    if IS_LINUX and shutil.which("kdialog"):
         cmd = ["kdialog", "--title", title, "--getopenfilename", start_dir]
         if kdialog_filter:
             cmd.append(kdialog_filter)
@@ -105,8 +103,8 @@ def pick_files_native(
     qt_filter: str,
     kdialog_filter: str | None = None,
 ) -> list[str]:
-    """Open native KDE Dolphin multi-file picker via kdialog when available, else QFileDialog."""
-    if shutil.which("kdialog"):
+    """Open native KDE Dolphin multi-file picker via kdialog on Linux when available, else QFileDialog."""
+    if IS_LINUX and shutil.which("kdialog"):
         cmd = ["kdialog", "--title", title, "--multiple", "--separate-output", "--getopenfilename", start_dir]
         if kdialog_filter:
             cmd.append(kdialog_filter)
@@ -122,8 +120,8 @@ def pick_files_native(
 
 
 def pick_dir_native(parent, title: str, start_dir: str) -> str:
-    """Open native KDE Dolphin folder picker via kdialog when available, else QFileDialog."""
-    if shutil.which("kdialog"):
+    """Open native KDE Dolphin folder picker via kdialog on Linux when available, else QFileDialog."""
+    if IS_LINUX and shutil.which("kdialog"):
         try:
             res = subprocess.run(
                 ["kdialog", "--title", title, "--getexistingdirectory", start_dir],
@@ -657,10 +655,10 @@ def check_tools_status() -> list[ToolStatus]:
     """Check whether RetroArch, PopTracker, SNI, and Archipelago are installed and ready."""
     results: list[ToolStatus] = []
 
-    # 1. Emulator (Snes9x-nwa on Windows / RetroArch on Linux)
+    # 1. Emulator (RetroArch on Windows / macOS / Linux)
     ra_ok = False
     ra_detail = "Not installed"
-    if os.name == "nt":
+    if IS_WINDOWS:
         try:
             from emulator_settings import (
                 _detect_windows_retroarch_dir,
@@ -684,6 +682,30 @@ def check_tools_status() -> list[ToolStatus]:
         if ra_exe.is_file():
             ra_ok = True
             ra_detail = f"Ready ({ra_exe})"
+        results.append(
+            ToolStatus(
+                key="retroarch",
+                name="RetroArch",
+                ok=ra_ok,
+                detail=ra_detail,
+                action_label="Download" if not ra_ok else "",
+                download_url="https://www.retroarch.com/?page=platforms",
+            )
+        )
+    elif IS_MACOS:
+        try:
+            from emulator_settings import _detect_macos_retroarch_bin, resolve_logical_path
+            ra_exe = resolve_logical_path("retroarch")
+            if not ra_exe.is_file():
+                ra_exe = _detect_macos_retroarch_bin()
+        except Exception:
+            ra_exe = Path("/Applications/RetroArch.app/Contents/MacOS/RetroArch")
+        if ra_exe.is_file():
+            ra_ok = True
+            ra_detail = f"Ready ({ra_exe})"
+        elif shutil.which("retroarch"):
+            ra_ok = True
+            ra_detail = f"Ready ({shutil.which('retroarch')})"
         results.append(
             ToolStatus(
                 key="retroarch",
@@ -800,9 +822,30 @@ def _download_github_release_asset(repo: str, name_matcher: Callable[[str], bool
     return tmp_dl
 
 
+def _merge_move_tree(src_dir: Path, dst_dir: Path) -> None:
+    """Move all entries from src_dir into dst_dir, overwriting existing files cleanly (avoids WinError 183)."""
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    for item in list(src_dir.iterdir()):
+        target = dst_dir / item.name
+        if item.is_dir():
+            _merge_move_tree(item, target)
+            try:
+                item.rmdir()
+            except OSError:
+                pass
+        else:
+            if target.exists() or target.is_symlink():
+                target.unlink()
+            shutil.move(str(item), str(target))
+    try:
+        src_dir.rmdir()
+    except OSError:
+        pass
+
+
 def install_tool_sync(key: str, on_progress=None) -> str:
-    """Download/install a missing tool for the current OS and return a status message."""
-    if os.name == "nt":
+    """Download/install a missing tool for the current OS (Windows, macOS, or Linux)."""
+    if IS_WINDOWS:
         if key == "poptracker":
             pt_dir = APP_DIR / "tools" / "poptracker"
             tmp = _download_github_release_asset(
@@ -815,12 +858,9 @@ def install_tool_sync(key: str, on_progress=None) -> str:
             with zipfile.ZipFile(tmp, "r") as zf:
                 zf.extractall(pt_dir)
             tmp.unlink(missing_ok=True)
-            # Flatten if extracted into a single nested folder
             children = [p for p in pt_dir.iterdir() if p.is_dir() and (p / "poptracker.exe").is_file()]
             if children:
-                for item in children[0].iterdir():
-                    shutil.move(str(item), str(pt_dir / item.name))
-                children[0].rmdir()
+                _merge_move_tree(children[0], pt_dir)
             return f"Installed PopTracker to {POPTRACKER_BIN}"
 
         if key == "sni":
@@ -837,9 +877,7 @@ def install_tool_sync(key: str, on_progress=None) -> str:
             tmp.unlink(missing_ok=True)
             children = [p for p in sni_dir.iterdir() if p.is_dir() and (p / "sni.exe").is_file()]
             if children:
-                for item in children[0].iterdir():
-                    shutil.move(str(item), str(sni_dir / item.name))
-                children[0].rmdir()
+                _merge_move_tree(children[0], sni_dir)
             return f"Installed SNI to {SNI_BIN}"
 
         if key == "archipelago":
@@ -852,6 +890,8 @@ def install_tool_sync(key: str, on_progress=None) -> str:
                 on_progress=on_progress,
             )
             dest = dl_dir / tmp.name.removeprefix(".dl_")
+            if dest.exists():
+                dest.unlink()
             shutil.move(str(tmp), str(dest))
             os.startfile(str(dest))
             return f"Downloaded Windows installer to {dest} and launched it — finish setup, then click Re-Check."
@@ -889,6 +929,101 @@ def install_tool_sync(key: str, on_progress=None) -> str:
             shutil.move(str(tmp_dl), str(dest))
             os.startfile(str(dest))
             return f"Downloaded RetroArch {ver} installer to {dest} and launched it — finish setup, then click Re-Check."
+
+        raise ValueError(f"Unknown tool key: {key}")
+
+    if IS_MACOS:
+        dl_dir = Path.home() / "Downloads"
+        dl_dir.mkdir(parents=True, exist_ok=True)
+        arch_tok = "arm64" if "arm" in platform.machine().lower() else "amd64"
+
+        if key == "poptracker":
+            tmp = _download_github_release_asset(
+                "black-sliver/PopTracker",
+                lambda n: ("macos" in n.lower() or "osx" in n.lower() or "darwin" in n.lower())
+                and n.lower().endswith((".dmg", ".zip", ".tar.gz")),
+                dl_dir / "PopTracker-macOS",
+                on_progress=on_progress,
+            )
+            dest = dl_dir / tmp.name.removeprefix(".dl_")
+            if dest.exists():
+                dest.unlink()
+            shutil.move(str(tmp), str(dest))
+            open_path_native(str(dest))
+            return f"Downloaded PopTracker to {dest} and opened it — drag PopTracker.app into /Applications, then click Re-Check."
+
+        if key == "sni":
+            tmp = _download_github_release_asset(
+                "alttpo/sni",
+                lambda n: f"darwin-{arch_tok}" in n.lower() and n.lower().endswith((".tar.gz", ".tar.xz", ".zip")),
+                BIN_DIR / "sni_mac.archive",
+                on_progress=on_progress,
+            )
+            sni_dir = APP_DIR / "tools" / "sni"
+            sni_dir.mkdir(parents=True, exist_ok=True)
+            if tmp.name.lower().endswith(".zip"):
+                with zipfile.ZipFile(tmp, "r") as zf:
+                    zf.extractall(sni_dir)
+            else:
+                with tarfile.open(tmp, "r:*") as tf:
+                    tf.extractall(sni_dir)
+            tmp.unlink(missing_ok=True)
+            found = next((p for p in sni_dir.rglob("sni") if p.is_file()), None)
+            if not found:
+                raise RuntimeError("Downloaded SNI archive did not contain 'sni' binary.")
+            os.chmod(found, 0o755)
+            BIN_DIR.mkdir(parents=True, exist_ok=True)
+            if SNI_BIN.exists() or SNI_BIN.is_symlink():
+                SNI_BIN.unlink()
+            SNI_BIN.symlink_to(found)
+            return f"Installed SNI to {SNI_BIN}"
+
+        if key == "archipelago":
+            tmp = _download_github_release_asset(
+                "ArchipelagoMW/Archipelago",
+                lambda n: ("macos" in n.lower() or "darwin" in n.lower() or "osx" in n.lower())
+                and n.lower().endswith((".dmg", ".pkg", ".zip")),
+                dl_dir / "Archipelago-macOS.dmg",
+                on_progress=on_progress,
+            )
+            dest = dl_dir / tmp.name.removeprefix(".dl_")
+            if dest.exists():
+                dest.unlink()
+            shutil.move(str(tmp), str(dest))
+            open_path_native(str(dest))
+            return f"Downloaded Archipelago to {dest} and opened it — drag Archipelago.app into /Applications, then click Re-Check."
+
+        if key == "retroarch":
+            req = urllib.request.Request(
+                "https://api.github.com/repos/libretro/RetroArch/releases/latest",
+                headers={"User-Agent": "Rando-Launcher"},
+            )
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                rel = json.loads(resp.read().decode("utf-8"))
+            ver = str(rel.get("tag_name", "")).lstrip("v")
+            if not ver:
+                raise RuntimeError("Could not determine latest RetroArch version.")
+            dmg_url = f"https://buildbot.libretro.com/stable/{ver}/apple/osx/universal/RetroArch_Metal.dmg"
+            dest = dl_dir / f"RetroArch-{ver}-Metal.dmg"
+            tmp_dl = dl_dir / f".dl_RetroArch-{ver}-Metal.dmg"
+            req2 = urllib.request.Request(dmg_url, headers={"User-Agent": "Rando-Launcher"})
+            with urllib.request.urlopen(req2, timeout=300) as resp:
+                total = int(resp.headers.get("Content-Length") or 0)
+                done = 0
+                with open(tmp_dl, "wb") as fh:
+                    while True:
+                        chunk = resp.read(65536)
+                        if not chunk:
+                            break
+                        fh.write(chunk)
+                        done += len(chunk)
+                        if on_progress and total > 0:
+                            on_progress(int(done * 100 / total))
+            if dest.exists():
+                dest.unlink()
+            shutil.move(str(tmp_dl), str(dest))
+            open_path_native(str(dest))
+            return f"Downloaded RetroArch {ver} Metal DMG to {dest} — drag RetroArch.app into /Applications, then click Re-Check."
 
         raise ValueError(f"Unknown tool key: {key}")
 

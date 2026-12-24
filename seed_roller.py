@@ -18,30 +18,41 @@ import copy
 import datetime
 import json
 import os
+import queue
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
+import threading
 import time
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from core.paths import IS_LINUX, IS_MACOS, IS_WINDOWS, resolve_app_dir, safe_game_folder_name
+
 SCRIPT_DIR = Path(__file__).resolve().parent
-APP_DIR = (
-    SCRIPT_DIR.parent
-    if SCRIPT_DIR.name in ("snes-randomizer-launcher", "randolauncher") and (SCRIPT_DIR.parent / "A Link to the Past").is_dir()
-    else SCRIPT_DIR
-)
+APP_DIR = resolve_app_dir(SCRIPT_DIR)
 ROLLER_PREFS_PATH = APP_DIR / "roller-prefs.json"
 PRESETS_TRACKED_PATH = SCRIPT_DIR / "alttpr-presets.json"
 PRESETS_DECK_PATH = APP_DIR / "alttpr-presets-deck.json"
-AP_DATA_DIR = (
-    Path(r"C:\ProgramData\Archipelago")
-    if os.name == "nt"
-    else Path.home() / ".local" / "share" / "Archipelago"
-)
+
+
+def _detect_ap_data_dir() -> Path:
+    if IS_WINDOWS:
+        return Path(r"C:\ProgramData\Archipelago")
+    if IS_MACOS:
+        mac_dir = Path.home() / "Library" / "Application Support" / "Archipelago"
+        xdg_dir = Path.home() / ".local" / "share" / "Archipelago"
+        if mac_dir.is_dir() or not xdg_dir.is_dir():
+            return mac_dir
+        return xdg_dir
+    return Path.home() / ".local" / "share" / "Archipelago"
+
+
+AP_DATA_DIR = _detect_ap_data_dir()
 AP_HOST_YAML = AP_DATA_DIR / "host.yaml"
 AP_TEMPLATES_DIR = AP_DATA_DIR / "Players" / "Templates"
 AP_WORLDS_DIR = AP_DATA_DIR / "worlds"
@@ -99,13 +110,24 @@ class GameRollerSpec:
 
 
 def find_archipelago_appimage() -> Path | None:
-    if os.name == "nt":
+    if IS_WINDOWS:
         candidates = [
             Path(r"C:\ProgramData\Archipelago\ArchipelagoLauncher.exe"),
             Path(r"C:\ProgramData\Archipelago\ArchipelagoSNIClient.exe"),
             Path(r"C:\ProgramData\Archipelago\ArchipelagoGenerate.exe"),
             Path(r"C:\Program Files\Archipelago\ArchipelagoLauncher.exe"),
             APP_DIR / "tools" / "Archipelago" / "ArchipelagoLauncher.exe",
+        ]
+        for c in candidates:
+            if c.is_file():
+                return c
+        return None
+    if IS_MACOS:
+        candidates = [
+            Path("/Applications/Archipelago.app/Contents/MacOS/ArchipelagoLauncher"),
+            Path.home() / "Applications" / "Archipelago.app" / "Contents" / "MacOS" / "ArchipelagoLauncher",
+            Path("/Applications/Archipelago.app/Contents/MacOS/Archipelago"),
+            Path.home() / "Applications" / "Archipelago.app" / "Contents" / "MacOS" / "Archipelago",
         ]
         for c in candidates:
             if c.is_file():
@@ -3060,10 +3082,13 @@ def _roll_archipelago_sync(
             else:
                 patch_cmd = [str(client_exe), "--nogui", str(patch_file)]
         else:
-            # Prepend a no-op xdg-open shim on PATH so Archipelago doesn't try to auto-launch the temp ROM
+            # Prepend no-op opener shims on PATH so Archipelago doesn't auto-launch the temp ROM
             noop_bin = tmp / "noop_bin"
             noop_bin.mkdir(exist_ok=True)
-            for cmd_name in ("xdg-open", "kde-open", "kde-open5", "kioclient", "kioclient5", "kioclient6"):
+            shim_names = ["xdg-open", "kde-open", "kde-open5", "kioclient", "kioclient5", "kioclient6"]
+            if IS_MACOS:
+                shim_names.append("open")
+            for cmd_name in shim_names:
                 shim = noop_bin / cmd_name
                 shim.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
                 os.chmod(shim, 0o755)
@@ -3084,15 +3109,38 @@ def _roll_archipelago_sync(
         )
         patched_rom_path: Path | None = None
         captured_lines: list[str] = []
+        line_q: queue.Queue[str | None] = queue.Queue()
+
+        def _drain_stdout() -> None:
+            try:
+                assert proc.stdout is not None
+                for ln in iter(proc.stdout.readline, ""):
+                    line_q.put(ln)
+            except Exception:
+                pass
+            finally:
+                line_q.put(None)
+
+        reader = threading.Thread(target=_drain_stdout, daemon=True)
+        reader.start()
+        eof_seen = False
         deadline = time.monotonic() + 60.0
         try:
-            assert proc.stdout is not None
             while time.monotonic() < deadline:
-                line = proc.stdout.readline()
-                if not line:
+                try:
+                    line = line_q.get(timeout=0.15)
+                except queue.Empty:
+                    found_roms = _find_patched_roms(extract_dir)
+                    if found_roms and found_roms[0].stat().st_size > 16384:
+                        patched_rom_path = found_roms[0]
+                        break
+                    if eof_seen or proc.poll() is not None:
+                        break
+                    continue
+                if line is None:
+                    eof_seen = True
                     if proc.poll() is not None:
                         break
-                    time.sleep(0.05)
                     continue
                 s = line.strip()
                 if s:
@@ -3115,6 +3163,11 @@ def _roll_archipelago_sync(
                     proc.wait(timeout=3)
                 except subprocess.TimeoutExpired:
                     proc.kill()
+            if proc.stdout is not None:
+                try:
+                    proc.stdout.close()
+                except Exception:
+                    pass
 
         if patched_rom_path is None:
             found_roms = _find_patched_roms(extract_dir)
@@ -3190,7 +3243,7 @@ def roll_game_seed(
         raise ValueError(f"Seed rolling is not supported for '{game_id}'.")
 
     clean_roms = _normalize_base_roms(base_roms)
-    dest_dir = output_dir or (APP_DIR / spec.title)
+    dest_dir = output_dir or (APP_DIR / safe_game_folder_name(spec.title))
     if spec.backend == "alttpr":
         return asyncio.run(
             _roll_alttpr_async(

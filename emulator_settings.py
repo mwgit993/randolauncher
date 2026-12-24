@@ -3,8 +3,10 @@
 
 import json
 import os
+import platform
 import shutil
 import subprocess
+import sys
 import urllib.request
 from pathlib import Path
 
@@ -27,9 +29,22 @@ from PySide6.QtWidgets import (
 )
 
 APP_DIR = Path(__file__).resolve().parent
+_PARENT_MARKERS = (
+    "A Link to the Past",
+    "launcher-prefs.json",
+    "machine_paths.json",
+    "roller-prefs.json",
+    "tools",
+    "bin",
+    ".venv",
+    "Rando Launcher.exe",
+    "Install-Windows.bat",
+    "install-linux.sh",
+)
 BASE_DIR = (
     APP_DIR.parent
-    if APP_DIR.name in ("snes-randomizer-launcher", "randolauncher") and (APP_DIR.parent / "A Link to the Past").is_dir()
+    if APP_DIR.name in ("snes-randomizer-launcher", "randolauncher")
+    and any((APP_DIR.parent / m).exists() for m in _PARENT_MARKERS)
     else APP_DIR
 )
 MACHINE_PATHS_FILE = BASE_DIR / "machine_paths.json"
@@ -46,9 +61,11 @@ LOGICAL_EMULATOR_KEYS = (
 
 
 def detect_os_profile() -> str:
-    """Return the logical OS/device profile: 'windows', 'steamos', 'bazzite', or 'linux'."""
+    """Return the logical OS/device profile: 'windows', 'macos', 'steamos', 'bazzite', or 'linux'."""
     if os.name == "nt":
         return "windows"
+    if sys.platform == "darwin":
+        return "macos"
     try:
         os_rel = Path("/etc/os-release").read_text(encoding="utf-8", errors="ignore").lower()
     except OSError:
@@ -58,6 +75,77 @@ def detect_os_profile() -> str:
     if "steamos" in os_rel or "steamdeck" in os_rel or os.environ.get("USER") == "deck":
         return "steamos"
     return "linux"
+
+
+def _detect_macos_retroarch_bin() -> Path:
+    for cand in (
+        Path("/Applications/RetroArch.app/Contents/MacOS/RetroArch"),
+        Path.home() / "Applications" / "RetroArch.app" / "Contents" / "MacOS" / "RetroArch",
+    ):
+        if cand.is_file():
+            return cand
+    which_ra = shutil.which("retroarch")
+    return Path(which_ra) if which_ra else Path("/Applications/RetroArch.app/Contents/MacOS/RetroArch")
+
+
+def _detect_linux_retroarch_root() -> Path:
+    """Detect whether RetroArch uses Flatpak config dir or native ~/.config/retroarch."""
+    fp_root = Path.home() / ".var" / "app" / "org.libretro.RetroArch" / "config" / "retroarch"
+    native_root = Path.home() / ".config" / "retroarch"
+    if fp_root.is_dir():
+        return fp_root
+    if native_root.is_dir() and shutil.which("retroarch"):
+        return native_root
+    return fp_root if shutil.which("flatpak") else native_root
+
+
+def build_retroarch_launch_cmd(bg_gamepad_input: bool = True) -> list[str]:
+    """Build the OS-appropriate RetroArch base command (Windows, macOS, Linux Flatpak or native)."""
+    if os.name == "nt":
+        ra_exe = resolve_logical_path("retroarch")
+        return [str(ra_exe)]
+    if sys.platform == "darwin":
+        ra_exe = resolve_logical_path("retroarch")
+        if not ra_exe.is_file():
+            ra_exe = _detect_macos_retroarch_bin()
+        return [str(ra_exe)]
+    # Linux: prefer Flatpak if installed, otherwise native retroarch binary
+    configured = str(resolve_logical_path("retroarch"))
+    if configured.startswith("flatpak:") or (shutil.which("flatpak") and not Path(configured).is_file()):
+        has_fp_ra = False
+        if shutil.which("flatpak"):
+            try:
+                r = subprocess.run(
+                    ["flatpak", "info", "org.libretro.RetroArch"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=3,
+                )
+                has_fp_ra = r.returncode == 0
+            except Exception:
+                pass
+        if has_fp_ra or not shutil.which("retroarch"):
+            cmd = ["flatpak", "run"]
+            if bg_gamepad_input:
+                cmd.append("--env=SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS=1")
+            cmd.append("org.libretro.RetroArch")
+            return cmd
+    native = shutil.which("retroarch") or (configured if Path(configured).is_file() else "retroarch")
+    return [native]
+
+
+def libretro_buildbot_platform_slug() -> tuple[str, str]:
+    """Return (buildbot_platform_slug, core_extension) for Windows, macOS (arm64/x86_64), or Linux."""
+    arch = platform.machine().lower()
+    if os.name == "nt":
+        return "windows/x86_64", ".dll"
+    if sys.platform == "darwin":
+        if "arm" in arch or "aarch64" in arch:
+            return "apple/osx/arm64", ".dylib"
+        return "apple/osx/x86_64", ".dylib"
+    if "aarch64" in arch or "arm64" in arch:
+        return "linux/aarch64", ".so"
+    return "linux/x86_64", ".so"
 
 
 def _detect_windows_retroarch_dir() -> Path:
@@ -92,7 +180,9 @@ def _detect_default_saves_dir(profile: str) -> str:
                 if cand.is_dir():
                     return str(cand)
         return str(ra_saves)
-    return str(Path.home() / ".var" / "app" / "org.libretro.RetroArch" / "config" / "retroarch" / "saves")
+    if profile == "macos":
+        return str(Path.home() / "Library" / "Application Support" / "RetroArch" / "saves")
+    return str(_detect_linux_retroarch_root() / "saves")
 
 
 def _detect_default_packs_dir(profile: str) -> str:
@@ -101,6 +191,11 @@ def _detect_default_packs_dir(profile: str) -> str:
         if local_tools.is_dir():
             return str(local_tools)
         return str(Path.home() / "Documents" / "My Games" / "emu" / "poptracker" / "packs")
+    if profile == "macos":
+        mac_packs = Path.home() / "Library" / "Application Support" / "PopTracker" / "packs"
+        if mac_packs.is_dir():
+            return str(mac_packs)
+        return str(Path.home() / "PopTracker" / "packs")
     return str(Path.home() / "PopTracker" / "packs")
 
 
@@ -109,6 +204,11 @@ def _detect_default_archipelago(profile: str) -> str:
         cands = [
             Path(r"C:\ProgramData\Archipelago\ArchipelagoSNIClient.exe"),
             Path(r"C:\ProgramData\Archipelago\ArchipelagoLauncher.exe"),
+        ]
+    elif profile == "macos":
+        cands = [
+            Path("/Applications/Archipelago.app/Contents/MacOS/ArchipelagoLauncher"),
+            Path.home() / "Applications" / "Archipelago.app" / "Contents" / "MacOS" / "ArchipelagoLauncher",
         ]
     else:
         cands = [
@@ -141,11 +241,35 @@ def default_machine_paths(profile: str | None = None) -> dict[str, str]:
             "saves_dir": _detect_default_saves_dir(prof),
             "sync_dir": str(Path.home() / "Documents" / "Rando Sync"),
         }
-    ra_cfg_root = Path.home() / ".var" / "app" / "org.libretro.RetroArch" / "config" / "retroarch"
+    if prof == "macos":
+        mac_sup = Path.home() / "Library" / "Application Support"
+        ra_cfg_root = mac_sup / "RetroArch"
+        bin_dir = BASE_DIR / "bin"
+        pt_cands = [
+            Path("/Applications/PopTracker.app/Contents/MacOS/PopTracker"),
+            Path.home() / "Applications" / "PopTracker.app" / "Contents" / "MacOS" / "PopTracker",
+            bin_dir / "poptracker",
+        ]
+        pt_bin = next((p for p in pt_cands if p.is_file()), pt_cands[0])
+        return {
+            "snes9x_nwa": "/Applications/Snes9x.app/Contents/MacOS/Snes9x",
+            "retroarch": str(_detect_macos_retroarch_bin()),
+            "retroarch_cores": str(ra_cfg_root / "cores"),
+            "retroarch_shaders": str(ra_cfg_root / "shaders" / "shaders_slang"),
+            "bizhawk": "/Applications/BizHawk.app",
+            "poptracker": str(pt_bin),
+            "poptracker_packs": _detect_default_packs_dir(prof),
+            "poptracker_cfg": str(mac_sup / "PopTracker" / "PopTracker.json"),
+            "sni": str(bin_dir / "sni"),
+            "archipelago": _detect_default_archipelago(prof),
+            "saves_dir": _detect_default_saves_dir(prof),
+            "sync_dir": str(Path.home() / "Documents" / "Rando Sync"),
+        }
+    ra_cfg_root = _detect_linux_retroarch_root()
     bin_dir = BASE_DIR / "bin"
     return {
         "snes9x_nwa": str(bin_dir / "snes9x"),
-        "retroarch": shutil.which("retroarch") or "flatpak:org.libretro.RetroArch",
+        "retroarch": "flatpak:org.libretro.RetroArch" if shutil.which("flatpak") else (shutil.which("retroarch") or "retroarch"),
         "retroarch_cores": str(ra_cfg_root / "cores"),
         "retroarch_shaders": str(ra_cfg_root / "shaders" / "shaders_slang"),
         "bizhawk": str(Path.home() / "Games" / "BizHawk" / "EmuHawkMono.sh"),
@@ -383,7 +507,7 @@ def write_retroarch_rando_cfg(cfg_path: Path, prefs: dict) -> None:
         f'video_shader_enable = "{"true" if use_shader else "false"}"',
     ]
     if use_shader and shader_path:
-        lines.append(f'video_shader = "{shader_path}"')
+        lines.append(f'video_shader = "{shader_path.as_posix()}"')
 
     lines.extend([
         f'rewind_enable = "{rewind}"',
@@ -695,17 +819,15 @@ class TabbedSettingsDialog(QDialog):
 
         btn_ra_in = QPushButton("Open RetroArch for Custom Button Remapping...")
         def _open_ra_remap() -> None:
+            cmd = build_retroarch_launch_cmd(bg_gamepad_input=False)
             if os.name == "nt":
-                ra_exe = resolve_logical_path("retroarch")
-                if ra_exe.is_file():
-                    subprocess.Popen([str(ra_exe)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                if cmd and Path(cmd[0]).is_file():
+                    subprocess.Popen(cmd, cwd=str(Path(cmd[0]).parent), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             else:
-                subprocess.Popen(
-                    ["flatpak", "run", "org.libretro.RetroArch"],
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    start_new_session=True,
-                )
+                try:
+                    subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                except Exception:
+                    pass
         btn_ra_in.clicked.connect(_open_ra_remap)
         i_lay.addWidget(btn_ra_in)
         i_lay.addStretch(1)

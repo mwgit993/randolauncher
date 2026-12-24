@@ -39,15 +39,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from core.paths import APP_DIR, IS_MACOS, IS_WINDOWS, POPTRACKER_BIN, PREFS_PATH, SCRIPT_DIR
 from seed_roller import can_roll_game
 
-SCRIPT_DIR = Path(__file__).resolve().parent
-APP_DIR = (
-    SCRIPT_DIR.parent
-    if SCRIPT_DIR.name in ("snes-randomizer-launcher", "randolauncher") and (SCRIPT_DIR.parent / "A Link to the Past").is_dir()
-    else SCRIPT_DIR
-)
-PREFS_PATH = APP_DIR / "launcher-prefs.json"
 BOXART_DIR = SCRIPT_DIR / "assets" / "boxart"
 
 
@@ -77,12 +71,18 @@ def save_favorite_ids(favs: set[str]) -> None:
     tmp = PREFS_PATH.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     os.replace(tmp, PREFS_PATH)
-if os.name == "nt":
-    POPTRACKER_BIN = APP_DIR / "tools" / "poptracker" / "poptracker.exe"
-    POPTRACKER_PACKS_DIR = APP_DIR / "tools" / "poptracker" / "packs"
-else:
-    POPTRACKER_BIN = APP_DIR / "bin" / "PopTracker.AppImage"
-    POPTRACKER_PACKS_DIR = Path.home() / "PopTracker" / "packs"
+
+
+try:
+    from emulator_settings import resolve_logical_path as _resolve_logical_path
+    POPTRACKER_PACKS_DIR = _resolve_logical_path("poptracker_packs")
+except Exception:
+    if IS_WINDOWS:
+        POPTRACKER_PACKS_DIR = APP_DIR / "tools" / "poptracker" / "packs"
+    elif IS_MACOS:
+        POPTRACKER_PACKS_DIR = Path.home() / "Library" / "Application Support" / "PopTracker" / "packs"
+    else:
+        POPTRACKER_PACKS_DIR = Path.home() / "PopTracker" / "packs"
 
 LIBRETRO_BOXART_BASE = (
     "https://raw.githubusercontent.com/libretro-thumbnails/"
@@ -352,6 +352,7 @@ class PackInstallerWorker(QThread):
             try:
                 env = os.environ.copy()
                 env.pop("VIRTUAL_ENV", None)
+                win_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if IS_WINDOWS else 0
                 res = subprocess.run(
                     [str(POPTRACKER_BIN), "--yes", "--install-pack", self.game.poptracker_uid],
                     cwd=str(Path.home()),
@@ -359,6 +360,7 @@ class PackInstallerWorker(QThread):
                     capture_output=True,
                     text=True,
                     timeout=60,
+                    creationflags=win_flags,
                 )
                 if res.returncode == 0:
                     self.progress.emit(100, f"Installed {self.game.title} PopTracker pack!")

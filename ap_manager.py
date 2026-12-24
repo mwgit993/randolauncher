@@ -41,6 +41,7 @@ from PySide6.QtWidgets import (
 )
 
 from base_rom_vault import pick_files_native, sync_vault_to_ap_host_yaml
+from core.paths import APP_DIR, open_path_native
 from game_catalog import SNES_CATALOG, load_favorite_ids
 from seed_roller import (
     AP_CUSTOM_WORLDS_DIR,
@@ -53,12 +54,6 @@ from seed_roller import (
     get_ap_spec,
 )
 
-SCRIPT_DIR = Path(__file__).resolve().parent
-APP_DIR = (
-    SCRIPT_DIR.parent
-    if SCRIPT_DIR.name in ("snes-randomizer-launcher", "randolauncher") and (SCRIPT_DIR.parent / "A Link to the Past").is_dir()
-    else SCRIPT_DIR
-)
 AP_ROOMS_DIR = APP_DIR / "AP Rooms"
 AP_SOLO_RUNS_PATH = APP_DIR / "ap-solo-runs.json"
 YAML_PRESETS_PATH = APP_DIR / "yaml-presets.json"
@@ -66,10 +61,7 @@ YAML_PRESETS_PATH = APP_DIR / "yaml-presets.json"
 
 def _open_folder(path: Path) -> None:
     path.mkdir(parents=True, exist_ok=True)
-    if os.name == "nt":
-        os.startfile(str(path))
-    else:
-        subprocess.Popen(["xdg-open", str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    open_path_native(str(path))
 
 
 def _load_json(path: Path, default):

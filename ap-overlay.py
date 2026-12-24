@@ -27,7 +27,13 @@ from PySide6.QtCore import QObject, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QApplication, QWidget
 
-import websockets
+try:
+    import websockets
+except ImportError:
+    websockets = None
+
+IS_WINDOWS = os.name == "nt"
+IS_LINUX = sys.platform.startswith("linux")
 
 OVERLAY_W = 390
 OVERLAY_H = 384
@@ -64,23 +70,56 @@ class ToastItem:
 
 
 def any_emulator_running() -> bool:
-    if os.name == "nt":
+    if IS_WINDOWS:
         try:
-            win_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-            out = subprocess.check_output(
-                ["tasklist", "/FO", "CSV", "/NH"],
-                text=True,
-                stderr=subprocess.DEVNULL,
-                creationflags=win_flags,
-            )
-            low = out.lower()
-            return any(img in low for img in ("retroarch.exe", "snes9x-x64.exe", "snes9x.exe", "emuhawk.exe"))
+            import ctypes
+            from ctypes import wintypes
+
+            class PROCESSENTRY32W(ctypes.Structure):
+                _fields_ = [
+                    ("dwSize", wintypes.DWORD),
+                    ("cntUsage", wintypes.DWORD),
+                    ("th32ProcessID", wintypes.DWORD),
+                    ("th32DefaultHeapID", ctypes.POINTER(ctypes.c_ulong)),
+                    ("th32ModuleID", wintypes.DWORD),
+                    ("cntThreads", wintypes.DWORD),
+                    ("th32ParentProcessID", wintypes.DWORD),
+                    ("pcPriClassBase", wintypes.LONG),
+                    ("dwFlags", wintypes.DWORD),
+                    ("szExeFile", wintypes.WCHAR * 260),
+                ]
+
+            k32 = ctypes.windll.kernel32
+            snap = k32.CreateToolhelp32Snapshot(0x00000002, 0)
+            if snap == wintypes.HANDLE(-1).value:
+                return False
+            try:
+                pe = PROCESSENTRY32W()
+                pe.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+                targets = {"snes9x-x64.exe", "snes9x.exe", "retroarch.exe", "emuhawk.exe"}
+                if k32.Process32FirstW(snap, ctypes.byref(pe)):
+                    while True:
+                        if pe.szExeFile.lower() in targets:
+                            return True
+                        if not k32.Process32NextW(snap, ctypes.byref(pe)):
+                            break
+            finally:
+                k32.CloseHandle(snap)
+            return False
         except Exception:
             return False
     for pat in ("[r]etroarch", "[E]muHawk.exe", "[s]nes9x"):
-        res = subprocess.run(["pgrep", "-fi", pat], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        if res.returncode == 0:
-            return True
+        try:
+            res = subprocess.run(
+                ["pgrep", "-fi", pat],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=2,
+            )
+            if res.returncode == 0:
+                return True
+        except Exception:
+            continue
     return False
 
 
@@ -169,6 +208,13 @@ class ArchipelagoListener(QObject):
         return [f"wss://{h}", f"ws://{h}"]
 
     async def _connect_forever(self) -> None:
+        if websockets is None:
+            self.toast_ready.emit(
+                "AP Overlay Unavailable",
+                "Missing Python 'websockets' package (pip install websockets)",
+                "trap",
+            )
+            return
         backoff = 2.0
         while not self._stop:
             connected_once = False
@@ -403,6 +449,7 @@ class ArchipelagoOverlayWindow(QWidget):
         self.slot_label: str = slot or ""
         self.saw_emulator = any_emulator_running()
         self.launch_mono = time.monotonic()
+        self._last_emu_poll = self.launch_mono
 
         self.setWindowTitle("SNES_RANDO_AP_OVERLAY")
         self.setFixedSize(OVERLAY_W, OVERLAY_H)
@@ -487,7 +534,8 @@ class ArchipelagoOverlayWindow(QWidget):
 
     def _on_tick(self) -> None:
         now = time.monotonic()
-        if not self.standalone and not self.test_mode:
+        if not self.standalone and not self.test_mode and (now - self._last_emu_poll) >= 2.0:
+            self._last_emu_poll = now
             emu_up = any_emulator_running()
             if emu_up:
                 self.saw_emulator = True
@@ -645,11 +693,11 @@ def main() -> int:
     if args.send_cmd:
         return 0 if send_overlay_command(args.send_cmd) else 1
 
-    # Single-instance enforcement (Linux)
-    if os.name != "nt":
+    # Single-instance enforcement (Linux & macOS)
+    if not IS_WINDOWS:
         my_pid = os.getpid()
         try:
-            out = subprocess.check_output(["pgrep", "-f", "ap-overlay.py"], text=True)
+            out = subprocess.check_output(["pgrep", "-f", "ap-overlay.py"], text=True, timeout=2)
             for line in out.splitlines():
                 pid = int(line.strip())
                 if pid != my_pid:
@@ -682,7 +730,7 @@ def main() -> int:
         sys.stderr.flush()
     except Exception:
         pass
-    if os.name != "nt":
+    if IS_LINUX:
         os._exit(rc)
     return rc
 

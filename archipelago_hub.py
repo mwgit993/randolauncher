@@ -12,6 +12,7 @@ from __future__ import annotations
 import datetime
 import json
 import os
+import queue
 import re
 import shutil
 import subprocess
@@ -64,6 +65,16 @@ from base_rom_vault import (
     pick_files_native,
     sync_vault_to_ap_host_yaml,
 )
+from core.paths import (
+    APP_DIR,
+    IS_MACOS,
+    IS_WINDOWS,
+    SCRIPT_DIR,
+    _popen_detached,
+    _win_pythonw,
+    open_path_native,
+    safe_game_folder_name,
+)
 from game_catalog import GameCatalogDialog, SNES_CATALOG, load_favorite_ids
 from kwin_snap import compute_geometries, detect_screen_size
 from seed_roller import (
@@ -75,12 +86,6 @@ from seed_roller import (
     load_roller_prefs,
 )
 
-SCRIPT_DIR = Path(__file__).resolve().parent
-APP_DIR = (
-    SCRIPT_DIR.parent
-    if SCRIPT_DIR.name in ("snes-randomizer-launcher", "randolauncher") and (SCRIPT_DIR.parent / "A Link to the Past").is_dir()
-    else SCRIPT_DIR
-)
 AP_ROOMS_PATH = APP_DIR / "ap-rooms.json"
 AP_ROOMS_DIR = APP_DIR / "AP Rooms"
 AP_YAMLS_DIR = APP_DIR / "Archipelago YAMLs"
@@ -89,10 +94,7 @@ PREFS_PATH = APP_DIR / "launcher-prefs.json"
 
 
 def _open_folder_native(path: Path) -> None:
-    if os.name == "nt":
-        os.startfile(str(path))
-    else:
-        subprocess.Popen(["xdg-open", str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    open_path_native(str(path))
 
 
 # ---------------------------------------------------------------------------
@@ -312,27 +314,27 @@ def ensure_local_ap_server_running(archipelago_file: Path, port: int = 38281, wa
     env = os.environ.copy()
     env.pop("VIRTUAL_ENV", None)
     log_path = Path(tempfile.gettempdir()) / "rando-ap-server.log"
-    win_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
-    if os.name == "nt":
+    win_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if IS_WINDOWS else 0
+    if IS_WINDOWS:
         srv_exe = ap_bin.parent / "ArchipelagoServer.exe"
         if not srv_exe.is_file():
             srv_exe = ap_bin
         cmd = [str(srv_exe), "--port", str(port), str(archipelago_file)]
-        log_fh = open(log_path, "wb")
-        subprocess.Popen(cmd, env=env, cwd=str(archipelago_file.parent), stdout=log_fh, stderr=subprocess.STDOUT, creationflags=win_flags)
+        with open(log_path, "wb") as log_fh:
+            subprocess.Popen(cmd, env=env, cwd=str(archipelago_file.parent), stdout=log_fh, stderr=subprocess.STDOUT, creationflags=win_flags)
     else:
-        # Keep stdin open via `sleep infinity | ...` so MultiServer's console loop doesn't
-        # immediately exit on EOF when rando_launcher.py terminates after launching.
-        sh_script = 'sleep infinity | "$1" Host -- --port "$2" "$3"'
-        log_fh = open(log_path, "wb")
-        subprocess.Popen(
-            ["/bin/sh", "-c", sh_script, "_", str(ap_bin), str(port), str(archipelago_file)],
-            env=env,
-            cwd=str(archipelago_file.parent),
-            stdout=log_fh,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-        )
+        # Keep stdin open via POSIX-universal `tail -f /dev/null` (works on Linux AND macOS BSD,
+        # unlike GNU-only `sleep infinity`) so MultiServer doesn't exit on EOF after launcher quits.
+        sh_script = 'tail -f /dev/null | "$1" Host -- --port "$2" "$3"'
+        with open(log_path, "wb") as log_fh:
+            subprocess.Popen(
+                ["/bin/sh", "-c", sh_script, "_", str(ap_bin), str(port), str(archipelago_file)],
+                env=env,
+                cwd=str(archipelago_file.parent),
+                stdout=log_fh,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
 
     deadline = time.monotonic() + wait_sec
     while time.monotonic() < deadline:
@@ -388,10 +390,13 @@ def patch_ap_file_sync(
             else:
                 patch_cmd = [str(cli_exe), "--nogui", str(work_patch)]
         else:
-            # No-op shims so Archipelago never triggers KDE's kio-client on the temp ROM
+            # No-op shims so Archipelago never auto-opens the temp ROM during patching
             noop_bin = tmp / "noop_bin"
             noop_bin.mkdir(exist_ok=True)
-            for cmd_name in ("xdg-open", "kde-open", "kde-open5", "kioclient", "kioclient5", "kioclient6"):
+            shim_names = ["xdg-open", "kde-open", "kde-open5", "kioclient", "kioclient5", "kioclient6"]
+            if IS_MACOS:
+                shim_names.append("open")
+            for cmd_name in shim_names:
                 shim = noop_bin / cmd_name
                 shim.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
                 os.chmod(shim, 0o755)
@@ -422,15 +427,37 @@ def patch_ap_file_sync(
             cands.sort(key=lambda p: (p.suffix.lower() == ".cue", -p.stat().st_size))
             return cands
 
+        line_q: queue.Queue[str | None] = queue.Queue()
+
+        def _drain_stdout() -> None:
+            try:
+                assert proc.stdout is not None
+                for ln in iter(proc.stdout.readline, ""):
+                    line_q.put(ln)
+            except Exception:
+                pass
+            finally:
+                line_q.put(None)
+
+        threading.Thread(target=_drain_stdout, daemon=True).start()
+        eof_seen = False
         deadline = time.monotonic() + 60.0
         try:
-            assert proc.stdout is not None
             while time.monotonic() < deadline:
-                line = proc.stdout.readline()
-                if not line:
+                try:
+                    line = line_q.get(timeout=0.15)
+                except queue.Empty:
+                    cands = _scan_roms()
+                    if cands and cands[0].stat().st_size > 16384:
+                        patched_rom = cands[0]
+                        break
+                    if eof_seen or proc.poll() is not None:
+                        break
+                    continue
+                if line is None:
+                    eof_seen = True
                     if proc.poll() is not None:
                         break
-                    time.sleep(0.05)
                     continue
                 s = line.strip()
                 if s:
@@ -453,6 +480,11 @@ def patch_ap_file_sync(
                     proc.wait(timeout=3)
                 except subprocess.TimeoutExpired:
                     proc.kill()
+            if proc.stdout is not None:
+                try:
+                    proc.stdout.close()
+                except Exception:
+                    pass
 
         if patched_rom is None:
             cands = _scan_roms()
@@ -1704,7 +1736,7 @@ class ArchipelagoHubDialog(QDialog):
         self.btn_dl_patch.setEnabled(False)
         self.qj_status.setStyleSheet("color: #C4BBFF; font-size: 11.5px; border: none;")
         self.qj_status.setText("Preparing ROM patch...")
-        safe_folder = re.sub(r'[<>:"/\\|?*]', "", ap_game or "AP Rooms").strip() or "AP Rooms"
+        safe_folder = safe_game_folder_name(ap_game or "AP Rooms")
         out_dir = APP_DIR / safe_folder
         self._patch_worker = _DownloadAndPatchWorker(patch_url, local_patch, ap_game, slot_name, out_dir)
         self._patch_worker.status.connect(self.qj_status.setText)
@@ -1778,8 +1810,8 @@ class ArchipelagoHubDialog(QDialog):
             self,
             "Select Archipelago ROM",
             str(APP_DIR),
-            "All Retro ROMs (*.sfc *.smc *.nes *.gb *.gbc *.gba *.z64 *.n64 *.v64 *.md *.gen *.chd *.cue *.iso *.pbp);;All Files (*)",
-            "Retro ROMs (*.sfc *.smc *.nes *.gb *.gbc *.gba *.z64 *.n64 *.v64 *.md *.gen *.chd *.cue *.iso *.pbp)|All Files (*)",
+            "All Retro ROMs (*.sfc *.smc *.nes *.gb *.gbc *.gba *.nds *.z64 *.n64 *.v64 *.md *.gen *.sms *.chd *.cue *.iso *.pbp);;All Files (*)",
+            "Retro ROMs (*.sfc *.smc *.nes *.gb *.gbc *.gba *.nds *.z64 *.n64 *.v64 *.md *.gen *.sms *.chd *.cue *.iso *.pbp)|All Files (*)",
         )
         if path:
             self.rom_edit.setText(path)
@@ -1794,9 +1826,9 @@ class ArchipelagoHubDialog(QDialog):
             if corner == "off":
                 corner = "top_right"
             dur = str(cur_prefs.get("ap_overlay_duration", 6))
-            subprocess.Popen(
+            _popen_detached(
                 [
-                    sys.executable,
+                    _win_pythonw(),
                     str(AP_OVERLAY_PATH),
                     "--test",
                     "--corner",
@@ -1811,10 +1843,7 @@ class ArchipelagoHubDialog(QDialog):
                     str(ey),
                     "--anchor-bottom",
                     str(ey + eh),
-                ],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                start_new_session=True,
+                ]
             )
 
     def _collect_room(self) -> dict:
