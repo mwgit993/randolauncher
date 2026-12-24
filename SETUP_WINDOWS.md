@@ -13,7 +13,7 @@ This guide walks you through installing **Rando Launcher** on Windows 10 or 11 â
 
 ## Step 2: Download Rando Launcher from Releases
 1. Go to the **[Releases Page](https://github.com/mwgit993/randolauncher/releases/latest)**.
-2. Download **`Rando-Launcher-v0.1-Windows.zip`** (or the latest Windows `.zip`).
+2. Download **`Rando-Launcher-v0.2-Windows.zip`** (or the latest Windows `.zip`).
 3. Right-click the `.zip` â†’ **Extract All...** and extract it to `Documents\Rando Launcher` (or any folder you like).
 
 ---
