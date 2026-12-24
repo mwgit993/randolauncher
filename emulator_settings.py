@@ -521,6 +521,66 @@ def write_retroarch_rando_cfg(cfg_path: Path, prefs: dict) -> None:
     cfg_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def reset_retroarch_stuck_defaults(ra_cfg_path: Path, prefs: dict) -> str:
+    """Fix common RetroArch issues (stuck Fast-Forward, audio/vsync off) without touching saves or controllers."""
+    prefs["fastforward_ratio"] = "3.0"
+    prefs["vsync"] = True
+    prefs["audio_mute"] = False
+    write_retroarch_rando_cfg(ra_cfg_path, prefs)
+
+    # Also patch RetroArch's main retroarch.cfg if found so stuck fast-forward / vsync settings clear cleanly
+    candidates: list[Path] = []
+    if os.name == "nt":
+        candidates.append(_detect_windows_retroarch_dir() / "retroarch.cfg")
+    elif sys.platform == "darwin":
+        candidates.append(Path.home() / "Library" / "Application Support" / "RetroArch" / "config" / "retroarch.cfg")
+        candidates.append(Path.home() / "Library" / "Application Support" / "RetroArch" / "retroarch.cfg")
+    else:
+        candidates.append(_detect_linux_retroarch_root() / "retroarch.cfg")
+
+    patched_main = False
+    fixes = {
+        "video_vsync": '"true"',
+        "audio_sync": '"true"',
+        "fastforward_ratio": '"3.000000"',
+        "fastforward_frameskip": '"true"',
+        "audio_fastforward_mute": '"false"',
+    }
+    for cfg in candidates:
+        if not cfg.is_file():
+            continue
+        try:
+            lines = cfg.read_text(encoding="utf-8", errors="replace").splitlines()
+            seen: set[str] = set()
+            new_lines: list[str] = []
+            for ln in lines:
+                stripped = ln.strip()
+                matched_key = None
+                for k in fixes:
+                    if stripped.startswith(f"{k} ") or stripped.startswith(f"{k}="):
+                        matched_key = k
+                        break
+                if matched_key:
+                    new_lines.append(f"{matched_key} = {fixes[matched_key]}")
+                    seen.add(matched_key)
+                else:
+                    new_lines.append(ln)
+            for k, v in fixes.items():
+                if k not in seen:
+                    new_lines.append(f"{k} = {v}")
+            tmp = cfg.with_suffix(".cfg.tmp")
+            tmp.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
+            os.replace(tmp, cfg)
+            patched_main = True
+            break
+        except Exception:
+            continue
+
+    if patched_main:
+        return "Reset RetroArch VSync, audio sync, and Fast-Forward settings (your saves & controls were untouched!)."
+    return "Reset Rando Launcher's RetroArch config (press Space in-game if Fast-Forward was toggled on)."
+
+
 class TabbedSettingsDialog(QDialog):
     """Comprehensive, beginner-friendly tabbed Settings dialog."""
 
@@ -648,11 +708,11 @@ class TabbedSettingsDialog(QDialog):
         except Exception:
             pass
 
-        self.chk_timer = QCheckBox("Launch transparent floating timer (F6 Start/Pause · F7 Reset · F8 Save)")
+        self.chk_timer = QCheckBox("Show floating timer (Click digits or F6 to Start/Pause · F7 Reset · F8 Save)")
         self.chk_timer.setChecked(bool(prefs.get("launch_timer", True)))
-        self.chk_sni = QCheckBox("Enable SNES Auto-Tracking (SNI)")
+        self.chk_sni = QCheckBox("Auto-check items on tracker as you play (SNI)")
         self.chk_sni.setChecked(bool(prefs.get("enable_sni", True)))
-        self.chk_borderless = QCheckBox("Borderless fullscreen (auto-hide KDE taskbar)")
+        self.chk_borderless = QCheckBox("Fullscreen borderless layout (auto-hide taskbar)")
         self.chk_borderless.setChecked(bool(prefs.get("borderless", True)))
         g_lay.addWidget(self.chk_timer)
         g_lay.addWidget(self.chk_sni)
@@ -691,10 +751,23 @@ class TabbedSettingsDialog(QDialog):
         g_lay.addStretch(1)
         tabs.addTab(t_gen, "General")
 
-        # --- TAB 2: Video & Filters (with Live Preview!) ---
+        # --- TAB 2: Video & Filters (with Quick Presets + Live Preview!) ---
         t_vid = QWidget()
         v_lay = QVBoxLayout(t_vid)
         v_lay.setSpacing(10)
+
+        preset_row = QHBoxLayout()
+        preset_row.setSpacing(6)
+        p_lbl = QLabel("Quick Look:")
+        p_lbl.setStyleSheet("color: #C4BBFF; font-weight: 700; font-size: 12px;")
+        preset_row.addWidget(p_lbl)
+        for pkey, plbl in (("sharp", "Sharp Pixels"), ("smooth", "Smooth"), ("crt_lottes", "Classic CRT TV")):
+            pbtn = QPushButton(plbl)
+            pbtn.setStyleSheet("padding: 4px 10px; font-size: 11.5px;")
+            pbtn.clicked.connect(lambda _=False, fk=pkey: self._select_video_preset(fk))
+            preset_row.addWidget(pbtn)
+        preset_row.addStretch(1)
+        v_lay.addLayout(preset_row)
 
         self.preview = VideoFilterPreview()
         v_lay.addWidget(self.preview)
@@ -737,29 +810,13 @@ class TabbedSettingsDialog(QDialog):
         v_lay.addStretch(1)
         tabs.addTab(t_vid, "Video")
 
-        # --- TAB 3: Performance & Audio ---
+        # --- TAB 3: Audio & Advanced Performance ---
         t_perf = QWidget()
         p_lay = QVBoxLayout(t_perf)
         p_lay.setSpacing(10)
         p_form = QFormLayout()
         p_form.setSpacing(10)
         p_form.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-
-        self.ff_combo = QComboBox()
-        cur_ff = str(prefs.get("fastforward_ratio", "3.0"))
-        for i, (k, label) in enumerate(FASTFORWARD_OPTIONS):
-            self.ff_combo.addItem(label, k)
-            if k == cur_ff:
-                self.ff_combo.setCurrentIndex(i)
-        p_form.addRow("Fast-Forward Speed:", self.ff_combo)
-
-        self.ra_combo = QComboBox()
-        cur_ra = str(prefs.get("runahead_frames", "0"))
-        for i, (k, label) in enumerate(RUNAHEAD_OPTIONS):
-            self.ra_combo.addItem(label, k)
-            if k == cur_ra:
-                self.ra_combo.setCurrentIndex(i)
-        p_form.addRow("Run-Ahead Latency:", self.ra_combo)
 
         vol_row = QHBoxLayout()
         self.vol_slider = QSlider(Qt.Orientation.Horizontal)
@@ -774,15 +831,57 @@ class TabbedSettingsDialog(QDialog):
         vol_row.addWidget(self.vol_lbl)
         vol_row.addWidget(self.chk_mute)
         p_form.addRow("Audio Volume:", vol_row)
-
         p_lay.addLayout(p_form)
 
-        self.chk_rewind = QCheckBox("Enable Rewind (hold R-trigger / hotkey to undo mistakes — great for practice)")
+        self.chk_rewind = QCheckBox("Enable Rewind (hold hotkey to undo mistakes — great for learning!)")
         self.chk_rewind.setChecked(bool(prefs.get("rewind", False)))
-        self.chk_pause_unfocus = QCheckBox("Pause game when clicking outside RetroArch (off = keep playing while using tracker)")
-        self.chk_pause_unfocus.setChecked(bool(prefs.get("pause_nonactive", False)))
         p_lay.addWidget(self.chk_rewind)
-        p_lay.addWidget(self.chk_pause_unfocus)
+
+        # Collapsible Advanced Emulator Options (hidden by default so beginners aren't overwhelmed)
+        self.btn_adv_perf = QPushButton("▸ Advanced Emulator Settings (Fast-Forward, Run-Ahead, Focus)")
+        self.btn_adv_perf.setCheckable(True)
+        self.btn_adv_perf.setChecked(False)
+        self.btn_adv_perf.setStyleSheet(
+            "QPushButton { text-align: left; background: #10141E; color: #9AA7C2; border: 1px solid #263044; border-radius: 7px; padding: 6px 10px; font-weight: 600; }"
+            "QPushButton:checked { color: #C4BBFF; border-color: #7C6CF6; }"
+        )
+        p_lay.addWidget(self.btn_adv_perf)
+
+        self.adv_perf_frame = QFrame()
+        self.adv_perf_frame.setStyleSheet(
+            "QFrame { background-color: #10141E; border: 1px solid #263044; border-radius: 8px; }"
+        )
+        ap_lay = QVBoxLayout(self.adv_perf_frame)
+        ap_lay.setContentsMargins(10, 8, 10, 8)
+        ap_lay.setSpacing(8)
+        ap_form = QFormLayout()
+        ap_form.setSpacing(8)
+        ap_form.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+        self.ff_combo = QComboBox()
+        cur_ff = str(prefs.get("fastforward_ratio", "3.0"))
+        for i, (k, label) in enumerate(FASTFORWARD_OPTIONS):
+            self.ff_combo.addItem(label, k)
+            if k == cur_ff:
+                self.ff_combo.setCurrentIndex(i)
+        ap_form.addRow("Fast-Forward Speed:", self.ff_combo)
+
+        self.ra_combo = QComboBox()
+        cur_ra = str(prefs.get("runahead_frames", "0"))
+        for i, (k, label) in enumerate(RUNAHEAD_OPTIONS):
+            self.ra_combo.addItem(label, k)
+            if k == cur_ra:
+                self.ra_combo.setCurrentIndex(i)
+        ap_form.addRow("Run-Ahead Latency:", self.ra_combo)
+        ap_lay.addLayout(ap_form)
+
+        self.chk_pause_unfocus = QCheckBox("Pause game when clicking outside RetroArch (keep off to click tracker freely)")
+        self.chk_pause_unfocus.setChecked(bool(prefs.get("pause_nonactive", False)))
+        ap_lay.addWidget(self.chk_pause_unfocus)
+
+        self.adv_perf_frame.setVisible(False)
+        self.btn_adv_perf.toggled.connect(self._toggle_adv_perf)
+        p_lay.addWidget(self.adv_perf_frame)
         p_lay.addStretch(1)
         tabs.addTab(t_perf, "Audio")
 
@@ -830,8 +929,22 @@ class TabbedSettingsDialog(QDialog):
                     pass
         btn_ra_in.clicked.connect(_open_ra_remap)
         i_lay.addWidget(btn_ra_in)
+
+        trouble_row = QHBoxLayout()
+        trouble_row.setSpacing(8)
+        btn_fix_ra = QPushButton("Fix Fast-Forward / Reset RetroArch Defaults")
+        btn_fix_ra.setToolTip("Fixes stuck Fast-Forward or VSync issues in RetroArch without touching your saves or controls")
+        btn_fix_ra.clicked.connect(self._fix_retroarch_defaults)
+        trouble_row.addWidget(btn_fix_ra, 1)
+        i_lay.addLayout(trouble_row)
+
+        self.trouble_lbl = QLabel("")
+        self.trouble_lbl.setWordWrap(True)
+        self.trouble_lbl.setStyleSheet("color: #4ADE80; font-size: 11.5px;")
+        i_lay.addWidget(self.trouble_lbl)
+
         i_lay.addStretch(1)
-        tabs.addTab(t_in, "Input")
+        tabs.addTab(t_in, "Controls & Fix")
 
         root.addWidget(tabs, 1)
 
@@ -848,6 +961,23 @@ class TabbedSettingsDialog(QDialog):
         root.addLayout(btns)
 
         self._on_filter_changed()
+
+    def _select_video_preset(self, filter_key: str) -> None:
+        idx = self.filter_combo.findData(filter_key)
+        if idx >= 0:
+            self.filter_combo.setCurrentIndex(idx)
+
+    def _toggle_adv_perf(self, checked: bool) -> None:
+        self.adv_perf_frame.setVisible(checked)
+        arrow = "▾" if checked else "▸"
+        self.btn_adv_perf.setText(f"{arrow} Advanced Emulator Settings (Fast-Forward, Run-Ahead, Focus)")
+
+    def _fix_retroarch_defaults(self) -> None:
+        msg = reset_retroarch_stuck_defaults(self.ra_cfg_path, self.prefs)
+        self.ff_combo.setCurrentIndex(max(0, self.ff_combo.findData("3.0")))
+        self.chk_vsync.setChecked(True)
+        self.chk_mute.setChecked(False)
+        self.trouble_lbl.setText(f"✓ {msg}")
 
     def _on_filter_changed(self) -> None:
         idx = self.filter_combo.currentIndex()

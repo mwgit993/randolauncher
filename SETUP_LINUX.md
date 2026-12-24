@@ -7,7 +7,7 @@
 ## Step 1: Download Rando Launcher from Releases
 - **Steam Deck:** Hold the Power button → **Switch to Desktop** first.
 1. Open your browser and go to the **[Releases Page](https://github.com/mwgit993/randolauncher/releases/latest)**.
-2. Download **`Rando-Launcher-v0.2-Linux.tar.gz`** (or the latest Linux `.tar.gz`).
+2. Download **`Rando-Launcher-v1.0-Linux.tar.gz`** (or the latest Linux `.tar.gz`).
 3. Extract it into `~/Games/Rando Launcher` (right-click the archive in Dolphin → **Extract → Extract archive here**, then move the folder to `Games/Rando Launcher`).
 
 ---

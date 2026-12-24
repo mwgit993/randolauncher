@@ -10,7 +10,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-APP_VERSION = "0.2"
+APP_VERSION = "1.0"
 IS_WINDOWS = os.name == "nt"
 IS_MACOS = sys.platform == "darwin"
 IS_LINUX = sys.platform.startswith("linux")

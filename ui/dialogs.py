@@ -37,7 +37,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from base_rom_vault import BaseRomVaultDialog
+from base_rom_vault import BaseRomVaultDialog, SetupChecklistDialog, format_friendly_error
 from core.backend import (
     ensure_deck_presets,
     list_msu_packs,
@@ -109,6 +109,112 @@ class RollWorker(QObject):
             self.failed.emit(str(exc))
 
 
+PLAIN_ENGLISH_TOOLTIPS: dict[str, str] = {
+    "progression_balancing": "How strongly Archipelago moves key items earlier so you spend less time stuck waiting. 50 is balanced; 75+ is friendlier for beginners.",
+    "accessibility": "Items = every item can be reached. Locations = every chest/check can be reached. Minimal = just enough to beat the game.",
+    "mode": "Open starts with Link's House & Sanctuary unlocked right away (easiest for beginners). Standard plays the short Zelda rescue intro first.",
+    "goal": "What you need to accomplish to finish the run (e.g., Defeat Ganon, Triforce Hunt).",
+    "dungeon_items": "Standard keeps keys & maps inside their own dungeons (easiest). Keysanity shuffles all dungeon keys anywhere in the world.",
+    "weapons": "Assured guarantees a sword early. Randomized shuffles swords anywhere in the world. Swordless removes swords entirely.",
+    "entrances": "None keeps normal doors (recommended for beginners). Shuffled randomizes where doors and caves lead.",
+    "starting_boots": "Start with Pegasus Boots right away so you can dash faster from minute one.",
+    "tower_open": "How many Crystals you need to enter Ganon's Tower at the end of the game.",
+    "ganon_open": "How many Crystals you need to make Ganon vulnerable in the final fight.",
+    "death_link": "If enabled in multiworld, dying kills everyone else with Death Link on. Keep off for relaxed runs.",
+    "glitches_required": "No Glitches means the game is 100% beatable with normal intended gameplay.",
+    "quickswap": "Press L/R in-game to cycle through inventory items without opening the menu.",
+    "msu1_resume": "Remembers where custom soundtrack songs left off when switching screens.",
+    "sprite": "Cosmetic character appearance in-game — pick from 500+ community sprites!",
+    "hints": "Controls whether in-game telepathic tiles and NPCs give useful item hints.",
+}
+
+
+class ControlsHelpDialog(QDialog):
+    """Clean 1-page beginner cheat sheet for Timer, RetroArch, Controller & Archipelago hotkeys."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Controls & Hotkeys — Quick Guide")
+        self.setMinimumSize(560, 470)
+
+        lay = QVBoxLayout(self)
+        lay.setSpacing(10)
+
+        intro = QLabel(
+            "Everything you need to know while playing. Controllers work automatically when plugged in or paired."
+        )
+        intro.setWordWrap(True)
+        intro.setStyleSheet("color: #9AA7C2; font-size: 12px;")
+        lay.addWidget(intro)
+
+        sections = [
+            (
+                "PLAYING & CLOSING SAFELY",
+                "#C4BBFF",
+                [
+                    ("Purple × next to Timer", "Close Game & All Apps cleanly (waits for your save file to flush & sync)"),
+                    ("F1  or  L3 + R3", "Open / close the RetroArch quick menu"),
+                    ("Space  (Keyboard)", "Toggle Fast-Forward — press Space once if your game ever runs too fast!"),
+                    ("F2  /  F4", "Quick Save State / Load State (RetroArch)"),
+                ],
+            ),
+            (
+                "FLOATING TIMER",
+                "#4ADE80",
+                [
+                    ("Click Digits  /  F6  /  Deck R4", "Start or Pause the timer"),
+                    ("Double-Click  /  F7  /  Deck R5", "Reset timer back to 00:00"),
+                    ("F8  /  Deck L4", "Save finished run to History & Personal Bests"),
+                    ("Drag / Right-Click", "Move the timer anywhere or open its quick menu"),
+                ],
+            ),
+            (
+                "TRACKER & ARCHIPELAGO",
+                "#38BDF8",
+                [
+                    ("✓  and  ⚡ Badges", "✓ = Map tracker installed  ·  ⚡ = Items auto-check themselves as you play"),
+                    ("!hint <item>", "Ask Archipelago where a progression item is located"),
+                    ("!missing", "List remaining checks in your world"),
+                    ("Solo AP Local Server", "Starts automatically when you click Play — no manual setup needed"),
+                ],
+            ),
+        ]
+
+        for title, color, rows in sections:
+            card = QFrame()
+            card.setStyleSheet(
+                "QFrame { background-color: #141925; border: 1px solid #263044; border-radius: 9px; }"
+            )
+            cl = QVBoxLayout(card)
+            cl.setContentsMargins(12, 9, 12, 10)
+            cl.setSpacing(6)
+            hdr = QLabel(title)
+            hdr.setStyleSheet(f"color: {color}; font-size: 10.5px; font-weight: 700; letter-spacing: 0.7px; border: none;")
+            cl.addWidget(hdr)
+
+            form = QFormLayout()
+            form.setSpacing(5)
+            form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+            for key_txt, desc_txt in rows:
+                k_lbl = QLabel(f"<b>{key_txt}</b>")
+                k_lbl.setStyleSheet("color: #F4F6FB; font-size: 12px; border: none; min-width: 195px;")
+                d_lbl = QLabel(desc_txt)
+                d_lbl.setWordWrap(True)
+                d_lbl.setStyleSheet("color: #CBD5E1; font-size: 12px; border: none;")
+                form.addRow(k_lbl, d_lbl)
+            cl.addLayout(form)
+            lay.addWidget(card)
+
+        lay.addStretch(1)
+        bot = QHBoxLayout()
+        bot.addStretch(1)
+        btn_ok = QPushButton("Got It")
+        btn_ok.setObjectName("Primary")
+        btn_ok.clicked.connect(self.accept)
+        bot.addWidget(btn_ok)
+        lay.addLayout(bot)
+
+
 class RollSeedDialog(QDialog):
     def __init__(
         self,
@@ -116,6 +222,7 @@ class RollSeedDialog(QDialog):
         game_title: str,
         web_url: str = "",
         web_label: str = "",
+        needs_tracker_pack: bool = False,
         parent=None,
     ) -> None:
         super().__init__(parent)
@@ -127,13 +234,16 @@ class RollSeedDialog(QDialog):
         self.game_title = game_title or spec.title
         self.web_url = web_url
         self.web_label = web_label or "Open Website"
+        self.needs_tracker_pack = needs_tracker_pack
         self.rolled_rom: str | None = None
+        self.launch_immediately: bool = False
+        self.install_tracker_after: bool = False
         self.roller_prefs = load_roller_prefs()
         self.alttp_cfg = ensure_deck_presets() if game_id == "alttp" else {}
 
         self.setWindowTitle(f"New Seed — {self.spec.title}")
-        self.setMinimumSize(600, 520)
-        self.resize(640, 620)
+        self.setMinimumSize(620, 560)
+        self.resize(660, 660)
 
         lay = QVBoxLayout(self)
         lay.setSpacing(10)
@@ -143,7 +253,7 @@ class RollSeedDialog(QDialog):
         sub.setWordWrap(True)
         lay.addWidget(sub)
 
-        # Base ROM Vault status strip (replaces manual base ROM input rows)
+        # Clean Base ROMs status strip
         vault_bar = QFrame()
         vault_bar.setStyleSheet(
             "QFrame { background-color: #10141E; border: 1px solid #263044; border-radius: 8px; }"
@@ -155,12 +265,55 @@ class RollSeedDialog(QDialog):
         self.vault_status_lbl.setWordWrap(True)
         self.vault_status_lbl.setStyleSheet("border: none; font-size: 12px;")
         vb_lay.addWidget(self.vault_status_lbl, 1)
-        btn_vault = QPushButton("Base ROM Vault...")
+        btn_vault = QPushButton("Clean Base ROMs...")
         btn_vault.clicked.connect(self._open_vault)
         vb_lay.addWidget(btn_vault)
         lay.addWidget(vault_bar)
 
         self._refresh_vault_status()
+
+        # Quick-Start Style Bar (Beginner Friendly / Standard / Spicy) + Plain-English Summary
+        style_card = QFrame()
+        style_card.setStyleSheet(
+            "QFrame { background-color: #131826; border: 1px solid #2B354B; border-radius: 9px; }"
+        )
+        st_vlay = QVBoxLayout(style_card)
+        st_vlay.setContentsMargins(10, 8, 10, 8)
+        st_vlay.setSpacing(5)
+        st_row = QHBoxLayout()
+        st_row.setSpacing(7)
+        st_lbl = QLabel("Quick Style:")
+        st_lbl.setStyleSheet("color: #C4BBFF; font-weight: 700; font-size: 12px; border: none;")
+        st_row.addWidget(st_lbl)
+
+        style_pill_qss = """
+            QPushButton {
+                background-color: #1A2133; color: #C2CCE0;
+                border: 1px solid #2B354B; border-radius: 6px;
+                padding: 4px 10px; font-size: 11.5px; font-weight: 600;
+            }
+            QPushButton:hover { background-color: #25304A; color: #FFFFFF; border-color: #7C6CF6; }
+        """
+        for skey, slabel, stip in (
+            ("beginner", "Beginner Friendly", "Forgiving defaults, helpful starting gear, standard keys, no glitches"),
+            ("standard", "Standard", "Classic balanced randomizer settings"),
+            ("spicy", "Spicy / All Shuffled", "More shuffled items, keys, and extra challenge"),
+        ):
+            sbtn = QPushButton(slabel)
+            sbtn.setStyleSheet(style_pill_qss)
+            sbtn.setToolTip(stip)
+            sbtn.clicked.connect(lambda _=False, k=skey: self._apply_quick_style(k))
+            st_row.addWidget(sbtn)
+        st_row.addStretch(1)
+        st_vlay.addLayout(st_row)
+
+        self.style_summary_lbl = QLabel(
+            "New to randomizers? Click 'Beginner Friendly' for a smooth, glitch-free first run — or customize below."
+        )
+        self.style_summary_lbl.setWordWrap(True)
+        self.style_summary_lbl.setStyleSheet("color: #8895B0; font-size: 11.5px; border: none;")
+        st_vlay.addWidget(self.style_summary_lbl)
+        lay.addWidget(style_card)
 
         # Options Detail Menu: Few Options | A Bit More | Everything
         detail_bar = QFrame()
@@ -301,6 +454,7 @@ class RollSeedDialog(QDialog):
                 if self.game_id == "alttp" and fld.key == "sprite" and fld.key not in saved_vals:
                     val = self.alttp_cfg.get("default_sprite", fld.default)
 
+                tip_text = fld.tooltip or PLAIN_ENGLISH_TOOLTIPS.get(fld.key, "")
                 lbl_widget: QWidget | None = None
                 if fld.kind == "choice":
                     cb = QComboBox()
@@ -319,10 +473,12 @@ class RollSeedDialog(QDialog):
                         cb.setCurrentIndex(idx)
                     elif cb.isEditable():
                         cb.setCurrentText(str(val))
-                    if fld.tooltip:
-                        cb.setToolTip(fld.tooltip)
+                    if tip_text:
+                        cb.setToolTip(tip_text)
                     lbl_widget = QLabel(fld.label)
                     lbl_widget.setStyleSheet("border: none;")
+                    if tip_text:
+                        lbl_widget.setToolTip(tip_text)
                     sec_form.addRow(lbl_widget, cb)
                     widget: QWidget = cb
                 elif fld.kind == "int":
@@ -334,25 +490,29 @@ class RollSeedDialog(QDialog):
                         sb.setValue(max(lo_i, min(hi_i, int(val))))
                     except (TypeError, ValueError):
                         sb.setValue(max(lo_i, min(hi_i, int(fld.default))))
-                    if fld.tooltip:
-                        sb.setToolTip(fld.tooltip)
+                    if tip_text:
+                        sb.setToolTip(tip_text)
                     lbl_widget = QLabel(fld.label)
                     lbl_widget.setStyleSheet("border: none;")
+                    if tip_text:
+                        lbl_widget.setToolTip(tip_text)
                     sec_form.addRow(lbl_widget, sb)
                     widget = sb
                 elif fld.kind == "bool":
                     chk = QCheckBox(fld.label)
                     chk.setChecked(bool(val))
-                    if fld.tooltip:
-                        chk.setToolTip(fld.tooltip)
+                    if tip_text:
+                        chk.setToolTip(tip_text)
                     sec_form.addRow("", chk)
                     widget = chk
                 else:
                     le = QLineEdit(str(val if val is not None else fld.default))
-                    if fld.tooltip:
-                        le.setToolTip(fld.tooltip)
+                    if tip_text:
+                        le.setToolTip(tip_text)
                     lbl_widget = QLabel(fld.label)
                     lbl_widget.setStyleSheet("border: none;")
+                    if tip_text:
+                        lbl_widget.setToolTip(tip_text)
                     sec_form.addRow(lbl_widget, le)
                     widget = le
 
@@ -371,6 +531,13 @@ class RollSeedDialog(QDialog):
             self._on_alttp_preset_changed(0)
 
         self._apply_detail_tier()
+
+        self.chk_auto_tracker: QCheckBox | None = None
+        if self.needs_tracker_pack:
+            self.chk_auto_tracker = QCheckBox(f"Also auto-install the PopTracker map pack for {self.spec.title}")
+            self.chk_auto_tracker.setChecked(True)
+            self.chk_auto_tracker.setStyleSheet("color: #C4BBFF; font-size: 12px;")
+            lay.addWidget(self.chk_auto_tracker)
 
         self.status_lbl = QLabel(f"Saves into {APP_DIR / safe_game_folder_name(self.game_title)}")
         self.status_lbl.setObjectName("Subtitle")
@@ -415,6 +582,87 @@ class RollSeedDialog(QDialog):
         for sec_card, sec_fields in self._section_frames:
             any_vis = any(field_visible_in_tier(f, self.detail_tier) for f in sec_fields)
             sec_card.setVisible(any_vis)
+
+    def _set_widget_value(self, key: str, value) -> bool:
+        w = self.field_widgets.get(key)
+        if w is None:
+            return False
+        if isinstance(w, QComboBox):
+            ci = w.findData(str(value))
+            if ci >= 0:
+                w.setCurrentIndex(ci)
+                return True
+            return False
+        if isinstance(w, QSpinBox):
+            try:
+                w.setValue(max(w.minimum(), min(w.maximum(), int(value))))
+                return True
+            except (TypeError, ValueError):
+                return False
+        if isinstance(w, QCheckBox):
+            w.setChecked(bool(value))
+            return True
+        if isinstance(w, QLineEdit):
+            w.setText(str(value))
+            return True
+        return False
+
+    def _apply_quick_style(self, style: str) -> None:
+        self._reset_defaults()
+        if style == "beginner":
+            overrides = {
+                "mode": "open",
+                "dungeon_items": "standard",
+                "weapons": "assured",
+                "entrances": "none",
+                "starting_boots": True,
+                "progression_balancing": 75,
+                "accessibility": "items",
+                "death_link": False,
+                "glitches_required": "no_glitches",
+                "hints": "on",
+                "tower_open": 5,
+                "ganon_open": 7,
+                "preset": "newbie",
+            }
+            for k, v in overrides.items():
+                self._set_widget_value(k, v)
+            self.style_summary_lbl.setStyleSheet("color: #4ADE80; font-size: 11.5px; border: none;")
+            self.style_summary_lbl.setText(
+                "✓ Beginner Friendly applied: forgiving progression, standard dungeon keys, helpful starting gear, and no glitches."
+            )
+        elif style == "standard":
+            overrides = {
+                "mode": "open",
+                "dungeon_items": "standard",
+                "weapons": "randomized",
+                "entrances": "none",
+                "progression_balancing": 50,
+                "accessibility": "items",
+                "death_link": False,
+                "preset": "regular",
+            }
+            for k, v in overrides.items():
+                self._set_widget_value(k, v)
+            self.style_summary_lbl.setStyleSheet("color: #C4BBFF; font-size: 11.5px; border: none;")
+            self.style_summary_lbl.setText(
+                "✓ Standard applied: classic community randomizer ruleset with balanced item placement."
+            )
+        else:  # spicy
+            overrides = {
+                "mode": "open",
+                "dungeon_items": "full",
+                "weapons": "randomized",
+                "progression_balancing": 25,
+                "accessibility": "locations",
+                "preset": "veteran",
+            }
+            for k, v in overrides.items():
+                self._set_widget_value(k, v)
+            self.style_summary_lbl.setStyleSheet("color: #FBBF24; font-size: 11.5px; border: none;")
+            self.style_summary_lbl.setText(
+                "✓ Spicy / All Shuffled applied: keys & extra progression shuffled wider for a bigger puzzle!"
+            )
 
     def _reset_defaults(self) -> None:
         for fld in self.spec.fields:
@@ -559,20 +807,47 @@ class RollSeedDialog(QDialog):
 
     def _on_done(self, data: dict) -> None:
         self.rolled_rom = data.get("rom_path")
-        lines = [f"Saved: {data.get('filename')}"]
+        self.install_tracker_after = bool(self.chk_auto_tracker and self.chk_auto_tracker.isChecked())
+        lines = [f"<b>Ready to play!</b>", f"Saved: {data.get('filename')}"]
         if data.get("hash"):
             lines.append(f"Seed / Hash: {data.get('hash')}")
         if data.get("summary"):
             lines.append(data["summary"])
         if data.get("url"):
             lines.append(f"Permalink: {data.get('url')}")
-        QMessageBox.information(self, "Seed Rolled!", "\n".join(lines))
+        box = QMessageBox(self)
+        box.setWindowTitle("Seed Rolled!")
+        box.setIcon(QMessageBox.Icon.Information)
+        box.setText("<br>".join(lines))
+        btn_play = box.addButton("Launch Now ▶", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("Done", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(btn_play)
+        box.exec()
+        self.launch_immediately = (box.clickedButton() == btn_play)
         self.accept()
 
     def _on_err(self, msg: str) -> None:
         self.btn_roll.setEnabled(True)
         self.status_lbl.setText("Error rolling seed.")
-        QMessageBox.critical(self, "Roll Failed", msg)
+        friendly, action = format_friendly_error(msg)
+        box = QMessageBox(self)
+        box.setWindowTitle("Couldn't Roll Seed")
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setText(friendly)
+        if friendly != msg:
+            box.setDetailedText(msg)
+        btn_fix = None
+        if action == "setup":
+            btn_fix = box.addButton("Open Setup Check", QMessageBox.ButtonRole.ActionRole)
+        elif action == "vault":
+            btn_fix = box.addButton("Open Clean Base ROMs", QMessageBox.ButtonRole.ActionRole)
+        box.addButton("OK", QMessageBox.ButtonRole.AcceptRole)
+        box.exec()
+        if btn_fix is not None and box.clickedButton() == btn_fix:
+            if action == "setup":
+                SetupChecklistDialog(self).exec()
+            elif action == "vault":
+                self._open_vault()
 
 
 class HistoryDialog(QDialog):

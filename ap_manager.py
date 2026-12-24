@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import tempfile
 import threading
@@ -26,6 +27,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QHeaderView,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QListWidget,
@@ -846,6 +848,15 @@ class SoloApTab(QWidget):
         rc_lay.addLayout(row1)
 
         row2 = QHBoxLayout()
+        row2.setSpacing(6)
+        btn_hint = QPushButton("Ask for !hint...")
+        btn_hint.setToolTip("Send a !hint command to your live Archipelago game overlay while playing")
+        btn_hint.clicked.connect(self._send_quick_hint)
+        btn_missing = QPushButton("Check !missing")
+        btn_missing.setToolTip("Ask Archipelago to list remaining unchecked locations")
+        btn_missing.clicked.connect(lambda: self._send_live_ap_cmd("!missing"))
+        row2.addWidget(btn_hint)
+        row2.addWidget(btn_missing)
         row2.addStretch(1)
         self.btn_play_slot = QPushButton("Play Selected Game (Auto-Start Local Server)")
         self.btn_play_slot.setObjectName("Primary")
@@ -1000,6 +1011,28 @@ class SoloApTab(QWidget):
             rom_ok = bool(s.get("rom") and os.path.isfile(s["rom"]))
             mark = "✓" if rom_ok else "⚠ needs ROM"
             self.slot_combo.addItem(f"{s.get('title', s.get('ap_game', 'Game'))} ({s.get('slot', '')}) [{mark}]", s)
+
+    def _send_live_ap_cmd(self, text: str) -> None:
+        try:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            sock.sendto(text.encode("utf-8"), ("127.0.0.1", 47291))
+            sock.close()
+            self.status_lbl.setStyleSheet("color: #4ADE80; font-size: 11.5px;")
+            self.status_lbl.setText(f"✓ Sent '{text}' to live Archipelago overlay!")
+        except Exception as exc:
+            self.status_lbl.setStyleSheet("color: #FBBF24; font-size: 11.5px;")
+            self.status_lbl.setText(f"Launch a game with the AP overlay first to send '{text}' ({exc}).")
+
+    def _send_quick_hint(self) -> None:
+        item, ok = QInputDialog.getText(
+            self,
+            "Ask Archipelago for a Hint",
+            "Item name to hint (leave blank to view your current hints):",
+        )
+        if not ok:
+            return
+        cmd = f"!hint {item.strip()}" if item.strip() else "!hint"
+        self._send_live_ap_cmd(cmd)
 
     def _delete_selected_run(self) -> None:
         idx = self.runs_combo.currentIndex()

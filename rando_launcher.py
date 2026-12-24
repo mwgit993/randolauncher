@@ -37,7 +37,15 @@ from PySide6.QtWidgets import (
 )
 
 from archipelago_hub import ArchipelagoHubDialog
-from base_rom_vault import BaseRomVaultDialog
+from base_rom_vault import (
+    BaseRomVaultDialog,
+    SetupChecklistDialog,
+    check_tools_status,
+    count_vault_roms,
+    format_friendly_error,
+    scan_folder_into_vault,
+    sync_vault_to_ap_host_yaml,
+)
 from core.backend import (
     GAME_FILTERS,
     apply_msu_pack,
@@ -103,6 +111,7 @@ from emulator_settings import (
 )
 from game_catalog import (
     GameCatalogDialog,
+    PackInstallerWorker,
     SNES_CATALOG,
     boxart_cache_path,
     default_core_for_game,
@@ -119,9 +128,10 @@ from rando_sync import (
     run_sync,
     save_active_session_bundle,
 )
-from seed_roller import can_roll_game, get_roller_spec
+from seed_roller import can_roll_game, get_roller_spec, load_roller_prefs, save_roller_prefs
 from ui.dialogs import (
     ArchipelagoDialog,
+    ControlsHelpDialog,
     HistoryDialog,
     RollSeedDialog,
     RollWorker,
@@ -154,8 +164,9 @@ class SNESRandomizerLauncher(QWidget):
         self.setWindowTitle(f"Rando Launcher v{APP_VERSION}")
         if ICON_PATH.is_file():
             self.setWindowIcon(QIcon(str(ICON_PATH)))
-        self.setMinimumSize(720, 420)
-        self.resize(760, 455)
+        self.setMinimumSize(740, 440)
+        self.resize(780, 480)
+        self._pack_install_worker: PackInstallerWorker | None = None
 
         self._build_ui()
         self._restore_prefs()
@@ -167,6 +178,7 @@ class SNESRandomizerLauncher(QWidget):
         self._update_selected_game_ui()
         self._refresh_roms(select_path=initial_rom)
         self._refresh_resume_banner()
+        self._refresh_readiness_ui()
 
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
@@ -194,9 +206,50 @@ class SNESRandomizerLauncher(QWidget):
         btn_hist = QPushButton("History")
         btn_hist.setObjectName("HeaderBtn")
         btn_hist.clicked.connect(self._open_history)
+        btn_help = QPushButton("Help")
+        btn_help.setObjectName("HeaderBtn")
+        btn_help.setToolTip("Controls, Hotkeys & Quick Tips")
+        btn_help.clicked.connect(self._open_controls_help)
         hdr.addWidget(btn_ap)
         hdr.addWidget(btn_hist)
+        hdr.addWidget(btn_help)
         root.addLayout(hdr)
+
+        # Dismissible First-Run Getting Started Checklist (auto-hides once ready!)
+        self.onboarding_card = QFrame()
+        self.onboarding_card.setStyleSheet(
+            "QFrame { background-color: #141A2A; border: 1px solid #3B356B; border-radius: 10px; }"
+        )
+        ob_lay = QVBoxLayout(self.onboarding_card)
+        ob_lay.setContentsMargins(12, 9, 12, 9)
+        ob_lay.setSpacing(6)
+        ob_top = QHBoxLayout()
+        ob_hdr = QLabel("GETTING STARTED — 3 QUICK STEPS")
+        ob_hdr.setStyleSheet("color: #C4BBFF; font-size: 10.5px; font-weight: 700; letter-spacing: 0.6px; border: none;")
+        ob_top.addWidget(ob_hdr, 1)
+        btn_ob_dismiss = QPushButton("Dismiss ×")
+        btn_ob_dismiss.setStyleSheet(
+            "QPushButton { background: transparent; border: none; color: #8895B0; font-size: 11px; padding: 1px 6px; }"
+            "QPushButton:hover { color: #EAECEF; }"
+        )
+        btn_ob_dismiss.clicked.connect(self._dismiss_onboarding)
+        ob_top.addWidget(btn_ob_dismiss)
+        ob_lay.addLayout(ob_top)
+
+        ob_steps = QHBoxLayout()
+        ob_steps.setSpacing(8)
+        self.ob_step1_btn = QPushButton("1. Install Tools")
+        self.ob_step1_btn.clicked.connect(self._open_setup_check)
+        self.ob_step2_btn = QPushButton("2. Scan Clean ROMs Folder")
+        self.ob_step2_btn.clicked.connect(self._quick_scan_base_roms)
+        self.ob_step3_btn = QPushButton("3. Roll Your First Seed")
+        self.ob_step3_btn.clicked.connect(self._open_roll_seed)
+        for b in (self.ob_step1_btn, self.ob_step2_btn, self.ob_step3_btn):
+            b.setStyleSheet("padding: 5px 10px; font-size: 11.5px; font-weight: 600;")
+            ob_steps.addWidget(b, 1)
+        ob_lay.addLayout(ob_steps)
+        self.onboarding_card.hide()
+        root.addWidget(self.onboarding_card)
 
         # Compact "Resume Last Run" Quick-Launch Card (hidden when no previous active seed exists)
         self.resume_card = QFrame()
@@ -283,21 +336,31 @@ class SNESRandomizerLauncher(QWidget):
         form.setSpacing(10)
         form.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 
-        # ROM File
+        # Randomized Seed (ROM File)
         rom_row = QHBoxLayout()
         self.rom_combo = QComboBox()
+        self.rom_combo.setToolTip("Your randomized game file. Need one? Click New Seed above!")
         self.rom_combo.currentIndexChanged.connect(self._on_rom_changed)
         btn_browse = QPushButton("Browse...")
         btn_browse.clicked.connect(self._browse_rom)
         rom_row.addWidget(self.rom_combo, 1)
         rom_row.addWidget(btn_browse)
-        form.addRow(self._lbl("ROM File:"), rom_row)
+        form.addRow(self._lbl("Randomized Seed:"), rom_row)
 
-        # PopTracker Pack (filtered strictly to selected game + Verified Tracking & Auto-Tracking badges!)
+        # PopTracker Pack (filtered strictly to selected game + inline Install Tracker + ✓ / ⚡ badges!)
         pack_row = QHBoxLayout()
         pack_row.setSpacing(6)
         self.pack_combo = QComboBox()
         self.pack_combo.currentIndexChanged.connect(self._on_pack_changed)
+        self.btn_install_tracker = QPushButton("Install Tracker")
+        self.btn_install_tracker.setStyleSheet(
+            "QPushButton { background-color: #26204A; color: #E2DCFF; border: 1px solid #7C6CF6; "
+            "border-radius: 6px; padding: 4px 10px; font-size: 11.5px; font-weight: 600; }"
+            "QPushButton:hover { background-color: #362D66; }"
+        )
+        self.btn_install_tracker.setToolTip("Download & install the PopTracker map pack for this game in 1 click")
+        self.btn_install_tracker.clicked.connect(self._install_tracker_inline)
+        self.btn_install_tracker.hide()
         self.trk_badge = QLabel("✓")
         self.trk_badge.setFixedSize(28, 28)
         self.trk_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -305,50 +368,60 @@ class SNESRandomizerLauncher(QWidget):
         self.autotracking_badge.setFixedSize(28, 28)
         self.autotracking_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
         pack_row.addWidget(self.pack_combo, 1)
+        pack_row.addWidget(self.btn_install_tracker)
         pack_row.addWidget(self.trk_badge)
         pack_row.addWidget(self.autotracking_badge)
         form.addRow(self._lbl("PopTracker Pack:"), pack_row)
 
-        # MSU-1 Soundtrack + clickable Google Sheet link
-        msu_col = QVBoxLayout()
+        # MSU-1 Soundtrack (hidden automatically when unsupported; compact link when no packs installed!)
+        self.msu_widget = QWidget()
+        msu_col = QVBoxLayout(self.msu_widget)
+        msu_col.setContentsMargins(0, 0, 0, 0)
         msu_col.setSpacing(3)
         self.msu_combo = QComboBox()
         self.msu_combo.addItem("None")
         self.msu_combo.addItem("Random Installed Pack")
-        for mp in list_msu_packs():
+        self._installed_msu_packs = list_msu_packs()
+        for mp in self._installed_msu_packs:
             self.msu_combo.addItem(mp.name)
         msu_col.addWidget(self.msu_combo)
 
         self.msu_link = QLabel(
             '<a href="https://docs.google.com/spreadsheets/d/1XRkR4Xy6S24UzYkYBAOv-VYWPKZIoUKgX04RbjF128Q/edit" '
             'style="color:#A498FF; text-decoration:none; font-size:11px;">'
-            'Browse ALTTPR MSU-1 Soundtrack Packs (Google Sheet) ↗</a>'
+            'Optional: Browse custom MSU-1 soundtrack packs (Google Sheet) ↗</a>'
         )
         self.msu_link.setOpenExternalLinks(True)
         self.msu_link.setCursor(Qt.CursorShape.PointingHandCursor)
         msu_col.addWidget(self.msu_link)
         self.msu_label = self._lbl("MSU-1 Soundtrack:")
-        form.addRow(self.msu_label, msu_col)
+        form.addRow(self.msu_label, self.msu_widget)
 
         c_lay.addLayout(form)
         root.addWidget(card)
         root.addStretch(1)
 
-        # Bottom Action Bar: Close (closes all apps + launcher) | Settings | Launch
+        # Bottom Action Bar: Close Game & Apps | Ready Pill | Clean Base ROMs | Settings | Launch
         bot = QHBoxLayout()
         bot.setSpacing(8)
-        btn_close = QPushButton("Close")
+        btn_close = QPushButton("Close Game && Apps")
         btn_close.setObjectName("Danger")
-        btn_close.setToolTip("Close Emulator, PopTracker, SNI, Overlay, Timer, and Launcher")
+        btn_close.setToolTip("Safely close Emulator, PopTracker, SNI, Overlay, Timer, and Launcher (syncs saves)")
         btn_close.clicked.connect(self._on_close_all)
         bot.addWidget(btn_close)
 
+        self.ready_pill = QPushButton("● Checking tools...")
+        self.ready_pill.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.ready_pill.setToolTip("Click to open Setup Check and install any missing tools")
+        self.ready_pill.clicked.connect(self._open_setup_check)
+        bot.addWidget(self.ready_pill)
+
         bot.addStretch(1)
 
-        btn_vault = QPushButton("Base ROM Vault")
-        btn_vault.setToolTip("Manage your clean base ROMs for seed rolling and Archipelago patching")
-        btn_vault.clicked.connect(self._open_base_rom_vault)
-        bot.addWidget(btn_vault)
+        self.btn_vault = QPushButton("Clean Base ROMs")
+        self.btn_vault.setToolTip("Link your original unmodified ROMs once — used to generate randomized seeds")
+        self.btn_vault.clicked.connect(self._open_base_rom_vault)
+        bot.addWidget(self.btn_vault)
 
         btn_settings = QPushButton("Settings")
         btn_settings.clicked.connect(self._open_settings)
@@ -402,26 +475,24 @@ class SNESRandomizerLauncher(QWidget):
         else:
             self.btn_roll.setToolTip(f"Seed rolling is not available for {self.selected_game}")
 
-        # Grey out MSU-1 selector when the selected game doesn't support MSU-1
+        # Hide MSU-1 completely when the selected game doesn't support it; keep minimal when 0 packs installed
         supports_msu = bool(entry.supports_msu1) if entry else True
-        self.msu_combo.setEnabled(supports_msu)
-        self.msu_label.setEnabled(supports_msu)
-        self.msu_link.setEnabled(supports_msu)
+        has_msu_packs = bool(getattr(self, "_installed_msu_packs", []))
+        self.msu_label.setVisible(supports_msu)
+        self.msu_widget.setVisible(supports_msu)
         if supports_msu:
-            self.msu_label.setStyleSheet("")
-            self.msu_combo.setToolTip("Optional custom MSU-1 soundtrack")
+            self.msu_combo.setVisible(has_msu_packs)
+            self.msu_combo.setEnabled(has_msu_packs)
+            self.msu_label.setText("MSU-1 Soundtrack:" if has_msu_packs else "Custom Music:")
+            if not has_msu_packs:
+                self.msu_combo.setCurrentIndex(0)
             self.msu_link.setText(
                 '<a href="https://docs.google.com/spreadsheets/d/1XRkR4Xy6S24UzYkYBAOv-VYWPKZIoUKgX04RbjF128Q/edit" '
                 'style="color:#A498FF; text-decoration:none; font-size:11px;">'
-                'Browse ALTTPR MSU-1 Soundtrack Packs (Google Sheet) ↗</a>'
+                'Optional: Browse custom MSU-1 soundtrack packs ↗</a>'
             )
         else:
             self.msu_combo.setCurrentIndex(0)
-            self.msu_label.setStyleSheet("color: #556078;")
-            self.msu_combo.setToolTip(f"{self.selected_game} does not support MSU-1 custom soundtracks")
-            self.msu_link.setText(
-                f'<span style="color:#556078; font-size:11px;">MSU-1 custom soundtracks are not available for {self.selected_game}.</span>'
-            )
 
         self._rebuild_pack_combo()
         self._update_game_meta()
@@ -437,16 +508,46 @@ class SNESRandomizerLauncher(QWidget):
         self.filtered_packs = filter_packs_for_game(self.selected_game, self.packs)
         self.pack_combo.blockSignals(True)
         self.pack_combo.clear()
+        entry = self._find_catalog_entry(self.selected_game)
+        can_auto_pack = bool(entry and (entry.poptracker_uid or entry.github_pack_repo))
         if self.filtered_packs:
             for p in self.filtered_packs:
                 self.pack_combo.addItem(p["label"])
             pi = best_pack_for_game(self.selected_game, self.filtered_packs, self.prefs)
             if 0 <= pi < self.pack_combo.count():
                 self.pack_combo.setCurrentIndex(pi)
+            self.btn_install_tracker.hide()
         else:
-            self.pack_combo.addItem(f"(No PopTracker pack installed for {self.selected_game} — click Change Game)")
+            self.pack_combo.addItem(f"(No PopTracker pack installed for {self.selected_game})")
+            self.btn_install_tracker.setVisible(can_auto_pack)
+            self.btn_install_tracker.setEnabled(True)
+            self.btn_install_tracker.setText("Install Tracker")
         self.pack_combo.blockSignals(False)
         self._update_tracker_badges()
+
+    def _install_tracker_inline(self) -> None:
+        entry = self._find_catalog_entry(self.selected_game)
+        if not entry or not (entry.poptracker_uid or entry.github_pack_repo):
+            return
+        self.btn_install_tracker.setEnabled(False)
+        self.btn_install_tracker.setText("Installing...")
+        self._pack_install_worker = PackInstallerWorker(entry)
+        self._pack_install_worker.progress.connect(
+            lambda pct, _msg: self.btn_install_tracker.setText(f"Installing {pct}%" if pct >= 0 else "Downloading...")
+        )
+        self._pack_install_worker.finished_ok.connect(self._on_inline_tracker_done)
+        self._pack_install_worker.failed.connect(self._on_inline_tracker_err)
+        threading.Thread(target=self._pack_install_worker.run, daemon=True).start()
+
+    def _on_inline_tracker_done(self, _msg: str) -> None:
+        self.packs = discover_poptracker_packs()
+        self._rebuild_pack_combo()
+        self._update_game_meta()
+
+    def _on_inline_tracker_err(self, msg: str) -> None:
+        self.btn_install_tracker.setEnabled(True)
+        self.btn_install_tracker.setText("Install Tracker")
+        QMessageBox.warning(self, "Tracker Install Failed", msg)
 
     def _update_tracker_badges(self) -> None:
         idx = self.pack_combo.currentIndex()
@@ -507,10 +608,12 @@ class SNESRandomizerLauncher(QWidget):
                         self.rom_combo.setCurrentIndex(i)
                         break
         else:
-            self.rom_combo.addItem("(No ROMs found — click New Seed or Browse...)", "")
+            self.rom_combo.addItem("(No seeds rolled yet — click New Seed or Browse...)", "")
         self.rom_combo.blockSignals(False)
         self._update_game_meta()
         self._on_rom_changed()
+        if hasattr(self, "onboarding_card"):
+            self._refresh_readiness_ui()
 
     def _select_game(self, game_name: str) -> None:
         if not game_name or game_name == "All SNES Games":
@@ -583,16 +686,23 @@ class SNESRandomizerLauncher(QWidget):
         if not entry:
             return
         if can_roll_game(entry.id):
+            can_auto_pack = bool(not self.filtered_packs and (entry.poptracker_uid or entry.github_pack_repo))
             dlg = RollSeedDialog(
                 entry.id,
                 entry.title,
                 web_url=entry.web_url,
                 web_label=entry.web_label,
+                needs_tracker_pack=can_auto_pack,
                 parent=self,
             )
             if dlg.exec() == QDialog.DialogCode.Accepted and dlg.rolled_rom:
                 self._select_game(entry.title)
                 self._refresh_roms(select_path=dlg.rolled_rom)
+                self._refresh_readiness_ui()
+                if dlg.install_tracker_after and not self.filtered_packs:
+                    self._install_tracker_inline()
+                if dlg.launch_immediately:
+                    self._on_launch()
         elif entry.web_url:
             box = QMessageBox(self)
             box.setWindowTitle(f"Roll {entry.title} Seed")
@@ -605,6 +715,121 @@ class SNESRandomizerLauncher(QWidget):
             box.exec()
             if box.clickedButton() == b_web:
                 QDesktopServices.openUrl(QUrl(entry.web_url))
+
+    def _open_controls_help(self) -> None:
+        ControlsHelpDialog(self).exec()
+
+    def _open_setup_check(self) -> None:
+        SetupChecklistDialog(self).exec()
+        self._refresh_readiness_ui()
+
+    def _quick_scan_base_roms(self) -> None:
+        folder = pick_dir_native(self, "Choose Folder of Your Clean ROMs to Auto-Match", str(Path.home()))
+        if not folder:
+            self._open_base_rom_vault()
+            return
+        root = Path(folder)
+        if not root.is_dir():
+            return
+        rprefs = load_roller_prefs()
+        matched = scan_folder_into_vault(root, rprefs, overwrite=False)
+        if matched > 0:
+            save_roller_prefs(rprefs)
+            sync_vault_to_ap_host_yaml(rprefs)
+            QMessageBox.information(
+                self,
+                "Clean ROMs Linked!",
+                f"Automatically matched {matched} clean base ROM(s) (including any .zip files)!\n\n"
+                "You can view or add more anytime under 'Clean Base ROMs'.",
+            )
+        else:
+            QMessageBox.information(
+                self,
+                "No Auto-Matches Found",
+                "Opening Clean Base ROMs so you can link your ROMs manually.",
+            )
+            self._open_base_rom_vault()
+        self._refresh_readiness_ui()
+
+    def _dismiss_onboarding(self) -> None:
+        self.prefs["onboarding_dismissed"] = True
+        save_json_file(PREFS_PATH, self.prefs)
+        self.onboarding_card.hide()
+
+    def _refresh_readiness_ui(self) -> None:
+        try:
+            statuses = check_tools_status()
+            missing_n = sum(1 for s in statuses if not s.ok)
+        except Exception:
+            missing_n = 0
+        try:
+            vault_ready, _ = count_vault_roms()
+        except Exception:
+            vault_ready = 0
+
+        # Update Clean Base ROMs button badge
+        self.btn_vault.setText(f"Clean Base ROMs ({vault_ready})" if vault_ready > 0 else "Clean Base ROMs")
+
+        # Update bottom ready status pill
+        if missing_n == 0:
+            self.ready_pill.setText("● All Tools Ready")
+            self.ready_pill.setStyleSheet(
+                "QPushButton { background-color: #12261C; color: #4ADE80; border: 1px solid #22C55E; "
+                "border-radius: 11px; padding: 3px 10px; font-size: 11px; font-weight: 700; }"
+                "QPushButton:hover { background-color: #183526; }"
+            )
+        else:
+            word = "Tool" if missing_n == 1 else "Tools"
+            self.ready_pill.setText(f"⚠ {missing_n} {word} Missing — Setup")
+            self.ready_pill.setStyleSheet(
+                "QPushButton { background-color: #2A2213; color: #FBBF24; border: 1px solid #D97706; "
+                "border-radius: 11px; padding: 3px 10px; font-size: 11px; font-weight: 700; }"
+                "QPushButton:hover { background-color: #3A2E17; }"
+            )
+
+        # Update First-Run Onboarding Card visibility & step checkmarks
+        has_seed = bool(self.roms) or bool(self.last_session)
+        all_done = (missing_n == 0) and (vault_ready > 0) and has_seed
+        dismissed = bool(self.prefs.get("onboarding_dismissed", False))
+        show_ob = (not dismissed) and (not all_done) and ((missing_n > 0) or (vault_ready == 0 and not has_seed))
+        self.onboarding_card.setVisible(show_ob)
+        if show_ob:
+            done_qss = (
+                "QPushButton { background-color: #132A1E; color: #4ADE80; border: 1px solid #22C55E; "
+                "border-radius: 6px; padding: 5px 10px; font-size: 11.5px; font-weight: 600; }"
+            )
+            todo_qss = (
+                "QPushButton { background-color: #202738; color: #F4F6FB; border: 1px solid #3B4664; "
+                "border-radius: 6px; padding: 5px 10px; font-size: 11.5px; font-weight: 600; }"
+                "QPushButton:hover { border-color: #7C6CF6; background-color: #283148; }"
+            )
+            self.ob_step1_btn.setText("✓ 1. Tools Ready" if missing_n == 0 else f"1. Install Tools ({missing_n} left)")
+            self.ob_step1_btn.setStyleSheet(done_qss if missing_n == 0 else todo_qss)
+            self.ob_step2_btn.setText(f"✓ 2. {vault_ready} Clean ROM(s)" if vault_ready > 0 else "2. Scan Clean ROMs Folder")
+            self.ob_step2_btn.setStyleSheet(done_qss if vault_ready > 0 else todo_qss)
+            self.ob_step3_btn.setText("✓ 3. Seed Ready" if has_seed else "3. Roll Your First Seed")
+            self.ob_step3_btn.setStyleSheet(done_qss if has_seed else todo_qss)
+
+    def _show_friendly_error(self, title: str, raw_msg: str) -> None:
+        friendly, action = format_friendly_error(raw_msg)
+        box = QMessageBox(self)
+        box.setWindowTitle(title)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setText(friendly)
+        if friendly != raw_msg:
+            box.setDetailedText(raw_msg)
+        btn_fix = None
+        if action == "setup":
+            btn_fix = box.addButton("Open Setup Check", QMessageBox.ButtonRole.ActionRole)
+        elif action == "vault":
+            btn_fix = box.addButton("Open Clean Base ROMs", QMessageBox.ButtonRole.ActionRole)
+        box.addButton("OK", QMessageBox.ButtonRole.AcceptRole)
+        box.exec()
+        if btn_fix is not None and box.clickedButton() == btn_fix:
+            if action == "setup":
+                self._open_setup_check()
+            elif action == "vault":
+                self._open_base_rom_vault()
 
     def _open_history(self) -> None:
         HistoryDialog(self).exec()
@@ -622,6 +847,7 @@ class SNESRandomizerLauncher(QWidget):
             parent=self,
         )
         dlg.exec()
+        self._refresh_readiness_ui()
 
     def _open_split_editor(self) -> None:
         if SPLIT_EDITOR_PATH.is_file():
@@ -656,6 +882,7 @@ class SNESRandomizerLauncher(QWidget):
 
     def _open_base_rom_vault(self) -> None:
         BaseRomVaultDialog(parent=self).exec()
+        self._refresh_readiness_ui()
 
     def _open_archipelago(self) -> None:
         dlg = ArchipelagoHubDialog(
@@ -835,7 +1062,7 @@ class SNESRandomizerLauncher(QWidget):
             ap_room=ap_room,
         )
         if pf_errors:
-            QMessageBox.warning(self, "Pre-Flight Check Failed", "\n\n".join(pf_errors))
+            self._show_friendly_error("Cannot Launch Yet", "\n\n".join(pf_errors))
             return False
         if pf_warnings and not headless:
             res = QMessageBox.question(

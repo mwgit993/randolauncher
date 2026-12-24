@@ -721,32 +721,36 @@ class ArchipelagoHubDialog(QDialog):
         self.tool_strip = ToolStatusStrip(self)
         top_row.addWidget(self.tool_strip, 1)
 
-        btn_apworlds = QPushButton("Manage .apworlds...")
-        btn_apworlds.setToolTip("Install, update, or import custom Archipelago .apworld files")
+        btn_apworlds = QPushButton("Advanced: .apworlds")
+        btn_apworlds.setToolTip("Optional: manage custom/unofficial .apworld files (most games auto-download automatically)")
         btn_apworlds.clicked.connect(self._open_apworld_manager)
         top_row.addWidget(btn_apworlds)
 
-        btn_vault = QPushButton("Base ROM Vault...")
-        btn_vault.setToolTip("Link your clean base ROMs once for automatic patching")
+        btn_vault = QPushButton("Clean Base ROMs...")
+        btn_vault.setToolTip("Link your original unmodified ROMs once for automatic patching")
         btn_vault.clicked.connect(self._open_vault)
         top_row.addWidget(btn_vault)
         root.addLayout(top_row)
 
-        # 4 Tabs: Create YAML | Host Multiworld | Join Multiworld | Solo / Multi-Game AP
+        # 4 Plain-English Goal Tabs (Solo & Join first for beginners!)
         self.tabs = QTabWidget()
-        self.tabs.addTab(self._build_yaml_tab(), "1. Create YAML")
-        self.tabs.addTab(self._build_host_tab(), "2. Host Multiworld")
-        self.tabs.addTab(self._build_join_tab(), "3. Join Multiworld")
         self.solo_tab = SoloApTab(
             patch_fn=patch_ap_file_sync,
-            player_name_getter=lambda: self.yaml_player_edit.text().strip() or str(self.prefs.get("ap_player_name") or "Player1"),
+            player_name_getter=lambda: (
+                self.yaml_player_edit.text().strip()
+                if getattr(self, "yaml_player_edit", None) is not None
+                else ""
+            ) or str(self.prefs.get("ap_player_name") or "Player1"),
             parent=self,
         )
         self.solo_tab.launch_slot_requested.connect(self._launch_solo_slot)
-        self.tabs.addTab(self.solo_tab, "4. Solo / Multi-Game AP")
-        # Default to Join tab if rooms already exist, otherwise Create YAML
+        self.tabs.addTab(self.solo_tab, "Play Solo / Cross-Game")
+        self.tabs.addTab(self._build_join_tab(), "Join a Friend's Room")
+        self.tabs.addTab(self._build_yaml_tab(), "Create My Settings (.yaml)")
+        self.tabs.addTab(self._build_host_tab(), "Host for Friends")
+        # Default to Join a Friend's Room if saved rooms exist, otherwise Play Solo
         if self.rooms:
-            self.tabs.setCurrentIndex(2)
+            self.tabs.setCurrentIndex(1)
         root.addWidget(self.tabs, 1)
 
         # Auto-detect an archipelago.gg/room/... link on the clipboard for 1-click Join
@@ -767,7 +771,7 @@ class ArchipelagoHubDialog(QDialog):
             return
         if "archipelago.gg/room/" in clip and not self.room_link_edit.text().strip():
             self.room_link_edit.setText(clip)
-            self.tabs.setCurrentIndex(2)
+            self.tabs.setCurrentIndex(1)
             self._fetch_room()
 
     def _launch_solo_slot(self, room: dict) -> None:
@@ -1534,7 +1538,7 @@ class ArchipelagoHubDialog(QDialog):
         self.host_edit = QLineEdit()
         self.host_edit.setPlaceholderText("archipelago.gg:54321")
         self.slot_edit = QLineEdit()
-        self.slot_edit.setPlaceholderText("Your Player / Slot Name")
+        self.slot_edit.setPlaceholderText("Must match your name in the room (e.g. Player1)")
         self.pw_edit = QLineEdit()
         self.pw_edit.setPlaceholderText("Optional room password")
         self.url_edit = QLineEdit()
@@ -1577,7 +1581,7 @@ class ArchipelagoHubDialog(QDialog):
 
         form.addRow("Room Name:", self.name_edit)
         form.addRow("Host : Port:", self.host_edit)
-        form.addRow("Slot Name:", self.slot_edit)
+        form.addRow("Your Player Name (Slot):", self.slot_edit)
         form.addRow("Password:", self.pw_edit)
         form.addRow("Patched ROM:", rom_row)
         form.addRow("PopTracker Pack:", self.pack_combo)

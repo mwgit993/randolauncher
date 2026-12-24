@@ -47,8 +47,8 @@ Supports **82 retro randomizer games across 9 consoles** (**SNES, N64, GBA, Nint
 ## Quick Start
 
 Download the latest **Windows** or **Linux (Steam Deck / Bazzite)** package from the **[Releases Page](https://github.com/mwgit993/randolauncher/releases/latest)**:
-- **Windows:** Extract `Rando-Launcher-v0.2-Windows.zip` and double-click **`Install-Windows.bat`** (see [SETUP_WINDOWS.md](SETUP_WINDOWS.md)).
-- **Linux / Steam Deck / Bazzite:** Extract `Rando-Launcher-v0.2-Linux.tar.gz` and run **`bash install-linux.sh`** (see [SETUP_LINUX.md](SETUP_LINUX.md)).
+- **Windows:** Extract `Rando-Launcher-v1.0-Windows.zip` and double-click **`Install-Windows.bat`** (see [SETUP_WINDOWS.md](SETUP_WINDOWS.md)).
+- **Linux / Steam Deck / Bazzite:** Extract `Rando-Launcher-v1.0-Linux.tar.gz` and run **`bash install-linux.sh`** (see [SETUP_LINUX.md](SETUP_LINUX.md)).
 
 *(Or run from source with Python 3.11+: `pip install PySide6 pyz3r websockets && python rando_launcher.py`)*
 

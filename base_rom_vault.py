@@ -402,14 +402,27 @@ def verify_rom_file(slot_key: str, rom_path: str | Path, console: str = "SNES") 
                 tooltip=f"512-byte SNES copier header detected (unheadered hash matches!).\nAuto-stripped before patching, or click Strip 512B to save a clean .sfc.\n{hash_info}",
             )
         else:
+            extra_hint = "Check region/revision if patching fails."
+            if slot_key == "alttp_jp":
+                if md5_hex == "608c22b8ff930c62dc2de54bcd6eba72":
+                    extra_hint = (
+                        "This is the USA version of A Link to the Past.\n"
+                        "ALTTPR requires the Japan 1.0 ROM: 'Zelda no Densetsu - Kamigami no Triforce (Japan).sfc'."
+                    )
+                else:
+                    extra_hint = (
+                        "ALTTPR requires the Japan 1.0 ROM ('Zelda no Densetsu - Kamigami no Triforce (Japan).sfc')."
+                    )
+            elif slot_key == "sm_ju":
+                extra_hint = "Super Metroid randomizers require the Japan/USA (JU) unheadered ROM."
             res = RomVerification(
                 status="mismatch",
                 md5=md5_hex,
                 sha1=sha1_hex,
                 has_snes_header=headered,
-                badge_text="⚠ Hash Diff",
+                badge_text="⚠ Wrong ROM?",
                 badge_color="#FB923C",
-                tooltip=f"Hash does not match expected canonical ROM for '{slot_key}'.\nCheck region/revision if patching fails.\n{hash_info}",
+                tooltip=f"Hash does not match expected clean ROM.\n{extra_hint}\n\n{hash_info}",
             )
     else:
         if headered:
@@ -550,10 +563,95 @@ def _match_slot_candidate(slot: VaultSlot, candidates: list[Path]) -> Path | Non
     return matches[0][1]
 
 
+CLEAN_BASE_ROMS_DIR = APP_DIR / "Clean Base ROMs"
+
+ALL_ROM_EXTS = {
+    ".sfc", ".smc", ".nes", ".gb", ".gbc", ".gba", ".nds",
+    ".z64", ".n64", ".v64", ".md", ".gen", ".sms", ".bin", ".cue", ".chd", ".iso",
+}
+
+
+def extract_rom_from_zip_if_needed(path: Path, allowed_exts: tuple[str, ...] | set[str] | None = None) -> Path | None:
+    """If path is a .zip containing a ROM, extract it into Clean Base ROMs/ and return the extracted path."""
+    if path.suffix.lower() != ".zip":
+        return path
+    exts = {e.lower() for e in (allowed_exts or ALL_ROM_EXTS)}
+    try:
+        with zipfile.ZipFile(path, "r") as zf:
+            rom_infos = [
+                info
+                for info in zf.infolist()
+                if not info.is_dir() and Path(info.filename).suffix.lower() in exts
+            ]
+            if not rom_infos:
+                return None
+            # Prefer largest ROM inside the archive
+            rom_infos.sort(key=lambda i: -i.file_size)
+            chosen = rom_infos[0]
+            CLEAN_BASE_ROMS_DIR.mkdir(parents=True, exist_ok=True)
+            safe_name = re.sub(r'[<>:"/\\|?*]+', "_", Path(chosen.filename).name).strip()
+            dest = CLEAN_BASE_ROMS_DIR / safe_name
+            if not dest.is_file() or dest.stat().st_size != chosen.file_size:
+                with zf.open(chosen, "r") as src, open(dest, "wb") as out:
+                    shutil.copyfileobj(src, out, length=131072)
+            return dest
+    except Exception:
+        return None
+
+
+def count_vault_roms(prefs: dict | None = None) -> tuple[int, int]:
+    """Return (linked_count, total_slots) for the Clean Base ROMs vault."""
+    if prefs is None:
+        prefs = load_roller_prefs()
+    base_roms = prefs.get("base_roms", {})
+    all_slots = get_all_vault_slots(prefs)
+    linked = sum(1 for s in all_slots if os.path.isfile(str(base_roms.get(s.key, ""))))
+    return linked, len(all_slots)
+
+
+def format_friendly_error(raw_msg: str) -> tuple[str, str]:
+    """Translate raw technical errors into plain-English guidance + suggested action ('setup'|'vault'|'')."""
+    msg = (raw_msg or "").strip()
+    low = msg.lower()
+    if any(k in low for k in ("retroarch", "not installed", "archipelago not found", "snes9x-nwa", "poptracker executable")):
+        return (
+            "One of the required tools isn't installed or configured yet.\n\n"
+            "Click 'Open Setup Check' to install everything automatically in one click.",
+            "setup",
+        )
+    if any(k in low for k in ("checksum", "md5", "sha1", "hash", "base rom missing", "required base rom", "invalid rom", "kamigami")):
+        return (
+            "Your clean base ROM either isn't linked yet or doesn't match the expected version/region.\n\n"
+            "Tip: A Link to the Past requires the Japan 1.0 ROM, and most other games use clean USA ROMs "
+            "(.zip files are unzipped automatically!).",
+            "vault",
+        )
+    if "errno 111" in low or "connection refused" in low or "could not reach archipelago" in low:
+        return (
+            "Couldn't connect to the Archipelago server.\n\n"
+            "Check that the room is active (or wait a few seconds for the local Solo server to start) and try again.",
+            "",
+        )
+    if "timed out" in low or "timeout" in low:
+        return (
+            "The operation took too long and timed out.\n\n"
+            "Check your internet connection and try again — seed servers can occasionally be busy.",
+            "",
+        )
+    if "duplicate key" in low and "yaml" in low:
+        return (
+            "One of the Archipelago settings (.yaml) files had a duplicate option.\n\n"
+            "Try clicking 'Reset Defaults' or regenerating your YAML file.",
+            "",
+        )
+    return (msg, "")
+
+
 def scan_folder_into_vault(folder: Path, prefs: dict, overwrite: bool = False) -> int:
-    """Scan a folder (depth <= 3) and strictly auto-match clean base ROMs into prefs['base_roms']."""
+    """Scan a folder (depth <= 3) for clean ROMs (including inside .zip archives) and auto-match them."""
     all_exts = {e for s in VAULT_SLOTS for e in s.exts}
     candidates: list[Path] = []
+    zip_candidates: list[tuple[Path, str]] = []  # (zip_path, inner_rom_name)
     base_depth = len(folder.parts)
     for dirpath, dirnames, filenames in os.walk(folder):
         depth = len(Path(dirpath).parts) - base_depth
@@ -561,16 +659,40 @@ def scan_folder_into_vault(folder: Path, prefs: dict, overwrite: bool = False) -
             dirnames[:] = []
         for fn in filenames:
             p = Path(dirpath) / fn
-            if p.suffix.lower() in all_exts:
+            suf = p.suffix.lower()
+            if suf in all_exts:
                 candidates.append(p)
+            elif suf == ".zip":
+                try:
+                    with zipfile.ZipFile(p, "r") as zf:
+                        for zi in zf.infolist():
+                            if not zi.is_dir() and Path(zi.filename).suffix.lower() in all_exts:
+                                zip_candidates.append((p, Path(zi.filename).name))
+                                break
+                except Exception:
+                    continue
+
+    # Build virtual candidate paths for zipped ROMs so _match_slot_candidate can score them identically
+    zip_map: dict[Path, Path] = {}
+    all_cands = list(candidates)
+    for zp, inner_name in zip_candidates:
+        virt = zp.parent / inner_name
+        if virt not in all_cands:
+            zip_map[virt] = zp
+            all_cands.append(virt)
 
     base_roms = prefs.setdefault("base_roms", {})
     matched = 0
     for slot in VAULT_SLOTS:
         if not overwrite and os.path.isfile(str(base_roms.get(slot.key, ""))):
             continue
-        best = _match_slot_candidate(slot, candidates)
+        best = _match_slot_candidate(slot, all_cands)
         if best is not None:
+            if best in zip_map:
+                extracted = extract_rom_from_zip_if_needed(zip_map[best], slot.exts or all_exts)
+                if extracted is None or not extracted.is_file():
+                    continue
+                best = extracted
             base_roms[slot.key] = str(best)
             matched += 1
     return matched
@@ -1107,6 +1229,36 @@ class _ToolInstallWorker(QObject):
             self.failed.emit(str(exc))
 
 
+class _BatchToolInstallWorker(QObject):
+    progress = Signal(int)
+    status = Signal(str)
+    finished = Signal(str)
+    failed = Signal(str)
+
+    def __init__(self, items: list[tuple[str, str]]) -> None:
+        super().__init__()
+        self.items = items
+
+    def run(self) -> None:
+        done_msgs: list[str] = []
+        errors: list[str] = []
+        total = len(self.items)
+        for idx, (key, name) in enumerate(self.items, start=1):
+            self.status.emit(f"Installing {name} ({idx}/{total})...")
+            self.progress.emit(0)
+            try:
+                msg = install_tool_sync(key, on_progress=self.progress.emit)
+                done_msgs.append(f"✓ {name}: {msg}")
+            except Exception as exc:
+                errors.append(f"{name}: {exc}")
+        if errors and not done_msgs:
+            self.failed.emit("\n".join(errors))
+        elif errors:
+            self.finished.emit(f"Installed {len(done_msgs)}/{total} tool(s). Issues: {'; '.join(errors)}")
+        else:
+            self.finished.emit(f"✓ Finished installing {len(done_msgs)} tool(s)! Finish any open installers, then click Re-Check.")
+
+
 class ToolStatusStrip(QFrame):
     """Compact horizontal green-checkmark strip showing RetroArch / PopTracker / SNI / Archipelago."""
 
@@ -1193,9 +1345,13 @@ class SetupChecklistDialog(QDialog):
         btn_refresh = QPushButton("Re-Check")
         btn_refresh.clicked.connect(self._rebuild)
         btns.addWidget(btn_refresh)
+        self.btn_install_all = QPushButton("Install All Missing")
+        self.btn_install_all.setObjectName("Primary")
+        self.btn_install_all.setToolTip("Automatically download and install every tool that is missing")
+        self.btn_install_all.clicked.connect(self._install_all_missing)
+        btns.addWidget(self.btn_install_all)
         btns.addStretch(1)
         btn_close = QPushButton("Done")
-        btn_close.setObjectName("Primary")
         btn_close.clicked.connect(self.accept)
         btns.addWidget(btn_close)
         self.lay.addLayout(btns)
@@ -1210,6 +1366,12 @@ class SetupChecklistDialog(QDialog):
                 w.deleteLater()
 
         statuses = check_tools_status()
+        missing = [(st.key, st.name) for st in statuses if not st.ok]
+        self._missing_tools = missing
+        self.btn_install_all.setVisible(bool(missing))
+        self.btn_install_all.setEnabled(bool(missing))
+        if missing:
+            self.btn_install_all.setText(f"Install All Missing ({len(missing)})")
         for st in statuses:
             card = QFrame()
             card.setStyleSheet(
@@ -1254,6 +1416,7 @@ class SetupChecklistDialog(QDialog):
             self.rows_box.addWidget(card)
 
     def _install(self, key: str, name: str) -> None:
+        self.btn_install_all.setEnabled(False)
         self.progress.setValue(0)
         self.progress.setVisible(True)
         self.status_lbl.setStyleSheet("color: #C4BBFF; font-size: 12px;")
@@ -1263,6 +1426,22 @@ class SetupChecklistDialog(QDialog):
         self._worker.finished.connect(self._on_done)
         self._worker.failed.connect(self._on_err)
         threading.Thread(target=self._worker.run, daemon=True).start()
+
+    def _install_all_missing(self) -> None:
+        missing = list(getattr(self, "_missing_tools", []))
+        if not missing:
+            return
+        self.btn_install_all.setEnabled(False)
+        self.progress.setValue(0)
+        self.progress.setVisible(True)
+        self.status_lbl.setStyleSheet("color: #C4BBFF; font-size: 12px;")
+        self.status_lbl.setText(f"Installing {len(missing)} missing tool(s)...")
+        self._batch_worker = _BatchToolInstallWorker(missing)
+        self._batch_worker.progress.connect(self.progress.setValue)
+        self._batch_worker.status.connect(self.status_lbl.setText)
+        self._batch_worker.finished.connect(self._on_done)
+        self._batch_worker.failed.connect(self._on_err)
+        threading.Thread(target=self._batch_worker.run, daemon=True).start()
 
     def _on_done(self, msg: str) -> None:
         self.progress.setVisible(False)
@@ -1274,18 +1453,19 @@ class SetupChecklistDialog(QDialog):
         self.progress.setVisible(False)
         self.status_lbl.setStyleSheet("color: #F87171; font-size: 12px;")
         self.status_lbl.setText(f"Install failed: {msg}")
+        self._rebuild()
 
 
 # ---------------------------------------------------------------------------
-# Base ROM Vault Dialog
+# Clean Base ROMs Dialog (Base ROM Vault)
 # ---------------------------------------------------------------------------
 
 class BaseRomVaultDialog(QDialog):
-    """Manage clean base ROMs for seed rolling and Archipelago patching."""
+    """Manage clean unmodified base ROMs for seed rolling and Archipelago patching."""
 
     def __init__(self, focus_key: str = "", parent=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Base ROM Vault")
+        self.setWindowTitle("Clean Base ROMs")
         self.resize(780, 520)
         self.focus_key = focus_key
         self.prefs = load_roller_prefs()
@@ -1295,8 +1475,8 @@ class BaseRomVaultDialog(QDialog):
         lay.setSpacing(10)
 
         info = QLabel(
-            "Link your clean base ROMs once here. Both Roll Seed and Archipelago Join will automatically "
-            "grab the right base ROM whenever they patch a seed — no browsing every time."
+            "Link your original, unmodified game ROMs here once (.zip files are automatically unzipped). "
+            "New Seed and Archipelago will grab the right ROM automatically whenever creating a randomized game."
         )
         info.setWordWrap(True)
         info.setStyleSheet("color: #9AA7C2; font-size: 12px;")
@@ -1309,13 +1489,14 @@ class BaseRomVaultDialog(QDialog):
         self.search_edit.textChanged.connect(self._rebuild_table)
         top.addWidget(self.search_edit, 1)
 
-        btn_scan = QPushButton("Scan ROM Folder...")
-        btn_scan.setToolTip("Scan a folder of clean ROMs and auto-match them to games in the vault")
+        btn_scan = QPushButton("Scan My ROMs Folder...")
+        btn_scan.setObjectName("Primary")
+        btn_scan.setToolTip("Pick a folder of clean ROMs (including .zip files) to auto-match every game at once")
         btn_scan.clicked.connect(self._scan_folder)
         top.addWidget(btn_scan)
 
         btn_add = QPushButton("+ Add Custom...")
-        btn_add.setToolTip("Add a base ROM for any other game not listed below")
+        btn_add.setToolTip("Add a clean base ROM for any other game not listed below")
         btn_add.clicked.connect(self._add_custom)
         top.addWidget(btn_add)
         lay.addLayout(top)
@@ -1434,14 +1615,25 @@ class BaseRomVaultDialog(QDialog):
         cur = str(self.prefs.get("base_roms", {}).get(slot.key, "")).strip()
         start_dir = str(Path(cur).parent) if cur and Path(cur).parent.is_dir() else str(Path.home())
         if slot.exts:
-            ext_globs = " ".join(f"*{e}" for e in slot.exts)
+            ext_globs = " ".join(f"*{e}" for e in slot.exts) + " *.zip"
             qt_flt = f"{slot.console} ROMs ({ext_globs});;All Files (*)"
             kd_flt = f"{slot.console} ROMs ({ext_globs})|All Files (*)"
         else:
-            qt_flt = "All Retro ROMs (*.sfc *.smc *.nes *.gb *.gbc *.gba *.z64 *.n64 *.v64 *.md *.gen *.bin *.cue *.chd);;All Files (*)"
-            kd_flt = "Retro ROMs (*.sfc *.smc *.nes *.gb *.gbc *.gba *.z64 *.n64 *.v64 *.md *.gen *.bin *.cue *.chd)|All Files (*)"
-        path = pick_file_native(self, f"Select Base ROM — {slot.label}", start_dir, qt_flt, kd_flt)
+            qt_flt = "All Retro ROMs (*.sfc *.smc *.nes *.gb *.gbc *.gba *.nds *.z64 *.n64 *.v64 *.md *.gen *.sms *.bin *.cue *.chd *.zip);;All Files (*)"
+            kd_flt = "Retro ROMs (*.sfc *.smc *.nes *.gb *.gbc *.gba *.nds *.z64 *.n64 *.v64 *.md *.gen *.sms *.bin *.cue *.chd *.zip)|All Files (*)"
+        path = pick_file_native(self, f"Select Clean Base ROM — {slot.label}", start_dir, qt_flt, kd_flt)
         if path:
+            p = Path(path)
+            if p.suffix.lower() == ".zip":
+                extracted = extract_rom_from_zip_if_needed(p, slot.exts or ALL_ROM_EXTS)
+                if extracted is None:
+                    QMessageBox.warning(
+                        self,
+                        "No Matching ROM in ZIP",
+                        f"Could not find a matching {slot.console} ROM inside:\n{p.name}",
+                    )
+                    return
+                path = str(extracted)
             save_vault_rom(slot.key, path)
             self._rebuild_table()
 
@@ -1452,7 +1644,7 @@ class BaseRomVaultDialog(QDialog):
     def _add_custom(self) -> None:
         name, ok = QInputDialog.getText(
             self,
-            "Add Custom Base ROM",
+            "Add Custom Clean ROM",
             "Game name (e.g. Castlevania: Circle of the Moon):",
         )
         if not ok or not name.strip():
@@ -1461,12 +1653,19 @@ class BaseRomVaultDialog(QDialog):
         key = "custom_" + re.sub(r"[^a-z0-9]+", "_", clean.lower()).strip("_")
         path = pick_file_native(
             self,
-            f"Select Base ROM — {clean}",
+            f"Select Clean Base ROM — {clean}",
             str(Path.home()),
-            "All Retro ROMs (*.sfc *.smc *.nes *.gb *.gbc *.gba *.z64 *.n64 *.v64 *.md *.gen *.bin *.cue *.chd *.iso);;All Files (*)",
-            "Retro ROMs (*.sfc *.smc *.nes *.gb *.gbc *.gba *.z64 *.n64 *.v64 *.md *.gen *.bin *.cue *.chd *.iso)|All Files (*)",
+            "All Retro ROMs (*.sfc *.smc *.nes *.gb *.gbc *.gba *.nds *.z64 *.n64 *.v64 *.md *.gen *.sms *.bin *.cue *.chd *.iso *.zip);;All Files (*)",
+            "Retro ROMs (*.sfc *.smc *.nes *.gb *.gbc *.gba *.nds *.z64 *.n64 *.v64 *.md *.gen *.sms *.bin *.cue *.chd *.iso *.zip)|All Files (*)",
         )
         if path:
+            p = Path(path)
+            if p.suffix.lower() == ".zip":
+                extracted = extract_rom_from_zip_if_needed(p, ALL_ROM_EXTS)
+                if extracted is None:
+                    QMessageBox.warning(self, "No ROM Found in ZIP", f"Could not find a ROM inside:\n{p.name}")
+                    return
+                path = str(extracted)
             save_vault_rom(key, path, custom_label=clean)
             self._rebuild_table()
 
